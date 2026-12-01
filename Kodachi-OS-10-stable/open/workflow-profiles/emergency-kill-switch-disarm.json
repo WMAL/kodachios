@@ -174,8 +174,8 @@
     {
       "id": 6,
       "type": "command",
-      "cmd": "echo '✓ Kill switch disarmed - system returned to normal monitoring state'",
-      "description": "Run the typed workflow command 'echo '✓ Kill switch disarmed - system returned to normal monitoring state''.",
+      "cmd": "echo 'Kill switch disarm finished: each step above shows its own result'",
+      "description": "Run the typed workflow command 'echo 'Kill switch disarm finished: each step above shows its own result''.",
       "condition": {
         "type": "always"
       },
@@ -195,10 +195,10 @@
         "confirm_copy": "",
         "rollback_hint": "Review the step result and restore the prior state before continuing if the command changed system state."
       },
-      "command_id": "workflow.argv.echo.2d3a937562db5d26",
+      "command_id": "workflow.argv.echo.a51b4d342c9e9c98",
       "argv": [
         "echo",
-        "✓ Kill switch disarmed - system returned to normal monitoring state"
+        "Kill switch disarm finished: each step above shows its own result"
       ]
     }
   ]

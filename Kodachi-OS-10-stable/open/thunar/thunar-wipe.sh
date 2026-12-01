@@ -172,8 +172,8 @@ fi
 # given path. It cannot destroy existing user data, so one plain confirmation
 # is enough and the protected-path guard does not apply.
 # ---------------------------------------------------------------------------
-# TWO THINGS THE OLD `sudo -n true` PROBE GOT WRONG (2026-08-26, from
-# A reviewer's fleet-wide sweep of this exact call shape).
+# TWO THINGS THE OLD `sudo -n true` PROBE GOT WRONG (found across every
+# copy of this exact call shape).
 #
 # 1. IT ASKED ABOUT THE WRONG COMMAND. `sudo -n true` answers a question about
 #    `true`. The product ships four sudoers.d files, 139 NOPASSWD rules, and
@@ -182,8 +182,8 @@ fi
 #    a reason unrelated to this action, and on a live ISO, where live-config
 #    adds a blanket `(ALL) NOPASSWD: ALL`, it said yes to everything. A granted
 #    and an ungranted command read IDENTICALLY on every machine anyone tests
-#    on, which is why no VM run can catch this. `sudo -n -l -- <cmd>` asks
-#    about THIS command, needs no tty, and does not run it.
+#    on, which is why no live-session run can catch this. The question now asked is
+#    sudo_runs_without_password() below (`sudo -n -ll`).
 #
 # 2. IT DEMANDED ROOT FOR WORK THAT NEVER NEEDED IT. Wiping a file you own, in
 #    a directory you can write, requires no privilege at all. The old probe
@@ -197,7 +197,27 @@ fi
 # invisible to a probe of the bare path, and this script would tell them no rule
 # exists while sudo would have run it. The most defensible sudoers rule must not
 # be the one this probe misreads.
-sudo_permits() { sudo -n -l -- "$@" >/dev/null 2>&1; }
+# ---------------------------------------------------------------------------
+# ASK SUDOERS WHETHER IT WOULD RUN THE EXACT COMMAND WITHOUT A PASSWORD.
+# `sudo -n true` was the first probe and it answered a question about `true`
+# (which has a NOPASSWD rule of its own). `sudo -n -l -- <cmd>` was the second
+# and it asked the wrong question about the right command: it succeeds for any
+# PERMITTED command, and an installed Kodachi permits the sudo group everything
+# WITH a password (/etc/sudoers.d/10-installer), so it said yes, the sudo -n run
+# then failed with "a password is required", which reads as a wipe failure instead of the clear refusal below (seen on the installed
+# Kodachi system as a plain %sudo member). `sudo -n -ll -- <cmd>` prints
+# the rule that matched, and only a passwordless rule lists the option
+# `!authenticate`. It needs no tty and runs nothing.
+# THE SAME PREDICATE lives in thunar-root.sh, the rofi lib.sh,
+# kodachi-browser-profile, the dock's kodachi_direct.py and the dashboard's
+# src-tauri/src/sudo_policy.rs, and this file has an identical twin in the
+# gui-xfce overlay; keep them all in step.
+# ---------------------------------------------------------------------------
+sudo_runs_without_password() {
+    local listing
+    listing="$(LC_ALL=C sudo -n -ll "$@" 2>/dev/null)" || return 1
+    grep -Eq '^[[:space:]]*Options:(.*[ ,])?!authenticate([ ,]|$)' <<<"$listing"
+}
 
 # True when ANY target is not ours to destroy unaided: not owned by us, or
 # sitting in a directory we cannot write (unlink needs the DIRECTORY's write
@@ -235,23 +255,23 @@ if [ "$MODE" = "freespace" ]; then
     [ -n "$SFILL_BIN" ] || die "sfill is not installed.\n\nIt is provided by the secure-delete package."
     if [ -w "$FSTARGET" ]; then
         PRIV=""
-    elif sudo_permits "$SFILL_BIN" -l -l -v "$FSTARGET"; then
+    elif sudo_runs_without_password -- "$SFILL_BIN" -l -l -v "$FSTARGET"; then
         PRIV="sudo -n"
     else
-        die "Administrator rights for <tt>$(esc "$SFILL_BIN")</tt> are not granted, and <tt>$(esc "$FSTARGET")</tt> is not writable by you.\n\nsudo refused it without a password and no rule permits it for your account.\n\nRun this from a terminal instead:\n  sudo sfill -l -l -v <path>"
+        die "Administrator rights for <tt>$(esc "$SFILL_BIN")</tt> are not granted, and <tt>$(esc "$FSTARGET")</tt> is not writable by you.\n\nNo sudoers rule lets your account run it without a password, and this menu has no terminal to ask for one.\n\nRun this from a terminal instead:\n  sudo sfill -l -l -v <path>"
     fi
 else
     WIPE_BIN="$(command -v wipe 2>/dev/null)"
     [ -n "$WIPE_BIN" ] || die "wipe is not installed.\n\nIt is provided by the wipe package."
     if needs_root "$@"; then
-        if sudo_permits "$WIPE_BIN" -f -r -- "$@"; then
+        if sudo_runs_without_password -- "$WIPE_BIN" -f -r -- "$@"; then
             PRIV="sudo -n"
         else
             # DELIBERATELY NAMES NO COMMAND. The freespace hint above is safe to
             # print because sfill cannot destroy existing files; a `wipe -f -r`
             # recipe can, and printing one turns a privilege error into an
             # instruction to bypass every guard in this script.
-            die "Some of the selected items are not yours, and administrator rights for <tt>$(esc "$WIPE_BIN")</tt> are not granted.\n\nsudo refused it without a password and no rule permits it for your account.\n\nNothing has been wiped. Ask an administrator to grant it in /etc/sudoers.d/, or run the secure-delete tools yourself with administrator rights."
+            die "Some of the selected items are not yours, and administrator rights for <tt>$(esc "$WIPE_BIN")</tt> are not granted.\n\nNo sudoers rule lets your account run it without a password, and this menu has no terminal to ask for one.\n\nNothing has been wiped. Ask an administrator to grant it in /etc/sudoers.d/, or run the secure-delete tools yourself with administrator rights."
         fi
     fi
 fi

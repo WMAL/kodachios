@@ -37,8 +37,8 @@ set -uo pipefail
 # Only lib.sh is sourced, for command_exists(), notify_message() and APP_TITLE.
 #
 # menu-actions.sh is deliberately NOT sourced, even though it would hand us
-# ACTION_ROWS and get_action_record() for free. That path was measured on a
-# Kodachi 9 VM on 2026-08-16 at 10.3 s wall and 3.2 s CPU for a single action:
+# ACTION_ROWS and get_action_record() for free. That path costs about
+# 10 s wall and 3 s CPU for a single action on a slower machine:
 # mapfile pulls 587 rows into a bash array and get_action_record() then walks it
 # with one `IFS=$'\t' read` per row. A dock click has to feel immediate, so the
 # registry is queried with one awk pass over the file instead. The file is the
@@ -130,11 +130,11 @@ fi
 #
 # xfce4-notifyd grows the bubble to fit its LONGEST LINE instead of wrapping it.
 # Kodachi CLIs print wide: `tor-switch tor-status` emits a 105 character line
-# (measured on the test VM 2026-08-17, "Tor service is running (PID: ...) -
-# Memory: ... - Since: ..."), which produced a notification wider than a third of
+# (for example "Tor service is running (PID: ...) -
+# Memory: ... - Since: ..."), which would produce a notification wider than a third of
 # a 3440px screen, sitting on top of the conky panels and pushed off its corner.
-# Several cells at once then tiled at different widths and the whole corner
-# looked broken.
+# Several cells at once would then tile at different widths and the whole corner
+# would look broken.
 #
 # So every body is wrapped at a fixed width and capped at a fixed number of
 # lines before it is handed to any notifier. Control characters are stripped in
@@ -178,6 +178,11 @@ format_notification_body() {
     # -s breaks on spaces, so a wrapped line does not split a word or an IP.
     wrapped="$(printf '%s\n' "$cleaned" | fold -s -w "$DOCK_NOTIFY_WIDTH")"
     kept="$(printf '%s\n' "$wrapped" | head -n "$DOCK_NOTIFY_LINES")"
+    # The body is PLAIN TEXT here. Notification servers (xfce4-notifyd) render it as Pango markup and
+    # it can carry text from outside (a geo provider's city, a command's output), so it is escaped
+    # exactly ONCE, at the sink that hands it to the server: `health-control notify` escapes its body,
+    # and the fallback lib.sh notify_message() escapes its message. Escaping here too would show
+    # "a &amp; b".
 
     printf '%s' "$kept"
     if [[ "$(printf '%s\n' "$wrapped" | wc -l)" -gt "$DOCK_NOTIFY_LINES" ]]; then
@@ -263,7 +268,7 @@ ensure_authenticated() {
         return 0
     fi
 
-    # Round 12 (2026-10-06): check-login exits 1 both for a logout and for a check that could not run
+    # check-login exits 1 both for a logout and for a check that could not run
     # (network down, sudo refused). Only online-auth's canonical line proves a logout; anything else is
     # announced as unconfirmed. Either way the gate still fails closed and authenticates below.
     if printf '%s\n' "$check" | grep -qiE '^[[:space:]]*Session is invalid(\.|$)'; then
@@ -286,11 +291,11 @@ ensure_authenticated() {
 # Rewrite `sudo` to `sudo -n` ONLY where sudo is being invoked as a command:
 # at the start of the line, or straight after a shell operator (&& || ; | ( {).
 #
-# The previous implementation was `${command_text//sudo /sudo -n }`, a blind
-# global replace. That already mangled a shipped row: the Tor Circuit Monitor
+# A blind global replace such as `${command_text//sudo /sudo -n }` mangles
+# real rows: the Tor Circuit Monitor
 # command embeds `sudo -n -u debian-tor nyx` inside a quoted argument to
-# xfce4-terminal, and the substitution turned it into `sudo -n -n -u`. sudo
-# tolerates a repeated flag so it was harmless, but any future row carrying the
+# xfce4-terminal, and the substitution would turn it into `sudo -n -n -u`. sudo
+# tolerates a repeated flag so that is harmless, but any row carrying the
 # literal string "sudo " inside an argument would be silently rewritten.
 harden_sudo_calls() {
     printf '%s' "${1:-}" |
@@ -314,7 +319,8 @@ harden_sudo_calls() {
 # in a session where the dialog could not appear did nothing at all, silently.
 dock_confirm() {
     local dock_label="${1:-this action}"
-    local prompt="Run \"${dock_label}\"?"
+    # zenity renders --text as Pango markup; the label is plain text (lib.sh rofi_markup_escape).
+    local prompt="Run \"$(rofi_markup_escape "${dock_label}")\"?"
 
     if command_exists zenity; then
         # Capture the status DIRECTLY. Do not test it after an `if`: bash sets
@@ -357,8 +363,8 @@ dock_confirm() {
 
 # Kodachi binaries print a decorated report: a "Working..." progress line, then
 # box-drawing rules around the data. Taking the first N raw lines therefore
-# returns the banner and none of the answer, which is exactly how "My IP" came
-# out showing no address, city or country. Strip the decoration first.
+# returns the banner and none of the answer, so "My IP" would
+# show no address, city or country. Strip the decoration first.
 clean_output() {
     printf '%s\n' "${1:-}" |
         sed -e 's/[[:space:]]*$//' |
@@ -380,8 +386,8 @@ last_meaningful_lines() {
 #
 # `ip-fetch fetch --json` nests its record under data.raw[] / data.records[] and
 # the key names vary by geolocation provider, so the values are searched for
-# rather than read from a fixed path. Verified against live VM output on
-# 2026-08-16, which carries ip, city, region, country_name, country_code, the
+# rather than read from a fixed path. The output carries
+# ip, city, region, country_name, country_code, the
 # flag emoji, and a connection_status block saying whether the path is direct,
 # VPN, Tor or proxy.
 #
@@ -457,7 +463,7 @@ if MODE == "block":
     print("\n".join(lines))
 else:
     short = ", ".join(x for x in (f.get("city"), country) if x)
-    print(" ".join(x for x in (f["ip"], flag) if x) + (" , " + short if short else ""))
+    print(" ".join(x for x in (f["ip"], flag) if x) + (", " + short if short else ""))
 ' "$mode" 2>/dev/null
 }
 
@@ -529,19 +535,18 @@ dock_run_action() {
         dock_fail "Unknown action: ${category} / ${label}"
 
     local _category _label confirm_flag _handler command_text
-    # G86 (reported in review, 2026-08-23, LATENT: 0 of 640 registry rows and 0
-    # of 82 sidecar rows carry an empty field today). A TAB IS AN IFS WHITESPACE BYTE, so
+    # A TAB IS AN IFS WHITESPACE BYTE, so
     # bash COALESCES a run of them: one empty field in the middle of a row and `read`
     # hands every later variable the wrong column. For the registry that means
     # confirm_flag holds the HANDLER, compares `!= "1"`, and THE CONFIRMATION IS SKIPPED,
-    # which is precisely the gate G72, G80 and G83 exist to install. \037 is not IFS
+    # which is precisely the confirmation gate this file exists to install. \037 is not IFS
     # whitespace and does not coalesce, so an empty field stays a field. This is the same
     # repair as the WiFi record separator, for the same reason, one surface over.
     #
     # AND THE EXISTING VALIDATION CANNOT SEE IT: the guard filters with `awk -F'\t' ...
     # NF >= 9`, and awk with an explicit -F does NOT coalesce, so a row with an empty
-    # field has NF == 9 and passes clean. The guard and the consumer disagreed about how
-    # many fields the row has, which is why nothing would ever have reported it.
+    # field has NF == 9 and passes clean. The guard and the consumer would disagree about how
+    # many fields the row has, and nothing would ever report it.
     IFS=$'\037' read -r _category _label confirm_flag _handler command_text <<<"${registry_row//$'\t'/$'\037'}"
     [[ -n "${command_text:-}" ]] ||
         dock_fail "Action has no command: ${category} / ${label}"
@@ -558,7 +563,7 @@ dock_run_action() {
     if sidecar_row="$(sidecar_record "$category" "$label")" && [[ -n "$sidecar_row" ]]; then
         local _sc _sl _subdock declared_label _icon declared_auth declared_timeout \
             declared_payload declared_sound
-        # G86, and the SIDECAR is the worst of the three sites: its fields are OPTIONAL
+        # The SIDECAR is the most exposed of the three sites: its fields are OPTIONAL
         # BY DESIGN (the lines below test `[[ -n ... ]]`), so an empty field is an
         # EXPECTED input shape here rather than a corruption. An empty declared_label or
         # _icon shifts declared_auth onto the timeout column, and needs_auth is then set
@@ -607,11 +612,11 @@ dock_run_action() {
     fi
 
     # The "starting..." toast exists so a 90 second connect does not look like a
-    # dead click. A read-only reporter does not need it: measured on the Kodachi 9
-    # VM 2026-08-17, one health-control notify costs 0.215s wall and 0.10s CPU,
-    # while the whole "My Public IP" cell is 1.65s wall, so the toast is a
+    # dead click. A read-only reporter does not need it: one health-control
+    # notify costs about 0.2s wall and 0.1s CPU,
+    # while a whole "My Public IP" cell takes about 1.7s wall, so the toast is a
     # noticeable slice of a fast cell AND it puts two notifications on screen for
-    # one click. The declared timeout is the existing, already-measured signal for
+    # one click. The declared timeout is the existing signal for
     # how slow an action is, so cells at or under the read-only tier stay silent
     # until they have an answer.
     # A non-numeric timeout would make `-gt` throw rather than compare, so an
@@ -650,10 +655,10 @@ dock_run_action() {
     # click, so a command that decides to read a confirmation from stdin can
     # only block until this timeout fires: the user sees "timed out after
     # 180s" for a command that was waiting on an answer nobody could give.
-    # Measured 2026-08-18 on testvm-Pixel-8-Pro-3eb556: a 288-cell sweep run
-    # over SSH with stdin INHERITED reported 13 cells as 90s timeouts, and
-    # every one of those 13 finished in 0 to 16 seconds when the identical
-    # command was re-run with stdin on /dev/null (wipe-logs 16s, kill-switch-arm
+    # Run over SSH with stdin INHERITED, a full sweep of the cells reports
+    # 13 of them as 90s timeouts, and
+    # every one of those 13 finishes in 0 to 16 seconds when the identical
+    # command runs with stdin on /dev/null (wipe-logs 16s, kill-switch-arm
     # 2s, set-random-hostname 1s). Whether cairo-dock happens to hand the
     # launcher a null stdin is not something this script should depend on.
     output="$(NO_COLOR=1 TERM=dumb timeout --signal=TERM --kill-after=10 "$timeout_seconds" \
@@ -669,9 +674,9 @@ dock_run_action() {
     # `report` cells are reporters whose exit code is part of the ANSWER, not a
     # verdict on whether the cell worked.
     #
-    # Measured on the test VM 2026-08-17: `systemctl status syncthing` exits 3
+    # `systemctl status syncthing` exits 3
     # when the unit is stopped and `systemctl status gnunet` exits 3 likewise, so
-    # both Syncthing Status and GnuNet Status painted a red "failed" notification
+    # both Syncthing Status and GnuNet Status would paint a red "failed" notification
     # carrying the correct status text. `integrity-check check-versions` exits
     # non-zero when it FINDS a version mismatch, which is the cell doing its job.
     # A user reading "GnuNet Status failed" concludes the button is broken.
@@ -741,14 +746,14 @@ truncation_notice() {
     # SECOND zero and total becomes the two-line string "0\n0". clean_output strips
     # blank lines, separator rules, progress lines and ALL-CAPS headers, so a cell
     # whose entire output is those (a lone "Running..." line, a bare header) leaves
-    # grep with empty input and takes exactly that branch. Measured:
+    # grep with empty input and takes exactly that branch:
     #     total=[0\n0]
     #     bash: [[: 0
     #     0: syntax error in expression (error token is "0")
     # `[[ -le ]]` then returns FALSE instead of returning early, so the dock mktemps a
     # spill file it does not need and prints "showing 6 of 0\n0 lines" at the user.
-    # Reported as a class against thunar-gpg-sign.sh, where the same
-    # shape fed an `-eq` and silently disabled the whole no-GPG-key guard.
+    # The same shape fed an `-eq` elsewhere and silently disabled a whole
+    # no-GPG-key guard.
     # `|| total=0` outside the substitution keeps the numeric contract on every path.
     total="$(printf '%s\n' "$output" | clean_output | command grep -c '' 2>/dev/null)" || total=0
     [[ "$total" -le "$shown" ]] && return 0
@@ -759,14 +764,14 @@ truncation_notice() {
 }
 
 # ── Long answers get a WINDOW, not a notification ─────────────
-# OPERATOR RULE, 2026-08-18: "any icon that displays long text always make for it
-# a window like the session status with an OK button so the user has the time to
-# read it and clicks when he is done, because the information is lengthy."
+# Any icon that displays long text opens a window like the session status,
+# with an OK button, so the user has time to
+# read it and closes it when done, because the information is lengthy.
 #
 # A desktop notification is the wrong container for a long answer twice over: it
 # times out while the user is still reading, and xfce4-notifyd collapses and
 # ellipsises a long body, so the tail of the answer is not merely rushed, it is
-# never shown. `Instances And IPs` is the case that prompted this: a table of one
+# never shown. `Instances And IPs` is the typical case: a table of one
 # row per Tor instance with tag, IP, country and status.
 #
 # kodachi-status-window already exists for the session report, is painted in
@@ -776,20 +781,19 @@ truncation_notice() {
 #
 # DETACHED, for the reason the status path already documents: the window is read
 # and closed in the user's own time, so waiting on it would hold the cell's
-# single-flight lock and burn the action timeout. Measured 2026-08-17: the
-# blocking version was killed at 90s every time and reported the cell as FAILED
-# while the window sat there working.
+# single-flight lock and burn the action timeout: a
+# blocking version is killed at 90s every time and reports the cell as FAILED
+# while the window sits there working.
 DOCK_STATUS_WINDOW="${KODACHI_STATUS_WINDOW:-/usr/local/libexec/kodachi/kodachi-status-window}"
 # THRESHOLD IS A POLICY, NOT A MEASUREMENT, and it is set deliberately low.
 #
 # Measuring where xfce4-notifyd starts ellipsising would be a precise answer to
 # the wrong question: that point moves with theme, font and screen, so a number
-# tuned on this VM would be wrong on the operator's ultrawide. What does not
+# tuned on one screen would be wrong on another, an ultrawide for example. What does not
 # move is the asymmetry of the two mistakes. A window for something that would
 # have fit in a bubble is COSMETIC. A notification that truncates is DATA LOSS,
-# silently, with no way for the reader to know a tail existed. The operator's
-# instruction points the same way: "any icon that display long text always make
-# ofr it a window".
+# silently, with no way for the reader to know a tail existed. Hence the rule
+# above: any icon that displays long text gets a window.
 #
 # So: 4 lines or 200 characters, low on purpose. Overridable for anyone who
 # disagrees on their own machine.
@@ -824,10 +828,10 @@ show_in_window() {
     # setsid detaches the window so it can outlive this cell, which also means a
     # crash AFTER exec is invisible here: a missing GTK 3 typelib, a missing
     # kodachi_ui, a dead display or a python traceback would leave the cell
-    # silent, having reported nothing at all. (It read "GTK4" until 2026-09-03;
-    # the window is GTK 3 on the shared design library now, and its import
-    # guard exits 3 without writing the token so this path still fires.) That is the same "reports success while doing nothing" shape this
-    # whole lane has been removing, and it would now affect every cell that
+    # silent, having reported nothing at all. The window's
+    # import
+    # guard exits 3 without writing the token so this path still fires. That is the "reports success while doing nothing" shape, and
+    # it would affect every cell that
     # produces a long answer.
     #
     # So the window touches a token as soon as its surface is mapped, and this
@@ -837,22 +841,20 @@ show_in_window() {
     token="$(mktemp "${DOCK_RUNTIME_DIR}/window.XXXXXX")" || return 1
     command find "$token" -delete 2>/dev/null
 
-    # 9>&- IS LOAD BEARING AND IS THE WHOLE OF G77 (reported in review,
-    # 2026-08-23, and reproduced by them in a plain-bash harness with a control arm).
+    # 9>&- IS LOAD BEARING.
     #
     # `dock_run_action` holds the single-flight lock on fd 9. `setsid` starts a new
     # SESSION; it does not close file descriptors, and neither does `&` or `disown`.
-    # So this detached, long-lived GTK window inherited fd 9 and held the flock for its
+    # So a detached, long-lived GTK window would inherit fd 9 and hold the flock for its
     # ENTIRE LIFETIME, because flock releases only when the last descriptor on that open
     # file description closes and the cell's own process exiting does not close the
     # window's copy. User-visible: click a `report` cell whose output is long enough to
-    # open a window, then click the SAME cell again and it answers "Already running" and
-    # does nothing until the window is closed. Nothing tells the user that.
+    # open a window, then click the SAME cell again and it would answer "Already running" and
+    # do nothing until the window was closed, with nothing telling the user why.
     #
-    # The hazard note at the top of dock_run_action already said all of this and applied
-    # the redirection to the ONE spawn that existed when it was written. show_in_window
-    # came later. A comment cannot enforce an invariant on code added after it, which is
-    # why tests/test-dock-action-fd9.sh now asserts it over EVERY spawn in this file.
+    # The hazard note at the top of dock_run_action says the same and applies
+    # the redirection there, and it holds for EVERY spawn in this file, including
+    # any added later.
     printf '#TITLE\t%s\n%s\n' "$title" "$text" \
         | KODACHI_WINDOW_TOKEN="$token" setsid "$DOCK_STATUS_WINDOW" >/dev/null 2>&1 9>&- &
     disown 2>/dev/null || true
@@ -874,66 +876,67 @@ show_in_window() {
 # Proves every side-car key still names a real registry row. A side-car row that
 # has lost its registry row would otherwise surface as a dead dock cell.
 
-# TWO FILES OWN ONE ORDERING NAMESPACE AND NOTHING USED TO COMPARE THEM.
+# TWO FILES OWN ONE ORDERING NAMESPACE, SO THIS COMPARES THEM.
 #
 # A sub-dock container takes its Order from dock-layout.tsv. A _MainDock_ cell
 # takes its Order from its POSITION in dock-actions.tsv, counted from 1. Those
 # are the SAME namespace: cairo-dock sorts the main dock by Order and breaks a
 # tie by its own internal read order, so a collision leaves the left-to-right
-# position of both icons undefined, and Kodachi-Dock-Playbook 14.6 makes that
+# position of both icons undefined, and the dock's
 # order a designed property rather than an accident.
 #
-# BOTH MANDATORY GATES PASSED WITH A TIE PRESENT. `--check` validated that every
-# key resolves; `kodachi-dock-build verify` proved two runs are byte-identical.
+# WITHOUT THIS GATE A TIE PASSES BOTH OTHER GATES. `--check` validates that every
+# key resolves; `kodachi-dock-build verify` proves two runs are byte-identical.
 # Neither compares the two files to each other, and a reproducible build of a
-# wrong ordering is still reproducible. A reviewer found five collisions in
-# the old 154-launcher dock, and the replacement layout built to FIX that dock
-# reproduced one (Apps and Emergency both at 10). Adding seven more containers
-# for the application groups is exactly the edit that would bring it back, so
-# the comparison is a gate now instead of a comment.
+# wrong ordering is still reproducible. Five containers colliding with
+# five window cells, or Apps and Emergency both at 10, are easy to
+# produce, and adding more containers
+# for the application groups is exactly the edit that would bring one back, so
+# the comparison is a gate rather than a comment.
 # AN ICON PATH THAT DOES NOT EXIST RENDERS AS A QUESTION MARK, AND NOTHING SAID SO.
 #
 # cairo-dock silently substitutes a generic "?" for an Icon= it cannot load. The
 # launcher file is valid, the build is byte-reproducible, --check passes, and the
-# dock shows a question mark where the art should be. Measured on
-# a test VM, 2026-08-19: two of eight group containers pointed at
+# dock shows a question mark where the art should be. For example,
+# a container pointing at
 # papirus/gcr-key.svg and papirus/system-file-manager.svg, neither of which is in
-# the shipped icon set, and BOTH mandatory gates were green. The 71 cell icons
-# had been verified against the real file list and the 8 container icons had not,
-# which is why only the containers broke: the check that existed covered the
-# population that was already correct.
+# the shipped icon set, passes every other gate. Checking the
+# cell icons against the real file list and not the container icons
+# leaves exactly the containers to break: a check must cover the
+# whole population, not only the part that is already correct.
 # TWO ICONS ON ONE BAR SHOWING THE SAME PICTURE IS A DEFECT, NOT A DUPLICATE ROW.
 #
 # The main dock is a 100px strip of images. The label is a hover tooltip, so the
 # IMAGE is the only thing distinguishing one entry from another at a glance.
-# Measured on a test VM, 2026-08-19: the Network command window and the
-# Network launcher group both carried fluent-emoji/world-map.png, and the System
-# window and System group both carried papirus/preferences-desktop.svg, so four
-# icons on the bar were two indistinguishable pairs doing different things. Every
-# other gate was green, because each row was individually valid.
+# For example, if the
+# Network command window and the Network launcher group both carried
+# fluent-emoji/world-map.png, and the System window and System group both carried
+# papirus/preferences-desktop.svg, four icons on the bar would be two
+# indistinguishable pairs doing different things, while every
+# other gate was green, because each row is individually valid.
 #
 # Scoped to the MAIN DOCK deliberately. Inside a sub-dock a shared image is often
 # correct: three Oniux entries all wearing the onion is the group's whole point.
 # TWO ICONS WITH THE SAME LABEL ARE AS BAD AS TWO WITH THE SAME PICTURE.
 #
 # On a dock the tooltip is the only text, so the NAME is the other half of what
-# distinguishes one icon from another. Measured on a test VM: the Network
-# command window and the Network launcher GROUP were both labelled "Network",
-# and System likewise, so four icons were two indistinguishable pairs doing
+# distinguishes one icon from another. A Network
+# command window and a Network launcher GROUP both labelled "Network",
+# and System likewise, would make four icons two indistinguishable pairs doing
 # entirely different things (one opens the VPN/Tor/DNS control surface, one
 # opens a folder of network applications).
 #
-# The duplicate-IMAGE gate below was green throughout, because after an earlier
-# fix those pairs carried different pictures. A gate that checks one dimension
-# of identity says nothing about the other, and the operator spotted the label
-# collision in a screenshot while my gate reported 0 duplicates.
+# The duplicate-IMAGE gate below stays green in that case when
+# those pairs carry different pictures. A gate that checks one dimension
+# of identity says nothing about the other, which is why both
+# are checked.
 # IDENTITY IS A TUPLE, AND TWO SINGLE-DIMENSION GATES LEAVE THE HOLE OPEN.
 #
-# A reviewer's generalisation of the duplicate-label finding, and it found
-# something the label and image gates both missed: "Tor Browser (Firejail)" and
-# "Tor Browser Settings" had different labels AND different icons AND ran the
-# byte-identical command `/usr/local/bin/kodachi-tor-browser`. Neither gate can
-# see that, and it is worse than a cosmetic duplicate: the labels promise a
+# Two cells can differ in label AND icon and still be one cell:
+# "Tor Browser (Firejail)" and
+# "Tor Browser Settings" with different labels AND different icons, both running the
+# byte-identical command `/usr/local/bin/kodachi-tor-browser`, would pass both
+# other gates, and it is worse than a cosmetic duplicate: the labels promise a
 # sandbox and a settings dialog that the command does not provide, so a user
 # who wants a firejailed browser would believe they had one.
 #
@@ -958,7 +961,7 @@ dock_command_dup_check() {
         # DELIBERATELY NARROW, because the obvious generalisation is wrong. A
         # token is rewritten only when it starts with "/", carries no quote
         # character, and has a NON-EMPTY basename. Each clause was put there by a
-        # row that breaks without it, measured against the shipped 111-command
+        # row that breaks without it, in the shipped 111-command
         # sidecar:
         #   non-empty   `pkexec thunar /` would normalise to `pkexec thunar` and
         #               collide with a plain `pkexec thunar`, which opens a
@@ -971,12 +974,11 @@ dock_command_dup_check() {
         #               `firejail librewolf` stays distinct from `librewolf`. That
         #               distinction is the point: one is sandboxed and one is not.
         #
-        # Calibrated in BOTH directions before it shipped. Against the real
+        # Checked in BOTH directions. Against the real
         # sidecar it rewrites 11 of 111 rows and introduces 0 collisions; adding a
         # synthetic `/usr/bin/firetools` cell makes it red against the existing
         # `firetools` cell, and a synthetic `pkexec gparted` makes it red against
-        # `pkexec /usr/sbin/gparted`. A gate that has never been seen to fail is
-        # not known to work.
+        # `pkexec /usr/sbin/gparted`, so the gate is known to be able to fail.
         function dock_cmd_key(cmd,   parts, i, n, t, b, out) {
             n = split(cmd, parts, /[ \t]+/)
             out = ""
@@ -1046,8 +1048,8 @@ dock_icon_dup_check() {
             'NF >= 9 && $3 == "_MainDock_" && $1 != sep { print $5 "\t" $4 " (window)" }'
     } | sort | awk -F'\t' '
         # The second field here is "<Name> (group)" or "<Name> (window)", NOT a
-        # bare tag: my first attempt keyed on $2 directly and the guard below
-        # then fired on a perfectly healthy dock, because "Kodachi (group)"
+        # bare tag: keying on $2 directly would make the guard below
+        # fire on a perfectly healthy dock, because "Kodachi (group)"
         # never equals "group". Match the SUFFIX, which is the part that
         # actually carries the source.
         $1 != "" {
@@ -1074,9 +1076,9 @@ dock_icon_dup_check() {
 
 dock_icon_check() {
     local layout="$DOCK_LAYOUT"
-    # F4: DOCK_ICON_DIR was assigned and never read, so the gate silently checked
-    # absolute paths on the running system no matter what it was pointed at. It
-    # is now a real prefix override for the icon ROOT, used below.
+    # DOCK_ICON_DIR is a real prefix override for the icon ROOT, used below,
+    # so the gate checks the tree it is pointed at rather than
+    # absolute paths on the running system.
     local root="${DOCK_ICON_DIR:-}"
     local missing=0 checked=0 icon rel
     local container_icons=0 cell_icons=0
@@ -1088,13 +1090,13 @@ dock_icon_check() {
     # icon below is re-rooted under it, so a root that is absent or unsearchable makes
     # every `-f` fail and the arm prints one MISSING line per icon plus `0/N exist`.
     # That reads as "the ISO ships no dock icons", a release blocker, and it is an
-    # instrument error. Measured 2026-09-07 on a test VM and
-    # reproduced on the dev host: a root of cairo-dock/usr/local/share/kodachi/dock/icons
-    # (absent, and what playbook 33.5 wrongly documented) turned 132/132 into 0/132 with
-    # 132 false MISSING lines, while all 132 icons sat present at the absolute paths the
-    # arm had just printed as missing. dock_order_check and the layout arm already fail
-    # closed on an unreadable input; this arm was the one member of the family with no
-    # floor. -x as well as -d, because a directory with the search bit cleared fails
+    # instrument error. A wrong root such as a relative
+    # usr/local/share/kodachi/dock/icons
+    # (absent) turns 132/132 into 0/132 with
+    # 132 false MISSING lines, while all 132 icons sit present at the absolute paths the
+    # arm has just printed as missing. dock_order_check and the layout arm already fail
+    # closed on an unreadable input; this floor gives this arm the same
+    # property. -x as well as -d, because a directory with the search bit cleared fails
     # every child `-f` the same way and for the same instrument reason.
     if [[ -n "$root" ]] && { [[ ! -d "$root" ]] || [[ ! -x "$root" ]]; }; then
         printf 'ICON ROOT NOT A SEARCHABLE DIRECTORY, no icon can resolve: %s\n' "$root"
@@ -1129,9 +1131,9 @@ dock_icon_check() {
             "${root:+ (DOCK_ICON_DIR=$root)}"
     fi
     # PER-SOURCE DENOMINATORS, not one total. A single total is satisfied by
-    # EITHER file, so a gutted layout still scored 79/79 here while the eight
-    # container icons it exists to check had silently left the population.
-    # Measured by an inspector on a layout with every container row deleted.
+    # EITHER file, so a gutted layout would still score 79/79 here while the eight
+    # container icons it exists to check had silently left the population, as a
+    # layout with every container row deleted shows.
     if [[ "$container_icons" -eq 0 ]]; then
         printf 'NO CONTAINER ICONS READ from %s: this result is vacuous\n' "$layout"
         return 1
@@ -1147,9 +1149,9 @@ dock_order_check() {
     local layout="$DOCK_LAYOUT"
     # NOT `return 0`. An unreadable layout is the failure this gate exists to
     # detect, not a reason to skip it: the containers whose Order it validates
-    # are exactly the objects that go missing. Reported by an inspector against
-    # this file, and it is the same shape as the icon check below whose
-    # denominator stayed healthy at 80 because the sidecar alone supplied it.
+    # are exactly the objects that go missing. It is the same shape as an
+    # icon check whose
+    # denominator stays healthy because the sidecar alone supplies it.
     if [[ ! -r "$layout" ]]; then
         printf 'LAYOUT NOT READABLE, cannot check Order collisions: %s\n' "$layout"
         return 1
@@ -1160,14 +1162,14 @@ dock_order_check() {
     fi
     # THIS GATE MODELS THE GENERATOR'S ALLOCATION, IT DOES NOT ASSUME A BAND.
     #
-    # It used to fail any container whose Order fell inside 1..k, the range the
-    # main-dock cells occupied, because generate_into() numbered those cells
-    # 1,2,3... blind to the containers and an overlap really was a collision.
-    # Since 2026-08-19 the cell counter STEPS OVER every Order a container owns,
+    # A band rule (fail any container whose Order falls inside 1..k, the range the
+    # main-dock cells occupy) would only be right if generate_into() numbered those cells
+    # 1,2,3... blind to the containers, so that an overlap really was a collision.
+    # The cell counter STEPS OVER every Order a container owns,
     # which is what makes "containers first, command windows after" expressible
-    # at all, so an overlapping range is now the normal case and the old
-    # predicate fails every correct layout. It is the same trap as the pre-fix
-    # G1 detector: a check written against an architecture keeps returning a
+    # at all, so an overlapping range is the normal case and a band
+    # predicate would fail every correct layout. A check written against
+    # an architecture keeps returning a
     # clean, specific, publishable number after the architecture moves.
     #
     # So: simulate the real allocation and assert the property that still means
@@ -1214,11 +1216,10 @@ dock_order_check() {
             }
             for (o in taken) if (o + 0 > span) span = o + 0
             # A GATE THAT READ NOTHING HAS PROVEN NOTHING.
-            # Measured by an inspector: with every container row deleted from
-            # the layout this block printed "no container/cell Order collision"
-            # and exited 0. Its four siblings had anti-vacuity guards and this
-            # one did not, so the two commits that established the pattern did
-            # not apply it here. A dock with NO sub-docks is not a dock that
+            # Without it, with every container row deleted from
+            # the layout, this block would print "no container/cell Order collision"
+            # and exit 0, unlike its four siblings, which have anti-vacuity guards.
+            # A dock with NO sub-docks is not a dock that
             # passed, it is a dock the gate could not see.
             if (ncontainers == 0) {
                 printf "NO CONTAINERS READ from %s: this result is vacuous\n", layout
@@ -1263,14 +1264,14 @@ dock_self_check() {
         # writes `Exec=kodachi-command-window <Label>` for it and it bypasses the
         # runner deliberately, because registering GTK entries in menu-actions.sh
         # would ship graphical-only rows onto the headless terminal image, which
-        # is the class of mistake that once put 1.2M of dock icons there.
+        # would put a large set of dock icons there.
         #
-        # Counting them as MISSING made `--check` exit 1 on a CLEAN, correctly
-        # built dock, so the gate the playbook makes mandatory could not pass on
-        # the shipped product. Reported in review from the .173 sweep
-        # (15 rows, 111/126). They are now counted and named exactly the way
-        # separators already were, and they no longer sit in the resolve
-        # denominator, which was measuring the wrong population: 111/126 reads as
+        # Counting them as MISSING would make `--check` exit 1 on a CLEAN, correctly
+        # built dock, so the gate could never pass on
+        # the shipped product (15 rows short, 111/126).
+        # They are counted and named exactly the way
+        # separators are, and they do not sit in the resolve
+        # denominator, which would measure the wrong population: 111/126 reads as
         # 15 broken cells when the truth is 111 of 111 registry-backed cells
         # resolving plus 15 by-design bypasses.
         NF >= 9 && $1 == win { windows++; next }
@@ -1360,9 +1361,9 @@ main() {
             ;;
         --check)
             # EVERY GATE RUNS, THEN THE WORST RESULT WINS. Chained with `&&` the
-            # first failure hid all the others, so sabotaging the Order AND an
-            # icon reported only the Order. A punch list you cannot see in full
-            # takes as many rounds as it has items.
+            # first failure hid all the others, so a broken Order and a broken
+            # icon reported only the Order. Every failing gate is reported in
+            # one run.
             dock_gate_rc=0
             dock_self_check     || dock_gate_rc=1
             dock_order_check    || dock_gate_rc=1

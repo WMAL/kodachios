@@ -172,7 +172,7 @@ local ping_update_counter = 0
 --------------------------------------------------------------------------------
 -- Security status cache (AUTH, VPN, TORRIFIED, DNS)
 -- 2 = unknown (security-status.sh's own token): nothing has been read yet, so the
--- blocks start amber, not the dim "off" (inspector 2026-09-30, C4 class).
+-- blocks start amber, not the dim "off".
 local security_status = {auth=2, vpn=2, torrified=2, dns=2}
 local security_update_counter = 0
 
@@ -180,7 +180,7 @@ local security_update_counter = 0
 -- Get security status from script
 local function get_security_status()
     security_update_counter = security_update_counter + 1
-    -- Update every 5 cycles (~15 seconds with 3s update interval)
+    -- Update every 5 cycles (~20 seconds with the 4 s update interval)
     if security_update_counter % 5 == 1 then
         local result = gateway_script_value("security-status.sh", "all", nil)
         if result then
@@ -193,7 +193,7 @@ local function get_security_status()
         else
             -- No answer at all (timeout, missing script) is unread too. Without this arm
             -- the persistent table kept the previous cycle's values for ever, so a lost
-            -- reading still drew the last known on/off (inspector pass 2, item 7).
+            -- reading still drew the last known on/off.
             security_status.auth = 2
             security_status.vpn = 2
             security_status.torrified = 2
@@ -283,7 +283,7 @@ end
 
 --------------------------------------------------------------------------------
 -- Get random ping gauge percentages from gateway
--- Updates every 10 cycles (~30 seconds with 3s update interval)
+-- Updates every 10 cycles (~40 seconds with the 4 s update interval)
 local function get_random_ping_values()
     ping_update_counter = ping_update_counter + 1
     -- Update every 10 cycles (about every 30 seconds)
@@ -301,8 +301,8 @@ end
 -- ONE net-traffic.sh CALL PER DRAW INSTEAD OF THREE.
 --
 -- get_total_bandwidth_percent, and get_gateway_traffic_kib("up") and ("down"), were three
--- separate gateway invocations on EVERY 3-second draw. Measured on testvm-kodachi-0425b0
--- (live <lab-host> beta) 2026-09-04: one gateway call costs ~322 ms and ~15 forks, so this
+-- separate gateway invocations on EVERY 3-second draw. On a live
+-- <lab-host> beta system, one gateway call costs ~322 ms and ~15 forks, so this
 -- panel alone was ~80 calls and ~1,088 forks a minute, and /proc cutime+cstime attributed
 -- 16.33 CPU-seconds per minute of child work to it. The whole idle image forks 5,180 a
 -- minute on 4 vCPUs, with 73.4 CPU-s/min across the four conky panels.
@@ -368,7 +368,7 @@ end
 
 -- Get swap percentage from gateway wrapper.
 --
--- Cached for 10 draws (~30 s at the 3 s update_interval), the same idiom
+-- Cached for 10 draws (~40 s at the 4 s update_interval), the same idiom
 -- get_security_status and get_random_ping_values already use in this file. Swap occupancy
 -- on a live image moves over minutes, not seconds, so a 3-second gateway call for it was
 -- 20 invocations a minute to redraw a number that had not changed. The first draw still
@@ -833,7 +833,7 @@ function draw_gauge_ring(cr, data, value, inner_value)
     --     txt_radius = 30
     --     upper label max y = 70 + 30 = 100
     --     lower label min y = 130 - 30 = 100       COINCIDENT
-    -- Measured on screen at 3440x1440 with ORDINARY idle values:
+    -- Seen on screen at 3440x1440 with ORDINARY idle values:
     -- UP=9 (orange) overlapping CPU=55 (cyan), and DOWN=1 touching MEM=57. Any time a
     -- network gauge is low and CPU or MEM is mid-range, which is most of the time,
     -- that spot is unreadable.

@@ -116,7 +116,7 @@
     },
     {
       "type": "command",
-      "cmd": "integrity-check check-integrity",
+      "cmd": "sudo integrity-check check-integrity",
       "description": "Online hash comparison (version-aware, advisory). Compares tracked files against the published manifest for the CURRENT build. If your build is behind/ahead of the latest published build, the test does not apply and is reported as an advisory, not a failure. For authoritative tamper detection use check-signatures.",
       "condition": {
         "type": "always"
@@ -129,7 +129,7 @@
       "colonyops_safety": {
         "danger_level": "safe",
         "requires_auth": false,
-        "needs_sudo": false,
+        "needs_sudo": true,
         "execution_kind": "tauri-service",
         "destructive": false,
         "workflow_safe": true,
@@ -140,6 +140,8 @@
       "id": 4,
       "command_id": "rust.integrity-check.check-integrity",
       "argv": [
+        "/usr/bin/sudo",
+        "-n",
         "/opt/kodachi/dashboard/hooks/integrity-check",
         "check-integrity"
       ]

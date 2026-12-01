@@ -264,8 +264,8 @@
     {
       "id": 13,
       "type": "command",
-      "cmd": "echo '✓ ${protocol} terminal setup complete'",
-      "description": "Run the typed workflow command 'echo '✓ ${protocol} terminal setup complete''.",
+      "cmd": "echo '${protocol} terminal setup finished: each step above shows its own result'",
+      "description": "Run the typed workflow command 'echo '${protocol} terminal setup finished: each step above shows its own result''.",
       "condition": {
         "type": "always"
       },
@@ -285,10 +285,10 @@
         "confirm_copy": "",
         "rollback_hint": "Review the step result and restore the prior state before continuing if the command changed system state."
       },
-      "command_id": "workflow.argv.echo.8cb49734076f8341",
+      "command_id": "workflow.argv.echo.aeeda3c31add61c2",
       "argv": [
         "echo",
-        "✓ ${protocol} terminal setup complete"
+        "${protocol} terminal setup finished: each step above shows its own result"
       ]
     }
   ]

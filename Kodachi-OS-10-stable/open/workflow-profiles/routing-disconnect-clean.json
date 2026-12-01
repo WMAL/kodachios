@@ -112,10 +112,10 @@
     {
       "id": 4,
       "type": "command",
-      "cmd": "echo 'Routing disconnected - Current IP displayed above'",
-      "description": "Run the typed workflow command 'echo 'Routing disconnected - Current IP displayed above''.",
+      "cmd": "echo 'Routing disconnect finished: each step above shows its own result'",
+      "description": "Run the typed workflow command 'echo 'Routing disconnect finished: each step above shows its own result''.",
       "condition": {
-        "type": "if_success"
+        "type": "always"
       },
       "timeout": 10,
       "confirm": false,
@@ -133,10 +133,10 @@
         "confirm_copy": "",
         "rollback_hint": "Review the step result and restore the prior state before continuing if the command changed system state."
       },
-      "command_id": "workflow.argv.echo.4cde744af03a85ec",
+      "command_id": "workflow.argv.echo.1dfbd6be2920d70d",
       "argv": [
         "echo",
-        "Routing disconnected - Current IP displayed above"
+        "Routing disconnect finished: each step above shows its own result"
       ]
     }
   ]

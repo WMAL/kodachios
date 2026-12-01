@@ -1,7 +1,7 @@
 [Unit]
 Description=Kodachi Conky Snapshot Refresh
 After=graphical-session.target
-# audit 2026-05-08 (macOS-Ventura bundle): After= alone is advisory, it
+# After= alone is advisory, it
 # orders the unit AFTER graphical-session.target IF that target is active,
 # but does not block activation when the target is not yet reached. On
 # installed systems with a 134 s xfce4-session bring-up, the timer fired
@@ -25,11 +25,11 @@ Type=oneshot
 # Find a healthy conky-status binary dynamically.
 # Do not run the whole snapshot under sudo: it writes the cache into the
 # desktop user's XDG config tree and must remain user-owned/readable.
-# CFA-04 FIX 2026-09-01: take the SAME single-flight lock focus-alert.sh uses.
+# Take the SAME single-flight lock focus-alert.sh uses.
 # THREE producers call `snapshot --refresh`, and each one forks 30+ sudo
 # children (see conky-launcher.sh's own comment). Until now only
 # focus-alert.sh locked, so this timer, firing every 90 s, stacked a second
-# full refresh on top of an in-flight one. Measured on a test VM:
+# full refresh on top of an in-flight one. On a Kodachi system:
 # two concurrent `snapshot --refresh` from different binary paths, and 1295
 # distinct pids in a 45 s census.
 # The lock file is named after focus-alert for HISTORICAL reasons only. It
@@ -59,7 +59,7 @@ ExecStart=/bin/bash -c '\
   exit 0'
 TimeoutSec=90
 TimeoutStopSec=10
-# KillMode=process (FIX 2026-06-09, supersedes the earlier mixed variant):
+# KillMode=process (supersedes the earlier mixed variant):
 #   conky-status runs as the desktop user (uid != 0) and shells out to sudo'd
 #   ROOT children (health-control net-check, and the curl it fans out) that can
 #   briefly outlive the main bash wrapper on a slow network. The user-level
@@ -72,12 +72,12 @@ TimeoutStopSec=10
 #   That EPERM/leak triple spammed the journal on every refresh.
 #
 #   KillMode=process kills only the main process (the bash wrapper) and does
-#   NOT walk the cgroup, so systemd never attempts the impossible root-kill, #   the noise is gone entirely (VM-proven 2026-06-09: 0 "Failed to kill control
+#   NOT walk the cgroup, so systemd never attempts the impossible root-kill, and the noise is gone entirely (0 "Failed to kill control
 #   group", 0 "Operation not permitted", 0 "remains running", 0 process pile-up).
 #
 #   This does NOT reproduce the old KillMode=none OOM (none was deprecated, did
 #   not even kill the main process, and leaked the WHOLE tree every cycle until
-#   memory blew past MemoryMax, BlackwolfOZ Pixel-7-Pro 2026-05-04). With
+#   memory blew past MemoryMax, as seen in a user debug bundle). With
 #   process: the main proc is reaped each cycle; conky-status itself already
 #   SIGTERM+SIGKILLs its child PROCESS GROUP on completion/timeout (adapters/
 #   mod.rs), which reaps the non-root grandchildren (curl); and the only thing

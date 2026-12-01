@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 
 # focus-alert.sh
 # ===========================================================
@@ -19,7 +19,17 @@
 
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# SCRIPT_DIR with no process when the script path is absolute and already canonical (conky
+# and the lua gauges call ~/.config/kodachi/conky/scripts/<name>, expanded): that directory
+# is exactly what `cd "$(dirname ...)" && pwd` prints. Any other path takes that form.
+_kd_sd="${BASH_SOURCE[0]%/*}"
+if [[ "${BASH_SOURCE[0]}" == /*/* && "$_kd_sd" != *//* && "$_kd_sd" != */. && "$_kd_sd" != */.. \
+      && "$_kd_sd" != */./* && "$_kd_sd" != */../* && "$_kd_sd" != *$'\n'* && -d "$_kd_sd" && -x "$_kd_sd" ]]; then
+    SCRIPT_DIR="$_kd_sd"
+else
+    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+fi
+unset _kd_sd
 # shellcheck source=/dev/null
 . "$SCRIPT_DIR/conky-gateway-common.sh" 2>/dev/null || true
 
@@ -102,7 +112,8 @@ CHANGE_KEYS=(
     timezone
 )
 
-mkdir -p "$DATA_DIR"
+# mkdir -p on an existing directory changes nothing; the test costs no process.
+[[ -d "$DATA_DIR" ]] || mkdir -p "$DATA_DIR"
 
 if ! [[ "$POLL_INTERVAL_ACTIVE" =~ ^[0-9]+$ ]]; then POLL_INTERVAL_ACTIVE=2; fi
 if ! [[ "$POLL_INTERVAL_IDLE" =~ ^[0-9]+$ ]]; then POLL_INTERVAL_IDLE=4; fi
@@ -137,9 +148,9 @@ if (( NEWS_DISPLAY_ITEMS > 10 )); then NEWS_DISPLAY_ITEMS=10; fi
 if (( NEWS_DISPLAY_ITEMS > NEWS_FETCH_ITEMS )); then NEWS_DISPLAY_ITEMS="$NEWS_FETCH_ITEMS"; fi
 if (( NEWS_ROTATE_INTERVAL < 30 )); then NEWS_ROTATE_INTERVAL=30; fi
 
-# F19 (2026-09-30): PURE-BASH CORE OF sanitize_value, WRITTEN INTO A NAMED VARIABLE.
+# PURE-BASH CORE OF sanitize_value, WRITTEN INTO A NAMED VARIABLE.
 #
-# Measured on the live <lab-host> VM with a bpftrace fork tree: this
+# On a live <lab-host> system, with a bpftrace fork tree: this
 # script rooted 3,049 of the 7,946 forks the whole conky tree made in 120 s (38%),
 # and almost all of them were `$(echo "$v" | sed ...)` and `| tr | sed` inside
 # sanitize_value / normalize_compare_value, called ~100 times per poll by
@@ -210,7 +221,7 @@ normalize_compare_value() {
 is_unknown_value() {
     local norm
     _fa_normalize_into norm "${1:-}"
-    # Inspector pass 7 (#2): "?" is what conky-status now publishes for a read that did
+    # "?" is what conky-status now publishes for a read that did
     # not answer (auth.login, online_info.knet, routing.onoff). Without it here an
     # unanswered KNet check counted as a reading, so On -> ? -> On fired "Security
     # posture changed" twice and recorded "?" as a value.
@@ -242,11 +253,11 @@ is_real_change() {
     return 0
 }
 
+# Values printed into this ${execpi} output (RSS headlines, change history, status values).
+# Conky re-parses that output and "\$" is NOT an escape there ("\${exec x}"
+# runs x); only "$$" is. One body for every conky script: conky-gateway-common.sh conky_text_escape.
 escape_conky() {
-    local value="${1:-}"
-    value="${value//\\/\\\\}"
-    value="${value//\$/\\$}"
-    echo "$value"
+    conky_text_escape "${1:-}"
 }
 
 bool_to_onoff() {
@@ -434,23 +445,27 @@ item_is_changed() {
     esac
 }
 
-truncate_value() {
-    local value="${1:-}"
-    local max_len="${2:-20}"
 
-    if ! [[ "$max_len" =~ ^[0-9]+$ ]]; then
-        max_len=20
+# Cut <value> to <max> characters (the last one becomes "~") into <var>, with no subshell.
+# The former echo-based form printed nothing for a lone option word (-n, -e, -E, -neE) and its
+# command substitution dropped trailing newlines; both are kept here so every line is unchanged.
+_fa_truncate_into() {
+    local -n _fa_tr_out="$1"
+    local _fa_tr_v="${2:-}" _fa_tr_max="${3:-20}"
+    if ! [[ "$_fa_tr_max" =~ ^[0-9]+$ ]]; then
+        _fa_tr_max=20
     fi
-    if (( max_len < 1 )); then
-        echo ""
-        return
+    if (( _fa_tr_max < 1 )); then
+        _fa_tr_out=""
+        return 0
     fi
-
-    if (( ${#value} > max_len )); then
-        echo "${value:0:max_len-1}~"
-    else
-        echo "$value"
+    if (( ${#_fa_tr_v} > _fa_tr_max )); then
+        _fa_tr_v="${_fa_tr_v:0:_fa_tr_max-1}~"
+    elif [[ "$_fa_tr_v" =~ ^-[neE]+$ ]]; then
+        _fa_tr_v=""
     fi
+    while [[ "$_fa_tr_v" == *$'\n' ]]; do _fa_tr_v="${_fa_tr_v%$'\n'}"; done
+    _fa_tr_out="$_fa_tr_v"
 }
 
 build_headline() {
@@ -475,20 +490,23 @@ build_headline() {
     fi
 }
 
-change_key_label() {
-    local key="${1:-}"
-    case "$key" in
-        ip) echo "External IP" ;;
-        country) echo "Country" ;;
-        mac) echo "MAC" ;;
-        hostname) echo "Hostname" ;;
-        vpn) echo "VPN" ;;
-        protocol) echo "Protocol" ;;
-        dnscrypt) echo "DNSCrypt" ;;
-        firewall) echo "Firewall" ;;
-        auth_status) echo "Auth" ;;
-        timezone) echo "Timezone" ;;
-        *) echo "$key" ;;
+
+# The display label of a change-history key, into <var>, no subshell (an unknown key is shown
+# as itself, with the same option-word and trailing-newline rule as _fa_truncate_into).
+_fa_change_key_label_into() {
+    local -n _fa_kl_out="$1"
+    case "${2:-}" in
+        ip) _fa_kl_out="External IP" ;;
+        country) _fa_kl_out="Country" ;;
+        mac) _fa_kl_out="MAC" ;;
+        hostname) _fa_kl_out="Hostname" ;;
+        vpn) _fa_kl_out="VPN" ;;
+        protocol) _fa_kl_out="Protocol" ;;
+        dnscrypt) _fa_kl_out="DNSCrypt" ;;
+        firewall) _fa_kl_out="Firewall" ;;
+        auth_status) _fa_kl_out="Auth" ;;
+        timezone) _fa_kl_out="Timezone" ;;
+        *) _fa_truncate_into _fa_kl_out "${2:-}" 99999999 ;;
     esac
 }
 
@@ -505,7 +523,7 @@ prune_change_history() {
 
     [[ "$now" =~ ^[0-9]+$ ]] || now="$(date +%s)"
     [[ -f "$CHANGE_HISTORY_FILE" ]] || return 0
-    # F19: an EMPTY history prunes to an empty history, so the mktemp + awk + mv
+    # An EMPTY history prunes to an empty history, so the mktemp + awk + mv
     # this function ran on every 10 s render changed nothing but the inode.
     [[ -s "$CHANGE_HISTORY_FILE" ]] || return 0
 
@@ -568,13 +586,21 @@ build_recent_change_lines() {
     fi
 
     while IFS='|' read -r ts key value; do
-        local stamp label esc_stamp esc_label esc_value
+        local stamp label esc_stamp esc_label esc_value trunc
         [[ "$ts" =~ ^[0-9]+$ ]] || continue
-        stamp="$(date -d "@$ts" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || date '+%Y-%m-%d %H:%M:%S')"
-        label="$(change_key_label "$key")"
-        esc_stamp="$(escape_conky "$stamp")"
-        esc_label="$(escape_conky "$(truncate_value "$label" 14)")"
-        esc_value="$(escape_conky "$(truncate_value "${value:-N/A}" 22)")"
+        # Up to 11 digits the builtin strftime prints what `date -d @ts` prints (same TZ,
+        # same format); a longer stamp keeps the date call and its fallback.
+        if (( ${#ts} <= 11 )); then
+            printf -v stamp '%(%Y-%m-%d %H:%M:%S)T' "$((10#$ts))"
+        else
+            stamp="$(date -d "@$ts" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || date '+%Y-%m-%d %H:%M:%S')"
+        fi
+        _fa_change_key_label_into label "$key"
+        conky_text_escape_to esc_stamp "$stamp"
+        _fa_truncate_into trunc "$label" 14
+        conky_text_escape_to esc_label "$trunc"
+        _fa_truncate_into trunc "${value:-N/A}" 22
+        conky_text_escape_to esc_value "$trunc"
         printf '%s\n' "\${goto 20}\${font Liberation Sans Narrow:size=10}\${color2}${esc_stamp}\${goto 255}\${color7}${esc_label}\${goto 430}\${color1}${esc_value}"
         count=$((count + 1))
         if (( count >= CHANGE_HISTORY_LIMIT )); then
@@ -611,7 +637,7 @@ read_snapshot_values() {
                 | (safe(nb; "")) as $n
                 | if $b != "" and $b != "N/A" and $n != "" and $n != "N/A" then ($b + "." + $n) else "" end;
             [
-                # Inspector pass 8 (#8): the ip adapter publishes "Offline" when the
+                # The ip adapter publishes "Offline" when the
                 # fetch failed. That is an unread address, not a new one, so it reads as
                 # Unknown; recorded as a value, 1.2.3.4 -> Offline -> 1.2.3.4 fired two
                 # IP-change alerts.
@@ -622,9 +648,9 @@ read_snapshot_values() {
                 "gateway=" + safe(.data.system.network.gateway; "N/A"),
                 "interface=" + safe(.data.system.network.interface; "N/A"),
                 "mac=" + safe(.data.system.network.mac; "N/A"),
-                # Inspector pass 7 (#6): a missing key is a reading that did not happen,
+                # A missing key is a reading that did not happen,
                 # so it defaults to Unknown (ignored as a change), never Off/None.
-                # Round 12 (2026-10-06): a connect waiting for its handshake is "Connecting",
+                # A connect waiting for its handshake is "Connecting",
                 # not "On" (routing-switch keeps `connected` true until the server answers).
                 "vpn=" + (if .data.routing.connecting == true then "Connecting" elif .data.routing.connect_unfinished == true then "Incomplete" else safe(.data.routing.onoff; "Unknown") end),
                 "protocol=" + safe(.data.routing.protocol; "Unknown"),
@@ -658,7 +684,6 @@ read_snapshot_values() {
                 "terminal_cur=" + (
                     [
                         .data.online_info.releases.terminal.nightly_version,
-                        nightly(.data.versions.terminal.on; .data.versions.terminal.nb),
                         .data.versions.terminal.on
                     ]
                     | map(safe(.; ""))
@@ -674,7 +699,6 @@ read_snapshot_values() {
                 "desktop_cur=" + (
                     [
                         .data.online_info.releases.desktop.nightly_version,
-                        nightly(.data.versions.desktop.on; .data.versions.desktop.nb),
                         .data.versions.desktop.on
                     ]
                     | map(safe(.; ""))
@@ -686,7 +710,7 @@ read_snapshot_values() {
     )
 }
 
-# F19: `ps -o ppid=` / `ps -o comm=` piped through `tr` cost four processes per
+# `ps -o ppid=` / `ps -o comm=` piped through `tr` cost four processes per
 # ancestor, and this walk runs twice per render. /proc/<pid>/stat field 4 IS the ppid
 # `ps -o ppid=` prints, and /proc/<pid>/comm IS what `ps -o comm=` prints, so these
 # builtin reads return the same answer with no fork. A pid that has exited yields an
@@ -709,26 +733,28 @@ _fa_proc_comm_into() {
     _fa_pc_out="${_fa_pc_comm// /}"
 }
 
-detect_conky_session_id() {
-    local pid ppid cmd depth
-    pid="$$"
 
-    # Walk a few ancestors and return a stable Conky PID when found.
-    for depth in 1 2 3 4 5 6; do
-        ppid=""
-        [[ "$pid" =~ ^[0-9]+$ ]] && _fa_proc_ppid_into ppid "$pid"
-        if [[ -z "$ppid" || "$ppid" == "0" ]]; then
+# The pid of the conky process this render runs under (walking up to six ancestors), or
+# "unknown", into <var> with no subshell.
+_fa_detect_conky_session_id_into() {
+    local -n _fa_ds_out="$1"
+    local _fa_ds_pid _fa_ds_ppid _fa_ds_cmd _fa_ds_depth
+    _fa_ds_pid="$$"
+    for _fa_ds_depth in 1 2 3 4 5 6; do
+        _fa_ds_ppid=""
+        [[ "$_fa_ds_pid" =~ ^[0-9]+$ ]] && _fa_proc_ppid_into _fa_ds_ppid "$_fa_ds_pid"
+        if [[ -z "$_fa_ds_ppid" || "$_fa_ds_ppid" == "0" ]]; then
             break
         fi
-        _fa_proc_comm_into cmd "$ppid"
-        if [[ "$cmd" == "conky" ]]; then
-            echo "$ppid"
+        _fa_proc_comm_into _fa_ds_cmd "$_fa_ds_ppid"
+        if [[ "$_fa_ds_cmd" == "conky" ]]; then
+            _fa_ds_out="$_fa_ds_ppid"
             return 0
         fi
-        pid="$ppid"
+        _fa_ds_pid="$_fa_ds_ppid"
     done
-
-    echo "unknown"
+    _fa_ds_out="unknown"
+    return 0
 }
 
 conky_pid_alive() {
@@ -826,7 +852,7 @@ overlay_auth_status_from_online_auth() {
 
     [[ -n "$auth_bin" ]] || return 0
 
-    # AUDIT 2026-05-27: gate on kodachi-auth-ready marker so we don't spam
+    # Gate on the kodachi-auth-ready marker so we don't spam
     # online-auth during the boot PoW window (5+ consumers fan-in caused
     # the ~22 invalid-session log lines per boot). If the marker is not
     # present yet, return early, the next refresh tick will retry, and
@@ -839,7 +865,7 @@ overlay_auth_status_from_online_auth() {
     auth_json="$(timeout "$AUTH_CHECK_TIMEOUT" "$auth_bin" check-login --json 2>/dev/null || true)"
     [[ -n "$auth_json" ]] || return 0
 
-    # Round 12 (2026-10-06): the same rule as workflow-manager, conky-status and the dashboard. The
+    # The same rule as workflow-manager, conky-status and the dashboard. The
     # reply's fields must AGREE (a true and a false together is unknown, it used to read On), and an
     # error envelope proves a logout only with online-auth's canonical "Session is invalid" message: a
     # FAILED check (network down, timeout) carries is_logged_in false too and used to read Off. An
@@ -873,7 +899,7 @@ overlay_routing_from_switch() {
     bin="$(conky_gateway_find_binary 2>/dev/null || true)"
     [[ -n "$bin" ]] || return 0
 
-    # Inspector pass 7 (#6): a missing key defaults to Unknown, which the branch below
+    # A missing key defaults to Unknown, which the branch below
     # already renders as Unknown, never as "VPN Off / protocol None".
     onoff="$(conky_gateway_get_or_default "data.routing.onoff" "Unknown" 2 "$bin")"
     onoff="$(echo "$onoff" | tr '[:upper:]' '[:lower:]' | xargs)"
@@ -885,7 +911,7 @@ overlay_routing_from_switch() {
     # about a machine it had not measured. Same defect class as the dashboard Tor row
     # reported flapping on 2026-09-28. `connected_known` is the provenance
     # companion published by conky-status adapters/routing.rs.
-    # Round 3d cross-review (A2): a MISSING `connected_known` is unknown provenance, so it
+    # A MISSING `connected_known` is unknown provenance, so it
     # defaults to "false"; the producer always publishes it, so only an older binary (or a
     # partial snapshot) reaches this default, and an "Off" it carries is not a measured Off.
     local connected_known
@@ -896,7 +922,7 @@ overlay_routing_from_switch() {
     if [[ "$onoff" == "on" ]]; then
         protocol="$(conky_gateway_get_or_default "data.routing.protocol" "None" 2 "$bin")"
         values[vpn]="On"
-        # Round 12 (2026-10-06): routing-switch keeps `connected` true while a connect waits for
+        # routing-switch keeps `connected` true while a connect waits for
         # the server's handshake; the strip says "Connecting" until the server has answered.
         if [[ "$(conky_gateway_get_or_default "data.routing.connecting" "false" 2 "$bin")" == "true" ]]; then
             values[vpn]="Connecting"
@@ -953,7 +979,7 @@ trigger_gateway_refresh_async() {
 
     age="$(snapshot_age_seconds "$snapshot_file")"
     [[ "$age" =~ ^[0-9]+$ ]] || age=$((GATEWAY_TTL + 1))
-    # Round 3b (inspector B, V8): a snapshot written at or before the last Kodachi state
+    # A snapshot written at or before the last Kodachi state
     # change is due NOW whatever its age (conky-gateway-common.sh _conky_snapshot_times),
     # and the cooldown below does not hold it back unless the last refresh attempt was
     # itself started after the change. Every panel reads it as a miss meanwhile.
@@ -1086,22 +1112,25 @@ merge_changed_fields() {
     (IFS=,; echo "${merged[*]}")
 }
 
-filter_changed_fields_csv() {
-    local incoming_csv="${1:-}"
-    local key out=()
-    local csv=",$incoming_csv,"
 
-    [[ -n "$incoming_csv" ]] || {
-        echo ""
+# The comma list of <csv>'s keys that are CHANGE_KEYS, in CHANGE_KEYS order, into <var>.
+_fa_filter_changed_fields_csv_into() {
+    local -n _fa_fc_out="$1"
+    local _fa_fc_in="${2:-}" _fa_fc_key _fa_fc_csv
+    local -a _fa_fc_keep=()
+    _fa_fc_csv=",$_fa_fc_in,"
+    if [[ -z "$_fa_fc_in" ]]; then
+        _fa_fc_out=""
         return 0
-    }
-
-    for key in "${CHANGE_KEYS[@]}"; do
-        if [[ "$csv" == *",$key,"* ]]; then
-            out+=("$key")
+    fi
+    for _fa_fc_key in "${CHANGE_KEYS[@]}"; do
+        if [[ "$_fa_fc_csv" == *",$_fa_fc_key,"* ]]; then
+            _fa_fc_keep+=("$_fa_fc_key")
         fi
     done
-    (IFS=,; echo "${out[*]}")
+    local IFS=,
+    _fa_fc_out="${_fa_fc_keep[*]}"
+    return 0
 }
 
 poll_if_needed() {
@@ -1139,7 +1168,7 @@ poll_if_needed() {
         fi
     done
 
-    current_session="$(detect_conky_session_id)"
+    _fa_detect_conky_session_id_into current_session
     if [[ "$SHOW_ON_START" == "1" ]]; then
         if [[ -z "${session_id:-}" ]]; then
             startup_due=1
@@ -1209,23 +1238,35 @@ compute_refresh_countdown() {
     echo "${remaining}:${interval}"
 }
 
-build_dot_line() {
-    local width="${1:-120}"
-    local i out=""
 
-    if ! [[ "$width" =~ ^[0-9]+$ ]]; then
-        width=150
+# The dotted rule of <width> columns (a dot every third column), into <var>, no subshell.
+_fa_build_dot_line_into() {
+    local -n _fa_dl_out="$1"
+    local _fa_dl_w="${2:-120}" _fa_dl_i _fa_dl_s=""
+    if ! [[ "$_fa_dl_w" =~ ^[0-9]+$ ]]; then
+        _fa_dl_w=150
     fi
-    (( width < 20 )) && width=20
-
-    for ((i = 0; i < width; i++)); do
-        if (( i % 3 == 0 )); then
-            out+="·"
+    (( _fa_dl_w < 20 )) && _fa_dl_w=20
+    for ((_fa_dl_i = 0; _fa_dl_i < _fa_dl_w; _fa_dl_i++)); do
+        if (( _fa_dl_i % 3 == 0 )); then
+            _fa_dl_s+="·"
         else
-            out+=" "
+            _fa_dl_s+=" "
         fi
     done
-    echo "$out"
+    _fa_dl_out="$_fa_dl_s"
+}
+
+# "$(cat FILE)" into <var> with no process: the bytes with NULs dropped and trailing
+# newlines removed. Returns 1 when FILE cannot be read (where `cat` failed).
+_fa_cat_into() {
+    local -n _fa_ct_out="$1"
+    local -a _fa_ct_parts=()
+    { mapfile -d '' -t _fa_ct_parts < "$2"; } 2>/dev/null || return 1
+    local IFS=
+    _fa_ct_out="${_fa_ct_parts[*]}"
+    while [[ "$_fa_ct_out" == *$'\n' ]]; do _fa_ct_out="${_fa_ct_out%$'\n'}"; done
+    return 0
 }
 
 news_refresh_due() {
@@ -1237,7 +1278,7 @@ news_refresh_due() {
         return 0
     fi
 
-    last_ts="$(cat "$NEWS_REFRESH_MARK_FILE" 2>/dev/null || echo 0)"
+    _fa_cat_into last_ts "$NEWS_REFRESH_MARK_FILE" || last_ts=0
     [[ "$last_ts" =~ ^[0-9]+$ ]] || last_ts=0
     (( now - last_ts >= NEWS_REFRESH_INTERVAL ))
 }
@@ -1368,25 +1409,28 @@ build_news_lines() {
 
     for ((i = 0; i < display_count; i++)); do
         idx=$(((start_index + i) % total))
-        esc_line="$(escape_conky "$(truncate_value "${cached_items[$idx]}" 90)")"
+        _fa_truncate_into line "${cached_items[$idx]}" 90
+        conky_text_escape_to esc_line "$line"
         printf '%s\n' "\${goto 20}\${font Liberation Sans Narrow:size=10}\${color7}${line_no}. ${esc_line}"
         line_no=$((line_no + 1))
     done
 }
 
 render() {
-    local now dot_line
+    # `line` is local so the value printed below can only come from the two loops over
+    # news_lines and changed_lines (state_load reads the state file into a `line` too).
+    local now dot_line line
     local news_refresh_minutes=0
     local news_rotate_minutes=0
     local cache_tmp
     local current_session bin
     local -a changed_lines=() news_lines=() output_lines=()
-    # F19: builtin clock, same epoch seconds as `date +%s` without a process.
+    # Builtin clock, same epoch seconds as `date +%s` without a process.
     printf -v now '%(%s)T' -1 2>/dev/null || now="$(date +%s)"
 
     state_load
-    changed_fields="$(filter_changed_fields_csv "${changed_fields:-}")"
-    current_session="$(detect_conky_session_id)"
+    _fa_filter_changed_fields_csv_into changed_fields "${changed_fields:-}"
+    _fa_detect_conky_session_id_into current_session
     if ! focus_owner_check "$current_session"; then
         if [[ -s "$RENDER_CACHE_FILE" ]]; then
             cat "$RENDER_CACHE_FILE"
@@ -1408,9 +1452,14 @@ render() {
         headline=""
     fi
 
-    bin="$(conky_gateway_find_binary 2>/dev/null || true)"
+    # The binary is resolved only when a news refresh is due: that refresh is the only
+    # reader of it in a render.
+    bin=""
+    if news_refresh_due "$now"; then
+        bin="$(conky_gateway_find_binary 2>/dev/null || true)"
+    fi
     trigger_news_refresh_async "$bin" "$now"
-    dot_line="$(build_dot_line 120)"
+    _fa_build_dot_line_into dot_line 120
     mapfile -t news_lines < <(build_news_lines "$now")
     mapfile -t changed_lines < <(build_recent_change_lines "$now")
     news_refresh_minutes=$((NEWS_REFRESH_INTERVAL / 60))
@@ -1422,7 +1471,7 @@ render() {
         "\${voffset 6}\${goto 20}\${font DejaVu Sans Mono:size=11}\${color7}[KD]\${goto 62}\${font Impact:size=18}\${color7}KODACHI \${color1}SIGNAL \${color2}GLASS \${color6}HUD"
         "\${goto 20}\${font Liberation Sans Narrow:size=11:bold}\${color2}ACTIVE ROUTE: \${color1}\${execi 17 ~/.config/kodachi/conky/scripts/route-mode.sh mode}"
         "\${goto 20}\${font Liberation Sans Narrow:size=10:bold}\${color3}NET \${color1}\${execi 31 ~/.config/kodachi/conky/scripts/internet-status.sh}  \${color3}AUTH \${color1}\${execi 37 ~/.config/kodachi/conky/scripts/auth-status.sh}  \${color3}TOR \${color1}\${execi 31 ~/.config/kodachi/conky/scripts/tor-status.sh tor}  \${color3}DNSCRYPT \${color1}\${execi 31 ~/.config/kodachi/conky/scripts/tor-status.sh dnscrypt}"
-        "\${goto 20}\${font Liberation Sans Narrow:size=10}\${color3}IP \${color1}\${execi 17 ~/.config/kodachi/conky/scripts/ip-cache.sh ip}  \${color3}PING \${color1}\${execi 31 ~/.config/kodachi/conky/scripts/random-ping.sh}ms  \${color3}SCORE \${color1}\${execi 120 ~/.config/kodachi/conky/scripts/security-metrics.sh score}/100"
+        "\${goto 20}\${font Liberation Sans Narrow:size=10}\${color3}IP \${color1}\${execi 17 ~/.config/kodachi/conky/scripts/ip-cache.sh ip}  \${color3}PING \${color1}\${execi 31 ~/.config/kodachi/conky/scripts/random-ping.sh}ms  \${color3}SCORE \${execpi 120 ~/.config/kodachi/conky/scripts/security-metrics.sh score-conky}"
         "\${goto 20}\${font Liberation Sans Narrow:size=11}\${color3}ONLINE NEWS RSS (rotate ${news_rotate_minutes}m, refresh ${news_refresh_minutes}m)"
         "\${goto 20} "
     )

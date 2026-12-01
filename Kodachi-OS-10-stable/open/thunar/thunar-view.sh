@@ -33,7 +33,7 @@
 # does not run <command> through a shell: it parses the template with
 # g_shell_parse_argv() and spawns the resulting argv through
 # xfce_spawn_on_screen_with_child_watch(), so `|` is an ORDINARY WORD, not a
-# pipe. Measured 2026-09-07, GLib.shell_parse_argv on the shipped strings:
+# pipe. With GLib.shell_parse_argv on the shipped strings,
 # entry 13 parses to 8 argv elements with a literal '|' at index 2, entry 25 to
 # 12 with literals at [2, 5], entries 26/27/28 to 8 with one at [2]. A
 # non-piped sibling (action 10) parses to a clean 5 with no '|', so the
@@ -47,10 +47,10 @@
 #
 # thunar-uca discards the child's stderr, so the user clicked the entry and got
 # absolute silence: `pgrep -a zenity` and an xdotool title search both returned
-# nothing after all five. Proven on hardware on the <lab-host>
-# live ISO (a test VM) and confirmed independently on the dev host.
+# nothing after all five. Confirmed on the <lab-host>
+# live ISO.
 #
-# This is the same failure class 8e1358e87 fixed for "Print file/s" and
+# This is the same failure class already fixed for "Print file/s" and
 # thunar-metadata.sh fixed for the three metadata strippers: a menu entry that
 # cannot work and cannot tell you so. Everything here reports every outcome,
 # including a missing tool, which used to produce the same silence.

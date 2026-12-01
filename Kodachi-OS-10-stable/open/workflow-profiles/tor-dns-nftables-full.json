@@ -73,7 +73,7 @@
       "condition": {
         "type": "always"
       },
-      "timeout": 60,
+      "timeout": 120,
       "confirm": false,
       "nice_level": 0,
       "cell_store": "dns",
@@ -100,7 +100,7 @@
     {
       "id": 5,
       "type": "command",
-      "cmd": "tor-switch verify-tor-dns",
+      "cmd": "sudo tor-switch verify-tor-dns",
       "description": "Verify Tor DNS resolution",
       "condition": {
         "type": "always"
@@ -112,8 +112,8 @@
       "score_impact": 1,
       "colonyops_safety": {
         "danger_level": "safe",
-        "requires_auth": false,
-        "needs_sudo": false,
+        "requires_auth": true,
+        "needs_sudo": true,
         "execution_kind": "tauri-service",
         "destructive": false,
         "workflow_safe": true,
@@ -123,6 +123,8 @@
       },
       "command_id": "rust.tor-switch.verify-tor-dns",
       "argv": [
+        "/usr/bin/sudo",
+        "-n",
         "/opt/kodachi/dashboard/hooks/tor-switch",
         "verify-tor-dns"
       ]
@@ -130,8 +132,8 @@
     {
       "id": 6,
       "type": "command",
-      "cmd": "echo '✓ Tor DNS with ${firewall} configured successfully'",
-      "description": "Run the typed workflow command 'echo '✓ Tor DNS with ${firewall} configured successfully''.",
+      "cmd": "echo 'Tor DNS with ${firewall} setup finished: each step above shows its own result'",
+      "description": "Run the typed workflow command 'echo 'Tor DNS with ${firewall} setup finished: each step above shows its own result''.",
       "condition": {
         "type": "always"
       },
@@ -151,10 +153,10 @@
         "confirm_copy": "",
         "rollback_hint": "Review the step result and restore the prior state before continuing if the command changed system state."
       },
-      "command_id": "workflow.argv.echo.a2c2c881e28396a6",
+      "command_id": "workflow.argv.echo.1d3d22c5b9937428",
       "argv": [
         "echo",
-        "✓ Tor DNS with ${firewall} configured successfully"
+        "Tor DNS with ${firewall} setup finished: each step above shows its own result"
       ]
     }
   ]

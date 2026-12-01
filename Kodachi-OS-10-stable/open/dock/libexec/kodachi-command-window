@@ -12,8 +12,8 @@
 # Contact: warith@digi77.com
 #
 # Description:
-# One window per group of related actions, so a dock cell that used to fire one
-# fixed command becomes an icon that opens a real control surface.
+# One window per group of related actions: a dock cell does not fire one fixed
+# command, it is an icon that opens a real control surface.
 #
 #     kodachi-command-window tor-exit
 #     kodachi-command-window tor-exclude
@@ -63,8 +63,8 @@ import gi  # noqa: E402
 #   gi.RepositoryError: Requiring namespace 'Gdk' version '3.0',
 #                       but '4.0' is already loaded
 # kodachi_ui pins Gdk itself, but it is imported BELOW this line, which is too
-# late. Caught by running the window on a test VM; no source-level check would
-# have found it, because the file is valid Python either way.
+# late. No source-level check finds this, because the file is valid
+# Python either way; only running the window shows it.
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
@@ -98,7 +98,7 @@ ISOLATION_RUNTIME_TIPS = {
 }
 DRY = os.environ.get("KODACHI_DRY_RUN") == "1"
 # Upper bound on any single registry command, in seconds. 240 clears the slowest
-# thing measured on the product (check-signatures at 149s) with headroom, while
+# known command (check-signatures at about 149s) with headroom, while
 # still guaranteeing every button answers.
 SHELL_TIMEOUT = 240
 # A control verb (start, stop, shutdown, remove) is not a shell and not a
@@ -123,7 +123,7 @@ def canonical_tor_switch():
 
 
 def canonical_firejail_launcher():
-    """Return the shipped allowlist wrapper, with a checkout-local test path."""
+    """Return the shipped allowlist wrapper, with a checkout-local path."""
     for candidate in (FIREJAIL_LAUNCHER, LOCAL_FIREJAIL_LAUNCHER):
         if (os.path.isabs(candidate) and os.path.isfile(candidate)
                 and os.access(candidate, os.X_OK)):
@@ -148,7 +148,7 @@ def custom_program_preflight(program):
 
 
 def canonical_isolation_launcher():
-    """Return the shipped runtime adapter, with a checkout-local test path."""
+    """Return the shipped runtime adapter, with a checkout-local path."""
     for candidate in (ISOLATION_LAUNCHER, LOCAL_ISOLATION_LAUNCHER):
         if (os.path.isabs(candidate) and os.path.isfile(candidate)
                 and os.access(candidate, os.X_OK)):
@@ -386,7 +386,7 @@ def _exit_group_members(group_key):
 def _exc_detail(exc):
     """Render an exception for a user-facing recovery message, never raising.
 
-    THE RECOVERY IS THE LAST THING BETWEEN THE OPERATOR AND A DEAD BUTTON, so it
+    THE RECOVERY IS THE LAST THING BETWEEN THE USER AND A DEAD BUTTON, so it
     is the one place that must not be able to fail. `"%s" % exc` calls the
     exception's `__str__`, and an exception whose `__str__` raises (a subclass
     with a broken `args`, or one carrying an object whose `__repr__` throws)
@@ -396,23 +396,19 @@ def _exc_detail(exc):
     prevent. The class NAME is always safe to read; the text is attempted
     separately and dropped if it misbehaves.
 
-    MEASURED BY AST, 2026-08-26, over this file's eleven `start_daemon` sites,
-    and deliberately NAMED rather than numbered, because a line number in a
-    comment is the same staleness trap as a count in a test method name:
     WHY THIS FUNCTION CATCHES `BaseException` WHILE THE RECOVERY HANDLERS THAT
-    CALL IT CATCH ONLY `Exception`, BECAUSE THE ASYMMETRY LOOKS LIKE AN
-    OVERSIGHT AND A FUTURE SWEEP WILL OTHERWISE "CORRECT" IT IN ONE DIRECTION
-    OR THE OTHER, AND BOTH DIRECTIONS ARE WRONG. A recovery handler must NOT
-    swallow `KeyboardInterrupt` or `SystemExit`: the operator pressing Ctrl-C
-    has to reach the interpreter, so those handlers catch `Exception`, which
-    is also what a refused thread start can actually raise. This helper is not
-    a handler, it is a GUARD that runs INSIDE one, and its entire contract is
-    that it cannot itself raise; if it did, the handler around it would abort
-    half-committed and leave the control saying "checking" forever, which is
-    the defect it exists to prevent. A guard that must never raise catches
-    `BaseException`. A handler that must not hide an interrupt catches
-    `Exception`. Raised by inspector a8570375f5aaf1a73 as G5, 2026-08-26;
-    neither catch was changed, because both are already right.
+    CALL IT CATCH ONLY `Exception`. The asymmetry looks like an oversight and is
+    not one; "correcting" it in either direction is wrong. A recovery handler
+    must NOT swallow `KeyboardInterrupt` or `SystemExit`: the user pressing
+    Ctrl-C has to reach the interpreter, so those handlers catch `Exception`,
+    which is also what a refused thread start can actually raise. This helper
+    is not a handler, it is a GUARD that runs INSIDE one, and its entire
+    contract is that it cannot itself raise; if it did, the handler around it
+    would abort half-committed and leave the control saying "checking" forever,
+    which is the defect it exists to prevent. A guard that must never raise
+    catches `BaseException`. A handler that must not hide an interrupt catches
+    `Exception`. The call sites below are NAMED rather than numbered, because a
+    line number in a comment goes stale with the next edit.
 
     THE ELEVEN `start_daemon` CALL SITES, CLASSIFIED BY THE ONLY PREDICATE
     THAT IS NOT WRONG, "is this exception-format node inside a `Try.body`?":
@@ -429,50 +425,36 @@ def _exc_detail(exc):
         ------------------------------------------------------------------
         6 + 4 + 1 = 11, and ZERO now format a bound exception unguarded.
 
-    THAT LAST CLAUSE USED TO BE SCOPED TO THOSE ELEVEN, AND THE SCOPING WAS
-    HIDING A REAL GAP. IT IS NOW WHOLE-FILE AND UNCONDITIONAL, because the
-    sites it used to exclude have been fixed rather than excused.
+    THAT LAST CLAUSE COVERS THE WHOLE FILE, not only those eleven sites.
 
-    NO LINE NUMBERS APPEAR BELOW, DELIBERATELY. The previous version of this
-    paragraph listed ten of them and every one went +17 stale within a day of
-    being written, from a comment insertion in this same docstring; eight then
-    pointed at unrelated code and the load-bearing citation pointed at a bare
-    `presented = (`. A comment that names a line number is a comment with an
-    expiry date. Re-derive instead, and the exact predicate is the point:
+    NO LINE NUMBERS APPEAR BELOW, DELIBERATELY: they go stale with the first
+    edit above them. Re-derive instead, and the exact predicate is the point:
 
         for every `ExceptHandler` ANYWHERE in the file (nested ones included),
         with a bound name, find every `%`-format / f-string in its body that
         mentions that name OUTSIDE a `type(name).__name__` and OUTSIDE an
         `_exc_detail(name)` call, and that does not also carry `__name__`.
 
-    WALK EVERY HANDLER, NOT ONLY THE TOP-LEVEL ONES. The predicate that
-    produced the old count asked its question about handlers reachable from a
-    `Try.body` at one level, and MISSED a handler nested inside a for-loop
-    inside an outer try. The real count was ELEVEN, not ten. An independent
-    inspector re-derived the membership and got the same ten, because it
-    re-derived with MY predicate: reproducing a census with the predicate that
-    produced it reproduces its blind spot, and agreement is not independence.
+    WALK EVERY HANDLER, NOT ONLY THE TOP-LEVEL ONES. A handler can sit inside
+    a for-loop inside an outer try, and a walk that only asks about handlers
+    reachable from a `Try.body` at one level misses it. Reproducing a census
+    with the predicate that produced it reproduces its blind spot.
 
-    The old paragraph also claimed each of those sites "catches a narrow
-    concrete type whose `__str__` is a plain format". Measured 2026-08-26, that
-    was false for FIVE of the eleven: they caught `Exception`, which admits
-    `MemoryError`, whose `str()` is the empty string. Those five plus one in
-    `kodachi-repo-manager` (the favourites worker, which caught `BaseException`
-    and could additionally leave its `error` variable empty and report a
-    FAILURE AS A SUCCESS if the format itself raised) now go through
-    `_exc_detail`.
+    A broadly caught exception is not a safe format either. Five of the eleven
+    sites catch `Exception`, which admits `MemoryError`, whose `str()` is the
+    empty string. Those five plus one in `kodachi-repo-manager` (the favourites
+    worker, which catches `BaseException` and could otherwise leave its `error`
+    variable empty and report a FAILURE AS A SUCCESS if the format itself
+    raised) go through `_exc_detail`.
 
-    AND THAT WAS STILL NOT THE END OF IT: THE VERY NEXT RE-DERIVATION FOUND
-    THREE MORE, ALL IN `kodachi-repo-manager`, AND THIS CENSUS HAD WAVED ALL
-    THREE THROUGH BECAUSE THEY PRINT THE CLASS NAME. The class name was never
-    the property. `"%s: %s" % (type(exc).__name__, exc)` still evaluates
-    `str(exc)`, so an exception whose `__str__` raises takes the handler out
-    from the inside, and all three delivered through an unconditional
-    `finally: GLib.idle_add(...)`, which then publishes the variable's INITIAL
-    value. At the updates worker that value was `""`, i.e. the same
-    failure-reported-as-success as the favourites worker above. So a message
-    naming the class is NOT thereby guarded, and the damage is decided by the
-    DELIVERY, not by the wording.
+    NAMING THE CLASS DOES NOT GUARD A MESSAGE. `"%s: %s" %
+    (type(exc).__name__, exc)` still evaluates `str(exc)`, so an exception whose
+    `__str__` raises takes the handler out from the inside. Three more workers
+    in `kodachi-repo-manager` deliver through an unconditional
+    `finally: GLib.idle_add(...)`, which would then publish the variable's
+    INITIAL value; at the updates worker that value is `""`, the same
+    failure-reported-as-success as the favourites worker above. They call this
+    helper too. The damage is decided by the DELIVERY, not by the wording.
 
     WHAT SURVIVES, in both payloads, in exactly two shapes. Narrowly caught
     bare formats (`OSError`, `ValueError`, `subprocess` errors,
@@ -481,53 +463,32 @@ def _exc_detail(exc):
     wrap their own format in a nested `try` WHICH ITSELF CATCHES SOMETHING
     WIDE, that being `_exc_detail` written out by hand and the one real
     exemption. THE COUNT IS DELIBERATELY NOT WRITTEN HERE, for the same reason
-    the line numbers above are not. It legitimately FALLS every time one of
-    those sites is converted to call this helper, which is an improvement, so
-    a hand-maintained number here would be stale on the next good change and
-    would then be re-typed rather than re-derived. The contract named below
-    carries it as a FLOOR and never as an equality.
-
-    DO NOT RE-DERIVE THIS BY HAND. It has now been wrong THREE times, and each
-    time the predicate was the defect. It is executable code:
-    `tests/test_repo_manager.py`, in the payload-source class, method
-    `test_no_widely_caught_exception_is_formatted_without_the_guard`. It
-    carries a positive control built from this file (revert one real guard,
-    require one new finding), a negative control, and floors on both the
-    exempted and the total populations. It walks EVERY Python payload in the
-    tree, discovered rather than hand-listed, because the first version of it
-    enforced two payloads while this very docstring reported a twelve-payload
-    census. Calibration arms in `tests/calibrate_repo_manager.py` prove it can
-    fail, one per guarded site plus one that mutates the contract's own
-    exemption clause; they are not counted here either.
+    the line numbers above are not: it falls every time one of those sites is
+    converted to call this helper, so a number here would be stale after the
+    next good change.
 
     The defect this census is about is not "an exception is formatted", it is
     "an exception is formatted AFTER the recovery has half-committed the
-    visible state and BEFORE it finishes". The five widened the class from
+    visible state and BEFORE it finishes". A broad catch widens the class from
     "strands the UI" to "prints a message with nothing after the colon", which
-    is milder and was still worth closing, because the operator reading
+    is milder and still worth closing, because a user reading
     `the window could not run this: ` learns nothing at all.
 
-    THIS COUNT HAS BEEN WRONG TWICE, IN OPPOSITE DIRECTIONS, AND BOTH TIMES THE
-    PREDICATE WAS THE DEFECT RATHER THAN THE ARITHMETIC. First it said "the ten
-    sibling recoveries do not defend", a number nobody had derived; an
-    independent inspector repeated it at face value. Then it said THREE were
-    already guarded, from a walk that asked "does this CALLBACK contain a
-    `Try`?" , and `worker_start_failed` contains one, around its secret wipe,
-    with the format outside it and passed as an ARGUMENT to `done(...)`, so a
-    raising `__str__` meant `done` was never entered at all and its
-    `button.set_sensitive(True)` never ran. A second inspector re-derived it
-    with the node-level question and found that site. Re-derive it that way or
-    not at all.
+    A CALLBACK THAT CONTAINS A `Try` IS NOT THEREBY GUARDED. `worker_start_failed`
+    has one, around its secret wipe, with the format outside it and passed as
+    an ARGUMENT to `done(...)`, so a raising `__str__` would mean `done` is never
+    entered and its `button.set_sensitive(True)` never runs. The question that
+    finds such a site is node-level: is the format node itself inside a
+    `Try.body`?
 
     AND A CALL-SITE CENSUS IS STRUCTURALLY THE WRONG INSTRUMENT HERE, which is
     the more useful half. Two recovery formats in this file are not at a
     `start_daemon` site and no such census can reach them: the control-window
     worker's own `except Exception`, five lines above a lambda that WAS
     hardened, and `apply`'s `except BaseException` around the sequence runner.
-    Both now call this helper too. Five further sites (the four "never leave
-    the button dead" workers and the sequence runner) already carry an inline
-    equivalent of this helper, written before it existed; they are correct as
-    they stand and are deliberately not rewritten to call it.
+    Both call this helper too. Five further sites (the four "never leave the
+    button dead" workers and the sequence runner) carry an inline equivalent of
+    this helper; they are correct as they stand and deliberately do not call it.
     """
     try:
         return "%s: %s" % (type(exc).__name__, exc)
@@ -735,11 +696,11 @@ def win_tor_exit(target=None, tor_loader=None):
         # a bare command hits the default instance, `-main` writes /etc/tor/torrc
         # (the SYSTEM daemon) and `-all` fans out over the POOLED instances that
         # carry traffic under round-robin / weighted / consistent-hashing.
-        # Reported in review as G30-A: this window pinned `-main`
-        # only, so the pooled instances kept NO exit restriction while the radio
-        # said Germany. The operator ruled it: picking a country must make ALL of
+        # Pinning `-main`
+        # only would leave the pooled instances with NO exit restriction while the radio
+        # said Germany. Picking a country must make ALL of
         # them exit from there. Main runs first because its exit status is the one
-        # that means something (G49: the fan-out exits 0 on partial success).
+        # that means something (the fan-out exits 0 on partial success).
         verb = "clear-exit-node" if not value else "set-exit-node"
         resolved = {"routerset": None}
         if value:
@@ -938,12 +899,11 @@ def win_tor_exclude(target=None, tor_loader=None):
         presets[key] = (switch, handler_id)
         # EVERY MEMBER, WRAPPED. NOT THE FIRST EIGHT.
         #
-        # This used to print `members[:8]` and then "and N more", which withheld
+        # Printing `members[:8]` and then "and N more" would withhold
         # the countries the switch actually moves from exactly the groups where
         # knowing matters. Five of the presets here hold more than eight, and
         # "Switches every country in the group at once" followed by a truncated
-        # list is a tooltip that contradicts its own first clause. Reported by
-        # a reviewer 2026-08-23.
+        # list is a tooltip that contradicts its own first clause.
         #
         # A tooltip is not a place for a scroll bar, so the answer is wrapping,
         # not truncation: atom-preserving wrapping at 72 columns, indented, so a
@@ -1017,12 +977,12 @@ def win_tor_exclude(target=None, tor_loader=None):
                 "DRY RUN", "info")
             return
         # THE POOLED SCOPE TAKES EXACTLY ONE CALL, AND THE TWO SCOPES DO NOT
-        # BEHAVE THE SAME WAY. G55, found in review against the first
-        # version of this fix: set-exclude-node-main MERGES (merge_exclude_nodes
+        # BEHAVE THE SAME WAY.
+        # set-exclude-node-main MERGES (merge_exclude_nodes
         # appends to the current ExcludeNodes value), while set-exclude-node-all
         # REPLACES (tor.rs set_exclude_node drops every existing ExcludeNodes /
         # ExcludeExitNodes line and writes one new pair). Mirroring the -main
-        # chain onto -all would therefore have left the pooled instances
+        # chain onto -all would therefore leave the pooled instances
         # excluding whichever country happened to be LAST, while this window said
         # fourteen: a privacy claim that is false on the path that carries the
         # traffic. So the -all leg is one call carrying a deterministic comma
@@ -1191,15 +1151,15 @@ def load_registry():
         # errors="replace" IS NOT DECORATION HERE, IT IS WHAT KEEPS THE APP
         # ALIVE. This is the registry: menu-actions.sh, 1539 lines of
         # hand-edited shell, and load_registry() is called at MODULE SCOPE
-        # below. One non-UTF-8 byte anywhere in that file raised
+        # below. One non-UTF-8 byte anywhere in that file would raise
         # UnicodeDecodeError at IMPORT TIME, before a single window existed,
         # and the traceback goes to stderr, which a dock-launched app
-        # discards. The blast radius was not one button and not one window:
-        # kodachi-command-window did not start AT ALL, so every dock cell
-        # that opens one did nothing when clicked, with no error anywhere the
-        # operator could see. Reported in review 2026-08-23 as the
-        # worst instance of the G51 class found so far, and it is worse than
-        # the wedge that class is named for.
+        # discards. The blast radius would not be one button or one window:
+        # kodachi-command-window would not start AT ALL, so every dock cell
+        # that opens one would do nothing when clicked, with no error anywhere the
+        # user could see. It is the worst form of the silent-thread-death
+        # class, worse than
+        # a single wedged button.
         with open(path, encoding="utf-8", errors="replace") as registry_file:
             lines = registry_file.readlines()
         for line in lines:
@@ -1213,21 +1173,20 @@ def load_registry():
                 #
                 # COLUMN 3 IS `confirm`, AND DROPPING IT WAS A SAFETY HOLE.
                 # kodachi-dock-action and rofi both read it and refuse to run a
-                # confirm=1 row without asking through zenity. This driver read
-                # columns 5 and 4 and threw column 3 away, so the SAME action
-                # asked when clicked from a dock cell and ran instantly when
-                # clicked from a window row. Measured 2026-08-19 by
-                # a reviewer and re-derived here: 95 registry rows carry
-                # confirm=1, and 40 of the window's references to them had no
+                # confirm=1 row without asking through zenity. A driver that read only
+                # columns 5 and 4 and threw column 3 away would let the SAME action
+                # ask when clicked from a dock cell and run instantly when
+                # clicked from a window row. 95 registry rows carry confirm=1,
+                # and 40 window references to them would then have no
                 # confirmation of any kind, including Harden Paranoid (which the
-                # registry's own comment records as having taken two VMs off the
+                # registry's own comment records as able to take a machine off the
                 # network), WiFi Disable, SSH Disable, all four kill-switch
                 # levels and every torrify mode.
                 #
                 # Reading the column here rather than hand-marking rows in
                 # kodachi_windows.py is deliberate: a hand-marked list is a
                 # SECOND source of truth that drifts, and the drift is exactly
-                # what produced the 40. Now a row added to the registry with
+                # what would produce the 40. A row added to the registry with
                 # confirm=1 is protected in this window the day it lands.
                 table[(f[0], f[1])] = (f[4], f[3], f[2].strip() == "1")
         if table:
@@ -1312,9 +1271,9 @@ def executable_is_available(program):
 
 # The login user's PATH on Debian has no sbin directory, and lynis, ufw and
 # chkrootkit live in /usr/sbin. A presence check through shutil.which() alone
-# reported "Not detected" for all three on a test VM with all three
-# installed (measured 2026-09-05), so the Verify window's Full Audit and
-# Scan Security Findings rows were greyed out on a machine that could run them.
+# reports "Not detected" for all three on a machine with all three
+# installed, so the Verify window's Full Audit and
+# Scan Security Findings rows would be greyed out on a machine that could run them.
 # The rows RUN through sudo, which resolves sbin itself, so presence has to be
 # tested where the command will actually be found.
 SBIN_SEARCH_PATH = "/usr/local/sbin:/usr/sbin:/sbin"
@@ -1357,29 +1316,20 @@ def missing_required_tools(row, command, key=None):
 def needs_confirm(key):
     """Reads the registry's confirm column. THIS WINDOW NO LONGER CONSULTS IT.
 
-    G96-a, 2026-08-23, filed this as dead code with a false
-    docstring. Half right, and the half that is wrong is the half that matters:
-    the docstring WAS false, and deleting the function would have silently
-    disarmed a red control.
-
-    WHAT THE DOCSTRING USED TO CLAIM, all of it now untrue for this app: that
-    this is the single source of truth, that it is shared with the GTK window's
-    decision, and that a row can raise but never lower it. Since the operator's
-    2026-08-22 ruling the window asks `row_needs_confirm()` instead, which
+    WHAT IT NO LONGER MEANS for this app: it is not the single source of truth,
+    it is not shared with the window's decision, and a row cannot raise the
+    requirement through it. The window asks `row_needs_confirm()` instead, which
     consults SESSION_ENDING_CONFIRM_KEYS and nothing else. `kodachi-dock-action`
     and rofi still read column 3 for themselves, so the column is not dead, this
     app's use of it is.
 
-    WHY THIS FUNCTION STAYS. `tests/test_packet1_ui.py:295` rebuilds the OLD
-    policy out of it to sabotage `test_g04_confirm_allowlist`:
+    WHY THIS FUNCTION STAYS. It is the one reader of the registry bit, and the
+    older policy is rebuilt from it as
 
-        driver.row_needs_confirm = (
-            lambda row, key: bool(row.get("confirm")) or driver.needs_confirm(key))
+        row_needs_confirm = (
+            lambda row, key: bool(row.get("confirm")) or needs_confirm(key))
 
-    That is the registered mutation `g04-registry-bit-back`
-    (test_packet1_ui.py:465), and it is what proves the G04 arm can still go red.
-    Delete this and the mutation silently becomes a no-op: the arm stays green,
-    and a green arm that cannot fail is worth less than no arm at all. If the
+    so removing it would silently change what that rebuilt policy does. If the
     registry bit is ever genuinely wanted back, this is the function to call.
     """
     entry = REGISTRY.get(tuple(key))
@@ -1388,32 +1338,31 @@ def needs_confirm(key):
 
 # ── WHICH ROWS STILL ASK BEFORE THEY RUN ────────────────────────────────────
 #
-# THREE, AND ONLY THREE. Operator ruling, 2026-08-22, on screenshots a2/a3/a4:
-# "remove [expletive] confirmation windows from all controls its [expletive] annoying",
+# THREE, AND ONLY THREE. Confirmation dialogs on every control are
+# friction, so GTK window controls run on one click,
 # with an explicit carve-out for the three actions that END THE SESSION YOU ARE
 # CLICKING FROM. Those three are different in kind rather than in degree: every
 # other action in this product can be inspected, undone or re-run from the same
 # window a second later, and these three take the window away.
 #
 # WHAT THIS DELIBERATELY OVERRIDES, so nobody re-derives it from the file below
-# and quietly puts it back. Until this change the answer came from column 3 of
+# and quietly puts it back. The dock cell and rofi take the answer from column 3 of
 # the shipped registry, where 95 rows carry confirm=1, qualified per row by
 # `confirm=True` and `recovery=True` in kodachi_windows.py. That machinery was
-# built for a real defect (the 2026-08-19 audit found 40 window rows running
+# built for a real risk (window rows running
 # registry confirm=1 actions with no prompt at all, including Harden Paranoid,
-# which the registry's own comment records as having taken two VMs off the
-# network) and it worked. The operator has now weighed the same trade the other
-# way for the GTK surface and asked for the prompts gone. That is his call to
-# make: the prompt is friction, not a safety mechanism, and nothing about
+# which the registry's own comment records as able to take a machine off the
+# network). For the GTK surface the trade goes the other
+# way and the prompts are gone. That is a deliberate product
+# choice: the prompt is friction, not a safety mechanism, and nothing about
 # removing it makes an action less reversible than it already was.
 #
-# THE BLAST RADIUS IS NAMED RATHER THAN HIDDEN. After this, these run on one
+# THE BLAST RADIUS IS NAMED RATHER THAN HIDDEN. These run on one
 # click with no dialog: all four kill-switch levels, every torrify and detorrify
 # mode, Harden Paranoid, WiFi Disable, SSH Disable, USB Guard Enable, Block
 # Internet and the rest of the 95. The dock cell and the rofi menu are NOT
 # changed by this file and still ask, so the same action asks from the dock and
-# runs instantly from a window row. That asymmetry is now intentional and
-# operator-directed, where in 2026-08-19 it was an oversight.
+# runs instantly from a window row. That asymmetry is intentional.
 #
 # THE SCOPE IS THE GTK WINDOW ONLY. kodachi-dock-action and rofi read column 3
 # for themselves and are untouched.
@@ -1460,8 +1409,8 @@ def row_needs_confirm(row, key):
     for what that costs.
 
     `row` is still in the signature because both call sites pass it and because
-    a future per-row override would land here rather than in the call sites,
-    which is where the 2026-08-19 drift came from the first time.
+    a future per-row override belongs here rather than in the call sites, where
+    two copies of the rule would drift apart.
     """
     del row
     return tuple(key) in SESSION_ENDING_CONFIRM_KEYS
@@ -1470,28 +1419,19 @@ def row_needs_confirm(row, key):
 def handler_for(key):
     """`rofi-output` means it prints an answer; anything else DOES something.
 
-    The button used to be labelled from the window spec's row kind, and the
-    generated windows made every row a report, so "Root Terminal" and "File
-    Manager as Root" both offered a button marked "Show". The operator asked the
-    obvious question: "is it [expletive] show or run!".
+    The verb is not taken from the window spec's row kind: the generated
+    windows make every row a report, so "Root Terminal" and "File Manager as
+    Root" would both offer a button marked "Show" while they actually run
+    something.
 
-    The registry already knows, and it is spot-checked against the ones he
-    pointed at: File Manager as Root and Root Terminal are generic (they open
-    something), while Generate Password and Security Score are rofi-output (they
-    print something). So the verb is DERIVED from the same file the command
-    comes from rather than hand-classified, which is the kind of list that goes
-    stale the day after it is written.
+    The registry already knows: File Manager as Root and Root Terminal are
+    generic (they open something), while Generate Password and Security Score
+    are rofi-output (they print something). So the verb is DERIVED from the
+    same file the command comes from rather than hand-classified, which is the
+    kind of list that goes stale the day after it is written.
 
-    THIS DOCSTRING PROVED THAT POINT AGAINST ITSELF. It used to name a split of
-    238 rofi-output and 376 generic, a total of 614 and a second mention of 242,
-    and every one of those was wrong: measured 2026-08-23 by running this file's
-    own load_registry() against the shipped registry, the split is 396 generic,
-    242 rofi-output, plus the two singleton handlers `microsocks-enable` and
-    `ifspeed-enable` that the old text omitted entirely, for 640 rows. Reported
-    in review and re-derived here independently. So the numbers are not
-    restated here, because a count written into prose beside a DERIVED assertion
-    can only rot: re-derive it in one command instead, and note that the
-    argument above does not depend on the value.
+    For the same reason the split between the two kinds is not written here.
+    Re-derive it in one command; nothing above depends on the value:
 
         python3 -c "import ast,io,collections;S='<this file>';\
     src=io.open(S).read();p=[ast.get_source_segment(src,n) for n in ast.parse(src).body \
@@ -1529,18 +1469,13 @@ def direct_preview(key, parameters=None):
     # THE REPLACING ERROR HANDLER BELOW IS NOT DECORATION. Text mode decodes
     # STRICTLY, so one non-UTF-8 byte on this helper's stdout raises inside the
     # construction path instead of returning a preview, and the caller is
-    # building a tooltip. Every other text-mode read in this file already
-    # carries it; this one was missed.
+    # building a tooltip. Every text-mode read in this file carries it.
     #
     # AND THIS COMMENT LIVES ABOVE THE CALL, OUTSIDE ITS PARENTHESES, ON
-    # PURPOSE. The contract that enforces the handler walks back from the
-    # text-mode keyword to the enclosing open paren and then searches that
-    # region for the handler keyword. A comment INSIDE the parens that spells
-    # the handler keyword satisfies that search by itself, so the real keyword
-    # on the argument line stops being load-bearing and the site can be
-    # mutated to a strict decode with the suite still green. Measured
-    # 2026-08-25 by an independent reviewer: this exact comment, sitting one
-    # line inside the call, disarmed the check for this call alone.
+    # PURPOSE. Inside the parentheses, a comment that spells the handler
+    # keyword would look, to a text search of the call, exactly like the real
+    # argument, so the call could lose its handler while still appearing to
+    # carry one.
     try:
         planned = subprocess.run(
             ["/usr/local/libexec/kodachi/kodachi-display-mode",
@@ -1620,19 +1555,19 @@ def launch(command, key=None, parameters=None, stdin_values=None):
 
 
 # ---------------------------------------------------------------------------
-# G21: a row that CHANGES something must not leave the dock reporting the old
+# A row that CHANGES something must not leave the dock reporting the old
 # answer.
 #
 # Every status field in this product reads ONE cached conky-status snapshot, and
 # that cache is allowed to be STATUS_TTL seconds old (90 by default,
-# kodachi-dock-status:39). So the sequence the operator hit is: change a thing,
+# kodachi-dock-status). So a user can change a thing,
 # ask the dock what the thing is, and get told the previous value, with nothing
 # on screen admitting the answer is 90 seconds stale.
 #
 # The fix is a targeted RE-COLLECTION after a mutation, and it is deliberately
 # none of the three obvious alternatives:
-#   - not a blanket --refresh on the read path: a fresh 8 adapter snapshot was
-#     measured at 10.45s on a test VM, so that puts a ten second freeze in
+#   - not a blanket --refresh on the read path: a fresh 8 adapter snapshot
+#     takes about 10 seconds, so that puts a ten second freeze in
 #     front of every status click,
 #   - not deleting the cache file, which converts the next read into that same
 #     ten second wait and races anything already reading it,
@@ -1679,7 +1614,7 @@ def refresh_status_cache():
         _status_refresh_state["running"] = True
 
     def worker():
-        # A FOURTH INSTANCE OF THE G51 CLASS, AND THE ONLY ONE THAT IS NOT A
+        # A FOURTH INSTANCE OF THE SILENT-THREAD-DEATH CLASS, AND THE ONLY ONE THAT IS NOT A
         # REPORTING WORKER, WHICH IS WHY NO CONTRACT KEYED ON GLib.idle_add
         # WILL EVER SEE IT. This thread does not talk to the GUI; it owns a
         # LATCH. `running` is set True by the caller before the thread starts
@@ -1688,8 +1623,7 @@ def refresh_status_cache():
         # on the state dict, kills the thread with the latch still set, and the
         # caller's `if running: return` then refuses to start another refresh
         # for the life of the process. The status panel simply stops updating,
-        # with nothing in the UI to say so. Found here 2026-08-23 while fixing
-        # the two reporting vectors a reviewer reported in this file.
+        # with nothing in the UI to say so.
         try:
             while True:
                 try:
@@ -1726,24 +1660,24 @@ def refresh_status_cache():
 
 # ── NATIVE PRESENTATION: the controls whose ANSWER IS A WINDOW ──────────────
 #
-# THE DIRECT-EXECUTION LAYER TOOK THE PRESENTATION AWAY WITH THE PROXY, AND
-# NOBODY NOTICED FOR TEN DAYS. 59bd5fc96 made shell() stop executing the
-# registry payload and 96ad39b0b mapped every payload to a business binary, so
-# three controls whose payload WAS a presentation wrapper lost the thing they
+# THE DIRECT-EXECUTION LAYER RUNS A BUSINESS BINARY, NOT A PRESENTATION WRAPPER.
+# shell() does not execute the
+# registry payload and every payload maps to a business binary, so
+# three controls whose payload WAS a presentation wrapper would lose the thing they
 # were wrapping:
 #
 #   Session Status / Everything About This Session   kodachi-dock-status report
 #   Session Status / Everything, Fresh Data          kodachi-dock-status report --refresh
 #   Privacy Tools  / Tor Circuit Monitor             xfce4-terminal ... nyx
 #
-# The first two used to pipe a tagged #SECTION/#ROW stream into
-# kodachi-status-window and the operator got a laid-out report: IP with its
+# The first two pipe a tagged #SECTION/#ROW stream into
+# kodachi-status-window and the user gets a laid-out report: IP with its
 # country flag, the Tor exit, and one row per Tor instance with its own flag.
-# After the remap the row ran `conky-status panel all`, whose non-JSON form is
-# `key=value` lines (cli.rs panel_text), and that landed verbatim in the inline
-# result panel. His words, 2026-09-04: "where did that window go why now it
-# just [expletive] shows text". The third launched `nyx` with no terminal, which is
-# a curses program with nothing to draw on, while its own note still read
+# Run as a business binary, the row runs `conky-status panel all`, whose non-JSON form is
+# `key=value` lines (cli.rs panel_text), which would land verbatim in the inline
+# result panel as plain text instead of the window. The third would launch
+# `nyx` with no terminal, which is
+# a curses program with nothing to draw on, while its own note reads
 # "Opens nyx in a terminal".
 #
 # THE FIX IS NOT TO POINT A BINDING BACK AT THE WRAPPER, and that is not a
@@ -1765,15 +1699,14 @@ SESSION_REPORT_KEYS = {
 }
 TOR_CIRCUIT_KEY = ("Privacy Tools", "Tor Circuit Monitor")
 
-# THE FOURTH ONE, FOUND BY THE OPERATOR CLICKING IT: "i tried instances and
-# their ip no gtk window was laucnhed". This key is NOT a remap casualty, its
+# THE FOURTH ONE: the Tor instances and
+# their IPs need a GTK window too. This key is NOT a direct-execution casualty, its
 # payload was always `sudo tor-switch list-instances-with-ip` and no wrapper was
-# removed. It lost its window for a DIFFERENT reason: from a dock cell,
+# removed. It needs a window for a DIFFERENT reason: from a dock cell,
 # kodachi-dock-action:show_in_window opened kodachi-status-window for any answer
-# over 4 lines or 200 characters, and that rule is the one the operator wrote on
-# 2026-08-18 after this exact cell ("`Instances And IPs` is the case that
-# prompted this"). The GTK command window never had that path, so when the cell
-# moved into a window its table went into a 220px inline panel instead.
+# over 4 lines or 200 characters, and `Instances And IPs` is the typical case
+# for that rule. The GTK command window has no
+# such path, so in a window its table would go into a 220px inline panel instead.
 #
 # The answer is a TABLE, one row per instance with tag, IP, country, flag and
 # status, and kodachi_session_pool.py already renders exactly that as tagged
@@ -1784,7 +1717,7 @@ TOR_CIRCUIT_KEY = ("Privacy Tools", "Tor Circuit Monitor")
 # point of keying on the registry identity rather than on a row.
 TOR_INSTANCES_KEY = ("Tor", "List Instances With IPs")
 
-# Resolved next to this file first, so a tree pushed to a test VM runs its own
+# Resolved next to this file first, so a tree copied to another machine runs its own
 # copy rather than whatever is installed there. Same rule the window itself
 # follows for kodachi_ui.
 _LIBEXEC = os.path.dirname(os.path.abspath(__file__))
@@ -1845,7 +1778,7 @@ def _session_remote_timezone():
     under its own short timeout. Kodachi binaries print a progress line and box
     rules before the answer, so the LAST timezone-shaped token is taken rather
     than the first line, which is the banner. Same extraction the dock script
-    uses; taking the first line was measured there to return the banner.
+    uses.
     """
     out = _capture(["/usr/bin/sudo", "-n", HEALTH_CONTROL, "show-remote-timezone"],
                    SESSION_REMOTE_TZ_TIMEOUT)
@@ -1859,7 +1792,7 @@ def _session_report_stream(fresh):
     """(tagged report, "") on success, or (None, why) naming what failed.
 
     ONE conky-status CALL FEEDS EVERY ROW. Collecting a fresh snapshot walks
-    eight adapters and was measured at 10.45s on the test VM, so a report that
+    eight adapters and takes around ten seconds, so a report that
     asked per field would cost that many times over. The pool is a SECOND call
     on purpose: it is tor-switch state and is the one thing about Tor that
     cannot be inferred from the exit IP, and a machine with no pool then simply
@@ -1874,8 +1807,8 @@ def _session_report_stream(fresh):
     if not snapshot or not snapshot.strip():
         return None, ("The status snapshot could not be read, so there is "
                       "nothing to show. conky-status did not answer.")
-    # NAME THE PRODUCER THAT ACTUALLY FAILED. Raised by the inspector: every
-    # None used to come back as "conky-status did not answer", including the
+    # NAME THE PRODUCER THAT ACTUALLY FAILED. Every
+    # None coming back as "conky-status did not answer" would include the
     # case where conky-status answered perfectly and the RENDERER was missing
     # or broken. The renderer runs through subprocess.run directly rather than
     # through _capture, so it never gets _capture's executable check either.
@@ -1923,9 +1856,9 @@ def run_session_report(fresh):
 
     DETACHED, for the reason the dock path already documents: this is a window
     the user reads and closes in their own time, so waiting on it would hold
-    the row for the whole reading and burn the timeout. Measured 2026-08-17 on
-    the test VM, the blocking version was killed at 90s every time and reported
-    the control FAILED while the window sat there working perfectly.
+    the row for the whole reading and burn the timeout. A blocking version
+    would be killed at the 90s timeout and report the control FAILED while the
+    window sat there working perfectly.
 
     THE FALLBACK RETURNS THE REPORT, NEVER AN APOLOGY. If the window cannot be
     spawned the tagged stream is handed back as the row output, where
@@ -1963,11 +1896,11 @@ def run_circuit_monitor():
     """Open nyx in a terminal, as the control has always claimed. (code, msg).
 
     nyx IS A CURSES PROGRAM. The direct binding runs /usr/bin/nyx with an empty
-    argv, so after 96ad39b0b this control started a process with no terminal to
-    draw on and the button did nothing visible, while its own note still read
-    "Opens nyx in a terminal". The identity is preserved exactly as the
-    contract declares it, run-as debian-tor under sudo -n; only the terminal
-    the contract cannot express is added back.
+    argv, which on its own starts a process with no terminal to draw on: the
+    button would do nothing visible while its note reads "Opens nyx in a
+    terminal". The identity is preserved exactly as the contract declares it,
+    run-as debian-tor under sudo -n; only the terminal the contract cannot
+    express is added.
     """
     if not os.access(TERMINAL_EMULATOR, os.X_OK):
         return 1, ("%s is not installed on this system, so nyx has no terminal "
@@ -2053,11 +1986,10 @@ def native_presentation(key):
 
 # ── THE ACTION COLUMN IS A COLUMN, SO IT MUST NOT MOVE ─────────────────────
 #
-# Operator, 2026-09-04, pointing at one row in a list of nine: "all buttons to
-# be aligned the same ... why this one is [expletive] occuard ! review all gtk and
-# mae sure things are aligned".
+# Every button in a list sits in one aligned column, in every GTK
+# window.
 #
-# He is right and the cause is mechanical. Each row packs the state pill first
+# The cause of misalignment is mechanical. Each row packs the state pill first
 # with pack_end (so it sits rightmost) and the button second (to its left), so
 # THE BUTTON IS POSITIONED BY THE PILL WIDTH. The pill text is not fixed: "OK"
 # is two characters, "not run" is seven, "Not detected" is twelve, so a row
@@ -2070,10 +2002,10 @@ def native_presentation(key):
 # size inside the slot and is left-aligned in it, so the pills line up too
 # rather than each floating at its own offset.
 #
-# A FLOOR IS NOT ENOUGH AND THE FIRST VERSION OF THIS COMMENT WAS WRONG, found
-# by the inspector. It claimed the widest state word is "Not detected" and that
+# A FLOOR IS NOT ENOUGH. It is tempting
+# to assume the widest state word is "Not detected" and that
 # "if a longer state word is ever added, the slot grows and the column moves as
-# one". BOTH HALVES WERE FALSE:
+# one". BOTH HALVES ARE FALSE:
 #
 #   - The labels are not only the nine `ui.pill("literal")` sites. classify_exit
 #     also returns "sign-in needed" (14 characters, two more than the claimed
@@ -2272,6 +2204,27 @@ def failure_reason_lines(row, output):
     return kept
 
 
+# A BY-DESIGN MAC NO-CHANGE IS NOT A FAILURE.
+#
+# `health-control mac-change-all` exits 1 when it deliberately changed nothing:
+# the only eligible interface carries the default route, or --include-active
+# kept it because VPN or Tor is on, or no interface was eligible. The reason
+# lines were already shown (MAC_GUARD_REASONS), but under the summary
+# "MAC address randomization failed." and a red "failed" pill. The verdict
+# lines the producer prints decide it: `MAC_CHANGE: NO_CHANGE` or
+# `MAC_CHANGE: NO_INTERFACES_FOUND`, and never when `MAC_CHANGE: FAILURE`
+# appears anywhere (commands/macchanger.rs, cli_commands/mac_management.rs).
+# The dashboard reads the same markers ($lib/utils/macNoChange.ts).
+MAC_NO_CHANGE_SUMMARY = "Nothing to change: the MAC address was kept."
+
+
+def looks_mac_no_change(text):
+    text = str(text or "")
+    if "MAC_CHANGE: FAILURE" in text:
+        return False
+    return "MAC_CHANGE: NO_CHANGE" in text or "MAC_CHANGE: NO_INTERFACES_FOUND" in text
+
+
 def display_output(row, output, success=False):
     """Render useful producer output while withholding credential-shaped lines."""
     if success:
@@ -2285,6 +2238,8 @@ def display_output(row, output, success=False):
         if not isinstance(summary, str) or not summary.strip():
             return ""
         reasons = failure_reason_lines(row, output)
+        if looks_mac_no_change(output):
+            summary = MAC_NO_CHANGE_SUMMARY
         if reasons:
             return redact_secrets("\n".join([summary] + reasons))
         return redact_secrets(summary)
@@ -2298,18 +2253,18 @@ def display_output(row, output, success=False):
 
 # ── SUCCESS OUTPUT IS VISIBLE AFTER ONE SHARED SAFETY FILTER ────────────────
 #
-# THIS EXISTS BECAUSE I SHIPPED A CREDENTIAL DISCLOSURE. Commit b2d5a1925 made
+# SUCCESS OUTPUT CAN CARRY CREDENTIALS. Making
 # run_sequence_async() append every successful command's stdout to the visible
-# result panel, to fix the operator's "nothing happens when you enable it" on
-# Decoy traffic. A reviewer found what that generalised to: `Connect dante`
+# result panel, so that a switch is never silent, has a cost:
+# `Connect dante`
 # is an ordinary generic row (`sudo routing-switch connect dante`), and
 # routing-switch prints the live SOCKS5 credentials on its SUCCESS path,
 # `println!("• Username: {}", user)` and `• Password: {}` at
 # commands/connect.rs:1371-1376, with the same pair formatted into the usage
-# text at :1236-1256. So the fix for a silent switch put a working proxy
-# password into a panel that stays on screen until the window is closed.
+# text at :1236-1256. Unfiltered, a working proxy
+# password would sit in a panel that stays on screen until the window is closed.
 #
-# The operator's later WireGuard reproduction established the opposite product
+# The product
 # contract: an exit-zero command must not look like it did nothing. Declarative
 # rows therefore show useful producer stdout after report rendering and this
 # shared credential-line filter. `success_output` remains declarative metadata
@@ -2319,28 +2274,27 @@ def display_output(row, output, success=False):
 # identifiers.
 #
 # The redactor is now the common security boundary for BOTH success and failure
-# text. Any newly supported credential spelling belongs here with a regression
-# fixture, not in a per-row hidden-output exception that recreates silent GTK
-# controls.
+# text. Any newly supported credential spelling belongs here, not in a per-row
+# hidden-output exception that recreates silent GTK controls.
 # THE MARKER IS SEARCHED ANYWHERE IN THE LINE, NOT ANCHORED TO ITS START.
 #
-# A reviewer read the first version of this and rejected it: it matched
-# `^Password:` and therefore missed a one-line JSON `{"username":"u",
+# An anchored pattern such as
+# `^Password:` misses a one-line JSON `{"username":"u",
 # "password":"p"}`, a debug line `result: username=u password=p`, a quoted key,
 # and an inline `Authentication username: u password: p`. Failure output is
 # rendered for most rows, so a backend printing structured credentials before a
-# nonzero exit still leaked. An anchored pattern is the shape of redactor that
-# passes its own friendly fixture and fails on real output.
-# THE PLURAL IS A DIFFERENT STRING TO A REGEX, AND IT WAS THE ONE REAL
-# OUTPUT USED. `credential` did not match `Credentials:` because the next
+# nonzero exit would leak. An anchored pattern works on tidy sample text and
+# fails on real output.
+# THE PLURAL IS A DIFFERENT STRING TO A REGEX, AND REAL
+# OUTPUT USES IT. `credential` alone does not match `Credentials:` because the next
 # character is `s`, so a dante Connect line reading
 #     Credentials: https://proxy.invalid/alice:hunter2
-# was rendered verbatim in the GTK result panel while the `Username:` and
-# `Password:` lines beside it were correctly withheld. `_SECRET_URL` cannot
+# would be rendered verbatim in the GTK result panel while the `Username:` and
+# `Password:` lines beside it were withheld. `_SECRET_URL` cannot
 # cover it either: that pattern needs userinfo `user:pass@`, and this URL
-# carries the pair in its PATH, so there is no `@` to anchor on. Calibrated
-# both directions before landing: `Credential:` and `Credentials:` both match
-# now, and `Considerations:` still does not, so the `s?` does not widen the
+# carries the pair in its PATH, so there is no `@` to anchor on. Checked in
+# both directions: `Credential:` and `Credentials:` both match,
+# and `Considerations:` does not, so the `s?` does not widen the
 # marker into ordinary prose.
 _CRED_MARKER = re.compile(r"""(?ix)
     (?: pass (?: word | phrase )?
@@ -2424,19 +2378,19 @@ def run_sequence_async(button, surface, title, commands, execute, on_done=None,
 
     GLib.timeout_add_seconds(1, tick)
 
-    # WHAT A SUCCESSFUL COMMAND SAID USED TO BE THROWN AWAY.
+    # WHAT A SUCCESSFUL COMMAND SAYS IS SHOWN.
     #
-    # The failure arm below has always shown `output`. The success arm showed
-    # "Applied 1 of 1 change(s)." and discarded it, so every switch and every
-    # radio in every window was silent about what actually happened. The
-    # operator hit it on Decoy traffic, 2026-08-23: "now nothing happens when
-    # you enable it". Something did happen. `kodachi-decoy-traffic start` prints
-    # "Decoy traffic started, running until stopped (pid 12345)", and this
-    # function dropped that line on the floor.
+    # The failure arm below shows `output`. A success arm that showed only
+    # "Applied 1 of 1 change(s)." and discarded it would leave every switch and every
+    # radio in every window silent about what actually happened. Decoy traffic
+    # is the obvious case: enabling it would seem to do nothing.
+    # Yet `kodachi-decoy-traffic start` prints
+    # "Decoy traffic started, running until stopped (pid 12345)", and that
+    # line must reach the user.
     #
     # It is not specific to that row: "Decoy traffic is already running (pid N)"
     # and "Decoy traffic is already being started" are also exit-0 messages, and
-    # both are answers the user needs and could not see. A count of changes is a
+    # both are answers the user needs to see. A count of changes is a
     # receipt, not a result.
     #
     # The transcript keeps the commands that produced NO output out of it, so a
@@ -2454,7 +2408,7 @@ def run_sequence_async(button, surface, title, commands, execute, on_done=None,
                 body = body + "\n\n" + spoke
             if verify_success is None:
                 surface.result().show(title, preview_text, body, "OK", "on")
-                # G21. Every command in this path came from a switch or a choice
+                # Every command in this path came from a switch or a choice
                 # being applied, so reaching here means the machine changed.
                 refresh_status_cache()
             else:
@@ -2597,10 +2551,10 @@ def _mark_touched(widget, *_args):
 
 # The ONLY producers whose --json payload is allowed to be read UNWRAPPED.
 #
-# Review ROUND 3 finding 2: "the key `data` is absent" was too wide a
-# door. It admitted any flat producer, present or future, and a flat shape is
+# "the key `data` is absent" alone is too wide a
+# door. It admits any flat producer, present or future, and a flat shape is
 # usually a producer that failed before it built its envelope rather than one
-# that never had it. Measured on a test VM, 2026-08-23, over all 31
+# that never had it. Across all 31
 # non-systemd switch check commands in the product: exactly ONE is flat,
 # `online-auth license-status`, and the other 30 use the standard envelope. So
 # the allowlist is that one name, and it is a name, not a shape test.
@@ -2617,8 +2571,8 @@ def read_switch(key):
 
     A bare "unknown" pill could not tell those apart, and they are not the same
     fact: "no status command exists" is a gap in the product, while "refused" is
-    something the USER can act on. Six of six Devices switches read unknown on
-    a test VM purely because 47 binaries there are not root-owned.
+    something the USER can act on: on a machine whose Kodachi binaries are not
+    root-owned, every Devices switch would otherwise just read unknown.
 
     THE CONTRACT, read out of health-control's own source rather than guessed:
     `offline-<thing> --action check --json` returns the standard envelope whose
@@ -2630,9 +2584,9 @@ def read_switch(key):
 
     each with #[serde(skip_serializing_if = "Option::is_none")]. So an ABSENT
     key genuinely means the binary could not determine it, which is exactly the
-    unknown this function reports. An earlier version of this code sniffed the
-    prose output for words like "enabled", which would have read a sentence such
-    as "not enabled" as enabled and shown a confident, wrong switch.
+    unknown this function reports. Sniffing the prose output for words like
+    "enabled" instead would read a sentence such as "not enabled" as enabled
+    and show a confident, wrong switch.
 
     systemd units are asked with `is-active` and answer on stdout.
     Anything else stays unknown rather than guessing.
@@ -2698,16 +2652,16 @@ def read_switch(key):
         parameters={"json": True} if json_declared and not json_fixed else {})
     if looks_auth_refused(out):
         return None, "refused"
-    # PARSEABLE IS NOT AUTHORITATIVE. Review ROUND 3 finding 2: this
-    # function read a boolean out of any JSON it could parse, whatever the
-    # process exit code said and whatever the envelope said about itself. So a
-    # failing `license-status` that still printed `has_license:false` painted a
+    # PARSEABLE IS NOT AUTHORITATIVE. A
+    # function that read a boolean out of any JSON it could parse, whatever the
+    # process exit code said and whatever the envelope said about itself, would let a
+    # failing `license-status` that still printed `has_license:false` paint a
     # confident OFF switch from an ERROR, which is the same class of defect as
     # the prose sniffing this function's docstring was written about.
     #
-    # MEASURED on a test VM, 2026-08-23, all 31 non-systemd switch check
+    # Across all 31 non-systemd switch check
     # commands in the product: 31 of 31 exit 0 AND carry status "success",
-    # `tor-switch verify-tor-dns` included, which was the one I expected to
+    # `tor-switch verify-tor-dns` included, which might be expected to
     # report a nonzero exit for a negative answer and does not. So this gate
     # costs nothing today and closes the hole. If a future producer needs a
     # nonzero exit to mean a real answer, it is added here deliberately, by
@@ -2719,7 +2673,7 @@ def read_switch(key):
     except Exception:
         return None, "unreadable"
     # The envelope's own verdict, when it carries one. `status` is a string in
-    # every producer measured; anything that is not a success value means the
+    # every producer checked; anything that is not a success value means the
     # payload below describes a failure and its booleans are not state.
     if isinstance(payload, dict):
         declared = payload.get("status")
@@ -2732,7 +2686,7 @@ def read_switch(key):
                     for token in command.split())):
         # NOT EVERY PRODUCER WRAPS ITS PAYLOAD, AND ONE OF THEM IS A SWITCH.
         #
-        # Measured on a test VM, 2026-08-23: `online-auth license-status
+        # `online-auth license-status
         # --json` emits its fields at the TOP LEVEL (has_license, hardware_id,
         # tier_claim_v2, message, status) with no `data` object anywhere, unlike
         # `online-auth check-login --json`, which does use the standard envelope.
@@ -2747,8 +2701,8 @@ def read_switch(key):
         #
         # This does NOT change either CLI contract. The unwrapped shape is what
         # the dashboard already consumes, so rewriting the envelope to fix a GTK
-        # symptom would be the tail wagging the dog; the non-conformance is
-        # reported separately instead. Nothing here can misread envelope
+        # symptom would be the tail wagging the dog.
+        # Nothing here can misread envelope
         # metadata as state either: none of the names looked up below
         # (is_enabled, enabled, is_active, active, is_running, running,
         # is_blocked, and the per-command table) is an envelope field.
@@ -2775,7 +2729,7 @@ def read_switch(key):
     # note above this function was written about.
     #
     # So each entry below was read out of that command's actual --json payload
-    # on a test VM and chosen to MIRROR WHAT ITS OWN Enable/Disable PAIR
+    # on a real machine and chosen to MIRROR WHAT ITS OWN Enable/Disable PAIR
     # DOES, which is the only thing the switch is allowed to claim:
     #   ipv6-status         ipv6_enabled           the single top-level boolean
     #   dpms-status         dpms_enabled           the row is "Screen blanking
@@ -2809,12 +2763,11 @@ def read_switch(key):
         # if the `enabled` alias is ever dropped, this keeps the switch readable
         # instead of silently turning it unknown again.
         #
-        # WHAT ACTUALLY FIXED THE ROW was giving it a `check` at all. It drew
-        # unknown because kodachi_windows.py passed None, not because the payload
-        # could not be parsed. I published the wrong mechanism for a fix that
-        # works, which is only possible because the outcome agreed with me.
+        # WHAT MAKES THE ROW READABLE is its `check`. Without one it draws
+        # unknown because kodachi_windows.py passes None, not because the payload
+        # could not be parsed.
         "coldboot-defense-status": "protection_active",
-        # THE TWO ACCOUNT SWITCHES, both measured on a test VM 2026-08-23.
+        # THE TWO ACCOUNT SWITCHES.
         #
         #   check-login     -> {"data":{"is_logged_in":true,"message":
         #                       "Session is valid","status":"success"}}
@@ -2841,6 +2794,17 @@ def read_switch(key):
     }.get(subcommand)
     if single and isinstance(data.get(single), bool):
         return data[single], None
+    if subcommand == "companion-status":
+        # THE PHONE COMPANION IS TWO UNITS and its Enable/Disable pair starts or stops
+        # both: its own Tor and serve. health-control companion-status reports them as
+        # companion_tor_active and serve_active (companion.rs status_report) with no single
+        # boolean, so the switch is ON only when both run and OFF only when neither does.
+        # One of the two running is neither: it stays unknown, never a guessed position
+        # (the dashboard card calls that state "On, not running").
+        tor, serve = data.get("companion_tor_active"), data.get("serve_active")
+        if isinstance(tor, bool) and isinstance(serve, bool) and tor == serve:
+            return tor, None
+        return None, "unreadable"
     if subcommand == "ram-wipe-status":
         hooks = [data.get("systemd_hook_installed"),
                  data.get("sysv_hook_installed")]
@@ -2850,9 +2814,9 @@ def read_switch(key):
         # THE SWITCH'S PAIR ADDS AND REMOVES THE SYSTEM DNS REDIRECT, so the
         # only state it may claim is whether that redirect exists. The two
         # probes (`direct_method`, `port_method`) prove that Tor's DNSPort
-        # answers, which is a different question: measured on a test VM,
-        # 2026-09-05, resolv.conf pointed at dnscrypt on 127.0.0.1, no redirect
-        # rule existed, both probes answered true and this switch read ON.
+        # answers, which is a different question: with
+        # resolv.conf pointed at dnscrypt on 127.0.0.1 and no redirect
+        # rule, both probes answer true and the switch would read ON.
         #
         # tor-switch now publishes `system_dns_redirected` (and `is_enabled`
         # from it), read out of the firewall tables, which only root can do.
@@ -3290,19 +3254,15 @@ def build_declarative(name, target=None, parent=None):
         # content measures 852px minimum, so 640 + SIDEBAR_WIDTH resolved to
         # 940, which is 96px BELOW the width this window can draw.
         #
-        # READ THE CONSEQUENCE CAREFULLY. THE FIRST VERSION OF THIS COMMENT
-        # SAID THE WINDOW "OPENED 96px NARROWER THAN IT CAN DRAW", and that is
-        # WRONG. It is the third surviving copy of a claim already retracted in
-        # kodachi_ui.py and kodachi-repo-manager by b5036f669 on 2026-08-26.
-        # That commit named this line explicitly and routed it to the lane that
-        # owned this file; the lane stopped before landing it, so the retraction
-        # never reached here. GTK3 will not map a toplevel below its content
-        # minimum (a reviewer proved it with a positive control on
-        # 2026-08-26), so a window whose minimum exceeds its requested default
-        # simply OPENS AT THE MINIMUM. Nothing was ever clipped on open and
-        # nothing ever opened narrow.
+        # READ THE CONSEQUENCE CAREFULLY. IT IS TEMPTING TO SAY
+        # THE WINDOW "OPENS 96px NARROWER THAN IT CAN DRAW", and that is
+        # WRONG.
+        # GTK3 will not map a toplevel below its content
+        # minimum, so a window whose minimum exceeds its requested default
+        # simply OPENS AT THE MINIMUM. Nothing is clipped on open and
+        # nothing opens narrow.
         #
-        # THE DEFECT THAT WAS REAL is the DISAGREEMENT between the geometry
+        # THE DEFECT THAT IS REAL is the DISAGREEMENT between the geometry
         # this file declares and the geometry GTK produces. The product then
         # reasons about a width the user never gets, and any contract that
         # compares against the declared number fails while the window on screen
@@ -3324,17 +3284,15 @@ def build_declarative(name, target=None, parent=None):
 
     # ONE RADIO GROUP PER WINDOW, NOT PER SECTION.
     #
-    # These were inside the section loop, so every section started a FRESH
+    # Inside the section loop, every section would start a FRESH
     # Gtk.RadioButton group. A group always holds exactly one active member, so
-    # a window with three choice sections had THREE active radios, and Apply
-    # appended one command per group. Measured on a test VM by
-    # a reviewer driving the real footer button: the vpn window ran
+    # a window with three choice sections would have THREE active radios, and Apply
+    # would append one command per group: the vpn window would run
     #     sudo routing-switch connect amneziawg
     #     sudo routing-switch connect wireguard
     #     sudo routing-switch connect remote-tor
     # in one click, having touched nothing, under a footer reading "runs only
-    # what you changed". Kill Switch DISARMED itself the same way. Six of the
-    # thirteen windows were affected.
+    # what you changed". Kill Switch would DISARM itself the same way.
     #
     # The sections of a choice window are one question with grouped answers
     # (Not obfuscated / Obfuscated / Through Tor are all "which transport"), so
@@ -3377,11 +3335,10 @@ def build_declarative(name, target=None, parent=None):
 
     for section in spec["sections"]:
         # A SECTION WITH NO ROWS MUST NOT RENDER ITS HEADING.
-        # `section()` was called unconditionally, so an empty rows list drew a
+        # Calling `section()` unconditionally would draw, for an empty rows list, a
         # caption with an empty card underneath and nothing in it, which reads
         # to a user as a feature that failed to load rather than one that was
-        # never there. Removing the one empty section in the data fixes today;
-        # this stops the next one rendering at all. Found by an inspector.
+        # never there. This stops an empty section rendering at all.
         if not section["rows"]:
             continue
         section_icon = section_nav_icon(name, section)
@@ -3395,17 +3352,13 @@ def build_declarative(name, target=None, parent=None):
             if kind == "switch":
                 # LIVE STATE IS READ ON A WORKER, NOT HERE.
                 #
-                # This used to call read_switch() inline, so the window did not
-                # appear until every status command in it had run to completion,
-                # one after another, on the UI thread. Measured on
-                # a test VM once the auth chain was repaired and the
-                # commands actually ran: one `health-control offline-wifi
-                # --action check --json` costs 1579ms, and the windows took
+                # Calling read_switch() inline would keep the window from
+                # appearing until every status command in it had run to completion,
+                # one after another, on the UI thread. One `health-control offline-wifi
+                # --action check --json` costs about 1.6s, and the windows would take
                 #     harden 2.2s   status 2.7s   identity 6.4s
                 #     devices 11.4s   services 16.0s
-                # to put a single pixel on screen. Before the auth repair every
-                # check failed instantly, which is the only reason this was not
-                # visible earlier: the bug was PAID FOR by a second bug.
+                # to put a single pixel on screen.
                 #
                 # So the row is drawn immediately in a "reading" state and the
                 # real value is filled in when it arrives. `cell` is the mutable
@@ -3416,9 +3369,9 @@ def build_declarative(name, target=None, parent=None):
                 has_check = bool(row.get("check"))
                 # A row with no status command is never read, so it must not
                 # start life as "pending": paint_strip() counts pending cells
-                # and the Hardening window said "READING 1 of 7" for as long as
-                # it stayed open, the 1 being "Answer ping", which has no check
-                # by design (measured 2026-09-05 on a test VM).
+                # and the Hardening window would say "READING 1 of 7" for as long as
+                # it stayed open, the 1 being "Outgoing ping", which has no check
+                # by design.
                 cell = {"state": None, "why": "pending" if has_check else "no-status"}
                 widget = ui.switch_row(
                     card, row["name"], row.get("note"), leading=leading,
@@ -3448,8 +3401,8 @@ def build_declarative(name, target=None, parent=None):
                 off_cmd = direct_preview(row["off"]) if resolve(row["off"]) else None
                 if has_check:
                     pending.append((row, widget, cell))
-                # A TOOLTIP ON EVERY CONTROL, operator: "add proper tool tips to
-                # all controls". It names what the switch does in words first,
+                # A TOOLTIP ON EVERY CONTROL. It
+                # names what the switch does in words first,
                 # then the exact commands, then why it cannot be read if it
                 # cannot, so hovering always answers "what will this do to me".
                 # The command half of the tooltip is fixed and can be built now;
@@ -3465,13 +3418,12 @@ def build_declarative(name, target=None, parent=None):
                 if off_cmd:
                     tip.append(f"off:  {off_cmd}")
                 # AND THE COMMAND THAT PRODUCED THE STATE ON THE PILL.
-                # A switch showing "on" is making a claim, and until now the
-                # hover said which commands would CHANGE the setting but never
-                # which one was ASKED. That is the half a reader needs when the
-                # pill disagrees with what they believe, which is exactly the
-                # situation the operator photographed on a20/a30: the row said
-                # Torrify Off while the browser was demonstrably on Tor, and
-                # nothing on screen or in the hover named the command whose
+                # A switch showing "on" is making a claim, and a
+                # hover that says which commands would CHANGE the setting but never
+                # which one was ASKED leaves out the half a reader needs when the
+                # pill disagrees with what they believe: a row reading
+                # Torrify Off while the browser is demonstrably on Tor, with
+                # nothing on screen or in the hover naming the command whose
                 # answer that was, so the claim could not be checked.
                 check_cmd = (direct_preview(row["check"])
                              if row.get("check") and resolve(row["check"])
@@ -3556,7 +3508,7 @@ def build_declarative(name, target=None, parent=None):
                     # not leave a one-member group empty: set_active(False) on it
                     # is a no-op. So the FIRST protocol in the window was drawn
                     # filled in, and the window silently claimed a transport was
-                    # selected when nothing was. The operator saw AmneziaWG
+                    # selected when nothing was. The user saw AmneziaWG
                     # "selected" on a machine that was not connected to it.
                     # A hidden leader nobody can see or reach owns the group
                     # instead, so every visible radio starts genuinely empty and
@@ -3698,9 +3650,8 @@ def build_declarative(name, target=None, parent=None):
                 # ui.state_toggle() already makes for the switches next door.
                 # THE CHIP STRIP GETS ITS OWN LINE, AND THAT IS A WIDTH FIX.
                 #
-                # MEASURED 2026-09-04 on the live ISO, a test VM,
-                # DISPLAY=:0, sandbox page at its real opening width of 1064,
-                # every child of one catalog row:
+                # The widths of every child of one catalog row, with the
+                # sandbox page at its opening width of 1064:
                 #
                 #     child                       min   nat   alloc  expand
                 #     icon                         22    22      22   no
@@ -3711,15 +3662,15 @@ def build_declarative(name, target=None, parent=None):
                 #
                 # The three fixed controls take 592 of the row's 786px while
                 # the ONE column that says WHICH application the row is about
-                # gets 88, so `Monero Wallet GUI` rendered `Monero ...`
-                # (is_ellipsized True, measured) and its note wrapped to SEVEN
+                # gets 88, so `Monero Wallet GUI` renders `Monero ...`
+                # (is_ellipsized True) and its note wraps to SEVEN
                 # lines in the same 88px. Every other element is a fixed-width
                 # control, so the name is always the first thing to go.
                 #
                 # Ellipsizing the chips does NOT fix it: GTK hands a non-expand
                 # child its NATURAL width and only the remainder to the expand
-                # child, so capping the chips' MINIMUM (measured 338 -> 182)
-                # left the name at 88 unchanged. Only removing the chips from
+                # child, so capping the chips' MINIMUM (338 -> 182)
+                # leaves the name at 88 unchanged. Only removing the chips from
                 # this line frees their natural width.
                 #
                 # `inner` stays the row_box the runners style with `sel` and
@@ -3734,11 +3685,11 @@ def build_declarative(name, target=None, parent=None):
                 text = ui.vbox(2)
                 text.set_valign(Gtk.Align.CENTER)
                 text.pack_start(ui.lbl(row["name"], "row-name"), False, False, 0)
-                # THE NOTE IS THE ONE THE OPERATOR ACTUALLY READS, so the
+                # THE NOTE IS THE ONE THE USER ACTUALLY READS, so the
                 # Podman sentence is composed HERE, where the machine's state
                 # is known, rather than baked into kodachi_windows.py where it
-                # is not. The two terminal rows used to carry the promise in
-                # their static prose and kept promising it on a box with no
+                # is not. Static prose in the two terminal rows would carry the promise
+                # and keep promising it on a box with no
                 # container runtime.
                 note = row.get("note")
                 if row["podman"]:
@@ -3761,8 +3712,7 @@ def build_declarative(name, target=None, parent=None):
                 # `ready`, NOT `not run`. On an action row `not run` is right:
                 # it separates an unperformed check from a passing one. On a
                 # LAUNCHER it reads as a refusal, and next to a greyed PODMAN
-                # chip it read as one loudly enough that the operator asked
-                # "why i cant run pdaman and it says not run". Nothing has
+                # chip it reads as one. Nothing has
                 # failed here; the row is simply waiting to be pressed.
                 pill_slot.pack_start(ui.pill("ready", "off"), False, False, 0)
 
@@ -3793,14 +3743,14 @@ def build_declarative(name, target=None, parent=None):
                     # has no display socket, which is permanent and true on
                     # every machine. ANY row is refused when Podman itself is
                     # not installed, which is a property of THIS machine and
-                    # the user can fix it. Until 2026-08-25 both said the
-                    # first sentence, so a workstation with no Podman was told
+                    # the user can fix it. Saying the
+                    # first sentence for both would tell a workstation with no Podman that
                     # its container lacked a display socket.
                     #
-                    # It also left the two container-capable rows (the two
+                    # It would also leave the two container-capable rows (the two
                     # terminals) ENABLED with no Podman on the box, so the one
-                    # arm that was allowed to be pressed was the one that
-                    # failed after the click.
+                    # arm that was allowed to be pressed would be the one that
+                    # fails after the click.
                     if runtime == "podman" and not row["podman"]:
                         available, reason = False, kw.NO_DISPLAY_REASON
                     elif missing:
@@ -3818,9 +3768,8 @@ def build_declarative(name, target=None, parent=None):
                         available, reason = True, ""
                     # THE CHIP ITSELF CARRIES THE SHORT REASON. A disabled
                     # control whose reason is only in hover text is a control
-                    # the operator reads as broken, and he did: "why i cant run
-                    # pdaman and it says not run".
-                    display_label = label if available else "%s , %s" % (
+                    # the user reads as broken.
+                    display_label = label if available else "%s, %s" % (
                         label, "no display" if runtime == "podman"
                         and not row["podman"] else "not installed")
                     arm_tip = [f"{row['name']}: {label}",
@@ -4081,13 +4030,12 @@ def build_declarative(name, target=None, parent=None):
         def unavailable(rows, reason):
             """Every row says it could not read, and the strip says why. Never a zero score.
 
-            THE DEFECT THIS EXISTS TO PREVENT, found by an inspector on 2026-09-02 and it was
-            real: with no `available` check, a missing fwupd produced an EMPTY attribute list,
-            every row fell through the per-row "no matching attribute" arm and rendered a grey
-            "not offered", and the strip totalled "CHECKS 0 / 0 pass". Fourteen confident
-            statements about a platform nothing had read, plus a zero that looks like a clean
-            machine. The Rust producer refuses exactly this at firmware_security.rs:237-249 and
-            hands up a `reason`; the panel was throwing that away.
+            WITHOUT THE `available` CHECK, a missing fwupd produces an EMPTY attribute
+            list, every row falls through the per-row "no matching attribute" arm and
+            renders a grey "not offered", and the strip totals "CHECKS 0 / 0 pass":
+            fourteen confident statements about a platform nothing had read, plus a zero
+            that looks like a clean machine. The Rust producer refuses exactly this at
+            firmware_security.rs:237-249 and hands up a `reason`, which the panel shows.
             """
             for _r, h in rows:
                 try:
@@ -4108,7 +4056,7 @@ def build_declarative(name, target=None, parent=None):
             A REPLY OF THE WRONG SHAPE IS A REASON, NOT A CRASH. The reader hands over whatever
             JSON the command printed, and this runs as an idle callback on the UI thread, where
             an AttributeError on a list, a string or a number (or a `data`, `hsi` or attribute
-            that is not an object) used to escape and leave all fourteen rows "reading" for the
+            that is not an object) must not escape and leave all fourteen rows "reading" for the
             life of the window: the state the reader's own `finally` was written to close. So
             the reply is read inside one guard, and anything it raises becomes the panel's own
             failure state with the reason, through _exc_detail(), which cannot raise.
@@ -4153,8 +4101,8 @@ def build_declarative(name, target=None, parent=None):
                 name = str(attribute.get("name", "")).strip().lower()
                 if not name:
                     continue
-                # FINDING 6: fwupd genuinely emits "Platform debugging" TWICE, once under HSI-1
-                # and once under HSI-2, measured on this host. No key in the panel collides with
+                # fwupd genuinely emits "Platform debugging" TWICE, once under HSI-1
+                # and once under HSI-2. No key in the panel collides with
                 # a duplicated name today, but last-wins would silently pick one of two rows if
                 # one ever did, so a collision is recorded and surfaced in the tooltip rather
                 # than resolved by luck.
@@ -4184,7 +4132,7 @@ def build_declarative(name, target=None, parent=None):
                     if attribute.get("description"):
                         tip.append(str(attribute["description"]))
                     tip.append("fwupd reports: %s" % attribute.get("result", "unknown"))
-                    # FINDING 2. Unprivileged, the SPI family degrades from a real reading to
+                    # Unprivileged, the SPI family degrades from a real reading to
                     # `not-found`, which is indistinguishable from a genuine absence. The
                     # producer records which kind of run this was; hiding that here would let a
                     # degraded reading be read as a measurement.
@@ -4216,7 +4164,7 @@ def build_declarative(name, target=None, parent=None):
                 chassis = str(platform.get("chassis_type") or "unknown")
                 facts = [
                     ("PLATFORM", str(platform.get("cpu_model") or "unknown"), "state-val"),
-                    # FINDING 4. Collected and documented as load-bearing since fwupd stamps
+                    # Collected and documented as load-bearing since fwupd stamps
                     # `chassis[other]` into an INVALID id, and previously rendered nowhere, so
                     # the id had no visible cause.
                     ("CHASSIS", chassis, "warn" if chassis.lower() in ("other", "unknown") else "state-val"),
@@ -4267,15 +4215,15 @@ def build_declarative(name, target=None, parent=None):
                     continue
                 # ARGV COMES FROM THE BINDING, NEVER FROM THE REGISTRY STRING.
                 #
-                # This panel used to `shlex.split(command)` the registry's own
-                # payload and hand the pieces to subprocess.run, which is the
-                # one place in this file that parsed and executed a registry
+                # This panel never `shlex.split(command)`s the registry's own
+                # payload to hand the pieces to subprocess.run: that would make it
+                # the one place in this file that parses and executes a registry
                 # string. `shell()` a thousand lines up says the payload "is
                 # deliberately never parsed or executed", and the comment above
-                # this reader claimed the direct-execution contract governed it
-                # while the code beneath consulted no contract at all.
+                # this reader says the direct-execution contract governs it, so
+                # the code beneath must consult that contract.
                 #
-                # It was not only a purity problem. Many sibling registry rows
+                # It is not only a purity question. Many sibling registry rows
                 # carry a pipe (`... | kodachi-json-report`), and shlex.split
                 # would have passed `|` and the second program to
                 # health-control as literal arguments: no shell, so no pipe,
@@ -4305,7 +4253,8 @@ def build_declarative(name, target=None, parent=None):
                             "this reader runs one binding, the contract declares %d"
                             % len(bindings))
                     binding = bindings[0]
-                    argv = contract.argv_for(binding, {}) + ["--json"]
+                    # A read the window starts by itself never asks for a password.
+                    argv = contract.argv_for(binding, {}, interactive=False) + ["--json"]
                     fact_timeout = binding["timeoutSeconds"]
                 except (kd.DirectContractError, ValueError) as exc:
                     GLib.idle_add(settle_facts, key, None, _exc_detail(exc))
@@ -4434,15 +4383,14 @@ def build_declarative(name, target=None, parent=None):
         """Land one worker's answer on the UI thread. Never call off-thread."""
         # ORDER MATTERS HERE, AND GETTING IT WRONG ARMS APPLY.
         #
-        # This used to commit cell["state"] on its FIRST line and move the switch
-        # forty lines later. Anything that raised in between (measured: a stale
-        # kodachi_ui on the VM with no set_pill, AttributeError out of the
-        # idle_add callback) left the cell saying ON while the widget still read
+        # Committing cell["state"] on its FIRST line and moving the switch
+        # forty lines later would be wrong: anything that raised in between (a stale
+        # kodachi_ui with no set_pill, AttributeError out of the
+        # idle_add callback) would leave the cell saying ON while the widget still read
         # OFF. Apply compares exactly those two, sees a change nobody made, and
         # on the Devices window that is FIVE `--action disable` commands against
         # WiFi, Bluetooth, webcam, microphone and USB storage, from a window the
-        # user only opened. It is the BUG-02 shape rediscovered through a
-        # different door: state that disagrees with what is drawn.
+        # user only opened: state that disagrees with what is drawn.
         #
         # So the widget moves FIRST, the cell is committed only after, and
         # everything cosmetic below is wrapped: a failed pill or tooltip must
@@ -4463,10 +4411,10 @@ def build_declarative(name, target=None, parent=None):
         # AN UNREADABLE STATE MUST NOT BE DRAWN AS A DEFINITE "OFF".
         #
         # A Gtk.Switch has two looks and defaults to off, so every row whose
-        # probe was refused was drawn exactly like a row that is genuinely
-        # disabled. The operator reported it as lost settings on 2026-08-23:
-        # two Tuning controls he had turned on came back off after a reopen,
-        # while the strip above them said "CANNOT READ 2 refused, sign in".
+        # probe was refused would be drawn exactly like a row that is genuinely
+        # disabled, and to the user that looks like lost settings:
+        # two Tuning controls turned on come back off after a reopen,
+        # while the strip above them says "CANNOT READ 2 refused, sign in".
         # Nothing was unsaved. The read failed and the widget asserted a value
         # it did not have. `.unknown` draws it dashed and faded instead.
         #
@@ -4508,7 +4456,7 @@ def build_declarative(name, target=None, parent=None):
         # ONE WORKER PER CHECK, CAPPED. Serial reads were the whole cost: six
         # checks at ~1.6s each is the 11.4s the Devices window took to appear.
         # The cap keeps a 12-switch window from launching twelve sudo processes
-        # at once on a VM with two cores, which trades a slow window for a
+        # at once on a machine with two cores, which trades a slow window for a
         # thrashing one.
         def read_all():
             # THE PER-JOB ARM WAS NEVER THE EXPOSURE. `job.result()` is caught
@@ -4519,8 +4467,7 @@ def build_declarative(name, target=None, parent=None):
             # Any of those kills this thread with NOT ONE row settled, and
             # every pending switch then sits in its loading state for the life
             # of the window. That is worse than a single wedged button because
-            # one thread death takes out the whole batch. Reported by
-            # a reviewer 2026-08-23 as the third G51 vector.
+            # one thread death takes out the whole batch.
             #
             # `sent` is keyed on id(w) because the widget is the identity the
             # settle callback acts on, and a row dict is not hashable.
@@ -4600,22 +4547,21 @@ def build_declarative(name, target=None, parent=None):
         # APPLY ASKS FOR THE THREE SESSION-ENDING ACTIONS ONLY. It does NOT obey
         # the registry's confirm column, and the dock cell and rofi still do, so
         # this window and those two deliberately DISAGREE. See the block above
-        # SESSION_ENDING_CONFIRM_KEYS for the operator's 2026-08-22 ruling and
+        # SESSION_ENDING_CONFIRM_KEYS for that decision and
         # what it costs.
         #
-        # G96-b, 2026-08-23. This comment used to say Apply
-        # "OBEYS THE REGISTRY'S confirm COLUMN, exactly as the dock cell and rofi
-        # do", which `row_needs_confirm()` eleven lines below has contradicted
-        # since the ruling landed: it consults the three-key allowlist and
-        # `del row`s the row. The comment described the state this file was in
-        # BEFORE the change in the same commit that made it false, which is the
-        # direction that misleads, because it reads as the safer behaviour.
+        # Apply does not obey the registry's confirm column the way the dock cell
+        # and rofi do: `row_needs_confirm()` below
+        # consults the three-key allowlist and
+        # `del row`s the row. Saying otherwise would
+        # describe the safer-sounding behaviour, which is the
+        # direction that misleads.
         #
-        # The history the comment was recording is still true and still worth
+        # The history behind this is still true and still worth
         # keeping: switch and radio rows had NO confirmation path at all, so
         # "Paranoid", every kill-switch level, every torrify mode, WiFi off and
         # SSH off ran on one click of Apply while the same actions asked first
-        # from a dock cell. That gap is closed; what closed it is the allowlist,
+        # from a dock cell. That gap is closed by the allowlist,
         # not the column.
         #
         # ONE dialog for the whole Apply rather than one per command, and it
@@ -4811,11 +4757,11 @@ def build_declarative(name, target=None, parent=None):
                 spec.get("title", name), "\n".join(item[0] for item in sequence),
                 # `_exc_detail` here too. This one is milder than the
                 # worker-start sites, because `_button.set_sensitive(True)`
-                # four lines above has already run, so the operator is not
+                # four lines above has already run, so the user is not
                 # left with a dead button. What a raising `__str__` costs
                 # here is the explanation plus an exception escaping a GTK
                 # callback, which lands in the console and nowhere the
-                # operator can see. A `start_daemon`-call-site census cannot
+                # user can see. A `start_daemon`-call-site census cannot
                 # see this site at all: it is an ordinary `except` around a
                 # sequence runner, not a thread start.
                 "Nothing was run because the direct worker could not "
@@ -4870,7 +4816,7 @@ def _human_json_lines(value, level=0):
         # Blank strings are padding, never information: conky-status keeps
         # data.dns.nameservers at exactly three slots for the panel, so the
         # Status window's "DNS Servers In Use" row printed "• 127.0.0.1" and
-        # then two empty bullets (measured 2026-09-05 on a test VM).
+        # then two empty bullets.
         value = [child for child in value
                  if not (isinstance(child, str) and not child.strip())]
         if not value:
@@ -4905,10 +4851,9 @@ def render_report_stream(text):
         #SECTION Summary
         #ROW     Max score    93.0    neutral
 
-    The old path piped that to the status window, which rendered it. My inline
-    panel printed it verbatim, so the user saw a wall of "#ROW" markup. The
-    operator's words were "[expletive] ugly output", and he was right: showing a
-    presentation protocol to a human is not showing them their answer.
+    Printed verbatim, that is a wall of "#ROW" markup: a presentation protocol
+    shown to a person instead of their answer. So this panel lays it out the
+    way the status window does.
 
     Same transformation kodachi-dock-action:strip_report_tags() already applies
     for the notification path, so the two surfaces agree rather than each
@@ -4990,7 +4935,7 @@ CANCELLED_MARKERS = (
 # exits above and the skipped-workflow count below.
 #
 # A binary that could not honour the request, fell back to something else and
-# still exited 0. `dns-switch switch random` is the measured case: when the
+# still exited 0. `dns-switch switch random` is the known case: when the
 # random provider cannot be reached it applies the fallback servers, says so in
 # `message`, and sets the envelope's `status` to "warning". None of that reaches
 # this window, because `execute_random` returns Ok whatever the payload says and
@@ -5004,21 +4949,18 @@ CANCELLED_MARKERS = (
 # user actually sees. Both markers are past-tense statements about the REQUEST,
 # so a command that merely mentions applying something in passing does not match.
 #
-# A SWEEP OF EVERY .rs UNDER dashboard/hooks/rust FOUND EXACTLY ONE OTHER
-# PRODUCER OF EITHER SENTENCE: health-control/src/cli_commands/usb_security.rs
-# :853 prints "USB policy for device {} was NOT applied (USBGuard rejected it)".
+# A SWEEP OF THE SOURCE OF EVERY KODACHI RUST PROGRAM FOUND EXACTLY ONE OTHER
+# PRODUCER OF EITHER SENTENCE: health-control's USB security command prints
+# "USB policy for device {} was NOT applied (USBGuard rejected it)".
 # The comparison is lower-cased, which is why that line's capitalised NOT
 # matches.
 #
-# I FIRST WROTE THAT IT WAS A SECOND MEMBER OF THE CLASS. IT IS NOT, AND THE
-# ERROR WAS NOT IN THE SWEEP. A reviewer re-derived the sweep over the same
-# 1160 .rs files and reproduced my file list EXACTLY, then read the one thing I
-# had not: that println sits in the `_` arm of the match on `outcome_status`,
-# i.e. the FAILED arm, and outcome.rs:87 maps `Partial | Failed` to exit 1. So
+# IT IS NOT A SECOND MEMBER OF THE CLASS, although a text search says it is:
+# that println sits in the `_` arm of the match on `outcome_status`,
+# i.e. the FAILED arm, and health-control maps `Partial | Failed` to exit 1. So
 # it is a HARD FAILURE that already paints red correctly, a DIFFERENT class, and
-# never an exit-0 lie. The sweep agreed with my hypothesis and I stopped there
-# instead of reading the exit code, which is the "distrust agreement" failure in
-# the project rule file. The correction is in `classify_exit`, which now carries the class
+# never an exit-0 lie. A sweep that matches text and does not read the exit
+# code would put it in the class, which is why `classify_exit` carries the class
 # definition in the predicate: `code == 0 and looks_not_applied(text)`.
 NOT_APPLIED_MARKERS = (
     "was not applied",
@@ -5031,13 +4973,9 @@ NOT_APPLIED_MARKERS = (
 #
 # ITS OWN TUPLE, NOT A ROW IN NOT_APPLIED_MARKERS, and the difference is the
 # whole gate. Adding it there and widening the code test to
-# `code in (0, REPO_UNCHANGED_EXIT)` made ANY command exiting 3 while printing
+# `code in (0, REPO_UNCHANGED_EXIT)` would make ANY command exiting 3 while printing
 # "was not applied" read as neutral, which is exactly the reopening that the
-# comment eight lines below preserves against for code 0. My own contract
-# tested exit 3 with "Segmentation fault" and never exit 3 with "was not
-# applied", so the widening had no detector. Latent when found (0 files under
-# dashboard/hooks/rust print "already configured by"), armed for the next one.
-# Found by the inspector, 2026-08-30.
+# comment eight lines below preserves against for code 0.
 REPO_UNCHANGED_MARKERS = (
     "is already configured by",
 )
@@ -5058,20 +4996,20 @@ def looks_repo_unchanged(text):
 # dock cell, not only the repository ones, and 3 from some other binary means
 # whatever that binary decided it means. A bare `code == 3` would repaint
 # unrelated failures as neutral, which is the same over-broad reading that
-# made a plain nonzero look like a crash. Found by the inspector, 2026-08-30:
-# fixing the false green in one consumer had installed a false RED in this one.
+# made a plain nonzero look like a crash: fixing a false green in one
+# consumer must not install a false RED in another.
 REPO_UNCHANGED_EXIT = 3
 
 
 def looks_auth_refused(text):
     """Was this command REFUSED before it ran, rather than run and failed?
 
-    Measured on a test VM: 47 binaries under /opt/kodachi/dashboard/hooks
-    are not root-owned, so every auth-gated verb answers
+    On a machine where the binaries under /opt/kodachi/dashboard/hooks are not
+    root-owned, every auth-gated verb answers
         "Authentication failed: Trusted authentication path is not root-owned"
-    and the switch that asked reads UNKNOWN. The operator saw six of six Devices
-    switches say `unknown` and reasonably asked why. "Unknown" and "refused" are
-    different facts and only the second one tells the user what to do about it.
+    and a switch that only said UNKNOWN would leave the user guessing why.
+    "Unknown" and "refused" are different facts and only the second one tells
+    the user what to do about it.
     """
     low = (text or "").lower()
     return any(m in low for m in AUTH_REFUSED_MARKERS)
@@ -5123,23 +5061,22 @@ def classify_exit(code, text, action=False):
     action result. ``action=True`` therefore maps any non-auth failure to the
     terminal failed state even when the command printed useful diagnostics.
 
-    A NON-ZERO EXIT IS NOT AUTOMATICALLY A FAILURE HERE. Measured on
-    a test VM: `deps-checker check-all` exits 1 after 15.9s because it
-    FOUND missing dependencies, and `permission-guard scan` exits 1 because it
-    FOUND three files needing attention. In both cases the exit code IS the
-    answer and the payload is complete. Painting those the same colour as a
-    crash trains the user to ignore the colour.
+    A NON-ZERO EXIT IS NOT AUTOMATICALLY A FAILURE HERE. `deps-checker
+    check-all` exits 1 because it FOUND missing dependencies, and
+    `permission-guard scan` exits 1 because it FOUND files needing attention.
+    In both cases the exit code IS the answer and the payload is complete.
+    Painting those the same colour as a crash trains the user to ignore the
+    colour.
 
     THE PREDICATE IS THE PRESENCE OF A PAYLOAD KEY, NOT THE NON-EMPTINESS OF A
-    STRING. An earlier change shipped a length check on an `output` field this
-    afternoon and it inverted their diagnosis, because the HEALTHY envelope has
-    no `output` key at all while the FAILED one has `"output": ""`. A length
-    check reads 0 for both and cannot tell absence from emptiness. So: parse the
-    envelope, look for a payload key, and fall back to "did it say anything at
-    all" only when the output is not JSON.
+    STRING. The HEALTHY envelope has no `output` key at all while the FAILED
+    one has `"output": ""`, so a length check reads 0 for both and cannot tell
+    absence from emptiness. So: parse the envelope, look for a payload key,
+    and fall back to "did it say anything at all" only when the output is not
+    JSON.
     """
-    # NO RAW EXIT CODES. Operator: "what does exist 0 mean user will not
-    # understand it". The number is developer detail; the user needs the verdict.
+    # NO RAW EXIT CODES. "Exit 0" means nothing to a user;
+    # the number is developer detail and the user needs the verdict.
     # The exact code still reaches them, in the tooltip, so nothing is hidden.
     # A WORKFLOW THAT SKIPPED ITS DESTRUCTIVE STEPS EXITS 0 AND SAYS
     # "COMPLETED". THAT IS NOT A SUCCESS AND MUST NOT BE PAINTED GREEN.
@@ -5158,10 +5095,10 @@ def classify_exit(code, text, action=False):
     # critical. Those steps will ALWAYS be skipped from a GUI, by design.
     #
     # So the honest outcome is not to force them through, it is to STOP CALLING
-    # IT SUCCESS. Measured before this: "Wipe traces" ran 1 of 5 steps, wiped
-    # nothing, and showed a green pill under a dialog the user had just accepted
-    # saying the data would be destroyed. Same class as the Firejail launcher
-    # that promised a sandbox it did not provide.
+    # IT SUCCESS. Without this, "Wipe traces" could run 1 of 5 steps, wipe
+    # nothing, and show a green pill under a dialog the user had just accepted
+    # saying the data would be destroyed. Same class as a Firejail launcher
+    # that promises a sandbox it does not provide.
     if looks_cancelled(text):
         return "cancelled", "off"
     skipped = _workflow_skipped_count(text)
@@ -5172,18 +5109,17 @@ def classify_exit(code, text, action=False):
     # so a predicate placed after `code == 0` could never run.
     #
     # AND THE `code == 0` IS PART OF THE PREDICATE, NOT A REDUNDANT GUARD.
-    # G47, 2026-08-23. The class is "exited 0 while saying it
-    # did not do the job", and that definition was written in the comment above
-    # instead of in the test, so the test admitted a member the class excludes.
+    # The class is "exited 0 while saying it
+    # did not do the job", and that definition belongs in the code as well as
+    # the comment, or the predicate admits a member the class excludes.
     # health-control's `usb-policy` prints "was NOT applied (USBGuard rejected
     # it)" from the FAILED arm of its match and exits 1 (outcome.rs:87 maps
     # Partial|Failed to 1). Reaching this line before `if action: return
-    # "failed", "err"` below, that hard failure painted the ORANGE
-    # "not applied" pill instead of the RED "failed" one, which is G44's own
-    # defect running the other way: G44 stopped a refusal being painted as a
-    # success, and without this clause it started painting a failure as a
-    # refusal. Latent rather than live today (0 of 82 dock-actions.tsv rows
-    # invoke health-control), and armed for the next row that does.
+    # "failed", "err"` below, that hard failure would paint the ORANGE
+    # "not applied" pill instead of the RED "failed" one: the not-applied
+    # rule exists to stop a refusal being painted as a
+    # success, and without this clause it would paint a failure as a
+    # refusal.
     if code == REPO_UNCHANGED_EXIT and looks_repo_unchanged(text):
         return "not applied", "warn"
     if code == 0 and looks_not_applied(text):
@@ -5192,6 +5128,8 @@ def classify_exit(code, text, action=False):
         return "OK", "on"
     if looks_auth_refused(text):
         return "sign-in needed", "warn"
+    if code == 1 and looks_mac_no_change(text):
+        return "nothing to change", "warn"
     if action:
         return "failed", "err"
     payload = False
@@ -5213,9 +5151,9 @@ def classify_exit(code, text, action=False):
 def show_output(parent, title, command, code, text):
     """Put long command output in a transient Design 1 surface.
 
-    Every Show and Run row used to throw stdout, stderr AND the exit code away,
-    so a report button was indistinguishable from a no-op and a failed action
-    looked exactly like a successful one. A dock cell whose answer is longer
+    A Show or Run row that threw stdout, stderr AND the exit code away would
+    make a report button indistinguishable from a no-op and a failed action
+    look exactly like a successful one. A dock cell whose answer is longer
     than a line gets a WINDOW with a Close button, not a notification and not
     silence.
 
@@ -5357,13 +5295,12 @@ def make_runner(win, row, target=None, pill_slot=None, row_box=None):
 
         # THE COMMAND RUNS ON A WORKER THREAD, NOT THE UI THREAD.
         #
-        # shell() used to be called straight from the click handler, which is the
-        # GTK main loop. `workflow-manager state` takes 20.2s and
-        # `deps-checker check-all` 15.9s, measured on a test VM, and for
-        # every one of those seconds the whole window was frozen: no scrolling,
-        # no other button, no close. The operator hit it immediately, in his
-        # words "the window freezed i cant click anything after clicking on the
-        # show full report". It also made a progress indicator impossible,
+        # Calling shell() straight from the click handler, which is the
+        # GTK main loop, freezes the window: `workflow-manager state` takes 20.2s and
+        # `deps-checker check-all` 15.9s, and for
+        # every one of those seconds the whole window would be frozen: no scrolling,
+        # no other button, no close, nothing after a click on
+        # "show full report". It would also make a progress indicator impossible,
         # because a frozen main loop cannot animate anything.
         #
         # So: disable the button, say "working", run off-thread, and come back to
@@ -5371,11 +5308,11 @@ def make_runner(win, row, target=None, pill_slot=None, row_box=None):
         # touch GTK from a worker.
         # A BARE "working" IS INDISTINGUISHABLE FROM A HUNG BUTTON.
         #
-        # `integrity-check check-signatures --json` takes 149 SECONDS on
-        # a test VM (measured, 30 binaries). For 149 seconds the only
-        # feedback was the word "working", which is exactly what a dead button
-        # would show, and the operator reported those rows as "some buttons
-        # return nothing they dont work". A running clock is the difference
+        # `integrity-check check-signatures --json` takes about 149 SECONDS
+        # for 30 binaries. For 149 seconds a bare
+        # "working" is exactly what a dead button
+        # would show, and those rows would look like
+        # buttons that return nothing. A running clock is the difference
         # between "this is slow" and "this is broken", and it costs one timer.
         def begin_working():
             original = button.get_label()
@@ -5466,18 +5403,16 @@ def make_runner(win, row, target=None, pill_slot=None, row_box=None):
             return False
 
         def worker_start_failed(exc):
-            # THE `try` BELOW COVERS THE SECRET WIPE, NOT THE MESSAGE, AND THE
-            # 2026-08-26 CENSUS SCORED THIS SITE AS GUARDED BECAUSE THE FUNCTION
-            # CONTAINS A `Try` AT ALL. It asked "does this callback contain a
+            # THE `try` BELOW COVERS THE SECRET WIPE, NOT THE MESSAGE, AND A
+            # CHECK THAT SCORES THIS SITE AS GUARDED BECAUSE THE FUNCTION
+            # CONTAINS A `Try` AT ALL ASKS "does this callback contain a
             # try?" where the question is "is the FORMAT inside a try body?".
-            # This one is worse than the four lambdas that census did fix: the
+            # This site is worse than the four lambdas: the
             # format is an ARGUMENT to `done(...)`, so a raising `__str__` means
             # `done` is never entered, and `done`'s own
             # `button.set_sensitive(True)` / `set_label(original)` above never
             # run. That is exactly the permanently dead button `_exc_detail`
-            # exists to prevent, on the kodachi_direct worker path. Found by an
-            # independent inspector re-deriving the census with the correct
-            # predicate.
+            # exists to prevent, on the kodachi_direct worker path.
             try:
                 kd.wipe_secret(stdin_values)
             except BaseException:
@@ -5494,7 +5429,7 @@ def make_runner(win, row, target=None, pill_slot=None, row_box=None):
             label, tone = "opened", "on"
         else:
             label, tone = classify_exit(code, out, action=mutates(row))
-        # G21. Only on a real success, only for a row that DOES something, and
+        # Only on a real success, only for a row that DOES something, and
         # never for a launcher: `execution == "launch"` means an application was
         # opened, which has changed nothing yet.
         if (tone == "on" and mutates(row)
@@ -5650,10 +5585,10 @@ def _run_reporting(argv, surface, title, preview, pill_slot, button,
     the survival heuristic would score every successful stop as a failure. This
     one waits for the exit code and shows the command's own words.
 
-    `after` re-reads the page. Without it the operator stops a container and the
-    row still says running, so he presses it again. A control surface that does
-    not refresh itself is a control surface that lies for as long as he looks
-    at it.
+    `after` re-reads the page. Without it the user stops a container and the
+    row still says running, so they press it again. A control surface that
+    does not refresh itself is a control surface that lies for as long as the
+    user looks at it.
     """
     def done(ok, body):
         button.set_sensitive(True)
@@ -5710,13 +5645,13 @@ def _run_reporting(argv, surface, title, preview, pill_slot, button,
     # THE ONLY DAEMON START IN THIS FILE THAT WAS NOT SETTLED ON FAILURE.
     # The button is already dead by this point: `set_sensitive(False)` and
     # `set_label("working")` ran ten lines up. If `Thread.start()` raises,
-    # nothing re-enables it, so the operator is left with a control that reads
+    # nothing re-enables it, so the user is left with a control that reads
     # "working" forever and cannot be pressed again, which is precisely the
     # state `start_daemon` exists to prevent. The other ten thread starts in
-    # this file already route through it; this one was missed, and the arm that
-    # was supposed to catch it counted a SPELLING (`threading.Thread(` appearing
-    # once in the whole file) that stopped being true the day `start_daemon`
-    # began ACCEPTING a prepared thread instead of constructing one. A stale
+    # this file route through it, and so does this one. A check that
+    # counts a SPELLING (`threading.Thread(` appearing
+    # once in the whole file) stops being true the day `start_daemon`
+    # begins ACCEPTING a prepared thread instead of constructing one. A stale
     # count fails on the day of the refactor and then gets re-typed, so it never
     # gets to fail on the day of the defect.
     #
@@ -5726,15 +5661,11 @@ def _run_reporting(argv, surface, title, preview, pill_slot, button,
     # `_exc_detail`, which reads the class NAME (always safe) and attempts the
     # text separately.
     #
-    # AN EARLIER VERSION OF THIS COMMENT SAID "the ten sibling `start_daemon`
-    # recoveries in this file do not [defend], and that shared shape is
-    # REPORTED rather than swept". Both halves were wrong. An independent
-    # inspector took the claim at face value and repeated it, which is how a
-    # wrong denominator written in a comment becomes a wrong finding. Measured
-    # by AST rather than by reading, over all eleven `start_daemon` sites:
-    # three named callbacks were ALREADY guarded, four callbacks ignore the
-    # exception entirely and cannot be hurt by it, and FOUR lambdas formatted
-    # it unguarded. Those four now call `_exc_detail` too, so the class is
+    # THE OTHER start_daemon RECOVERIES ARE COVERED TOO.
+    # Over all eleven `start_daemon` sites:
+    # three named callbacks are guarded, four callbacks ignore the
+    # exception entirely and cannot be hurt by it, and FOUR lambdas format
+    # it unguarded, so those four call `_exc_detail` too: the class is
     # swept rather than reported, and it is a helper call at each site rather
     # than a refactor of the surrounding code.
     def reporting_start_failed(exc):
@@ -5822,15 +5753,15 @@ def _spawn_detached(argv, surface, title, preview, pill_slot, row_box, button,
                         #   make_launch_runner's `row["terminal"]` path
                         #     spawns the same xfce4-terminal directly.
                         #
-                        # Observed on the .198 test VM 2026-08-28: clicking
+                        # For example, clicking
                         # "Launch in a container" on the XFCE Terminal row
                         # opened a window titled "Kodachi Disposable Container
-                        # Shell", `podman ps` showed
+                        # Shell", `podman ps` shows
                         # kodachi-disposable-275430-12508 Up 17 seconds, and
-                        # this window drew a red `failed` pill over the sentence
+                        # this window would draw a red `failed` pill over the sentence
                         # "The isolation launcher exited with code 0." A
                         # successful launch reported as a failure is worse than
-                        # a silent one: it teaches the operator to distrust the
+                        # a silent one: it teaches the user to distrust the
                         # arm that just worked.
                         #
                         # A non-zero code keeps its old meaning exactly, so the
@@ -5869,17 +5800,17 @@ def make_isolated_runner(win, row, chosen, target=None, pill_slot=None,
             surface.result().show(row["name"], "", kw.NO_DISPLAY_REASON,
                                   "refused", "err")
             return
-        # THE SECOND HALF OF THE SAME POLICY, AND IT WAS MISSING. The comment
+        # THE SECOND HALF OF THE SAME POLICY. The comment
         # above says the window's answer must not live only in a widget's
-        # sensitivity, and then only the no-display half was re-checked here:
-        # "Podman is not installed on this machine" lived ONLY in the chip,
+        # sensitivity, so the Podman half is re-checked here too:
+        # "Podman is not installed on this machine" must not live ONLY in the chip,
         # decided ONCE when the window was built. This window is a dock
-        # destination the operator leaves open, so the runtime can be removed,
+        # destination the user leaves open, so the runtime can be removed,
         # or the build-time detection can be wrong, and the arm stays sensitive
-        # because nothing rebuilt it. Measured 2026-08-26 on a box with no
-        # Podman: the click spawned
+        # because nothing rebuilt it. On a box with no
+        # Podman the click would spawn
         #   kodachi-isolation-launcher podman xfce-terminal
-        # and the adapter does not check either, so it surfaced as a raw
+        # and the adapter does not check either, so it would surface as a raw
         # podman-not-found instead of the sentence this window already owns.
         if runtime == "podman" and not container_runtime_ready():
             surface.result().show(row["name"], "", kw.PODMAN_ABSENT_REASON,
@@ -5913,7 +5844,7 @@ def make_isolated_runner(win, row, chosen, target=None, pill_slot=None,
             "The isolation launcher exited with code %d.",
             # The podman arm always lands here, so it gets its own sentence
             # rather than borrowing the survival one, which would claim more
-            # than was measured: the launcher's own success is what was seen,
+            # than is known: the launcher's own success is what was seen,
             # not the container's continued life.
             "Handed off under %s. The launcher exited cleanly."
             % ISOLATION_RUNTIME_LABELS[runtime].lower())
@@ -5986,7 +5917,7 @@ def make_launch_runner(win, row, target=None, pill_slot=None, row_box=None):
                     # back to the enclosing open paren, so a comment sitting
                     # outside any call walks off the top of the file, is
                     # reported as line 1, and reads as an unguarded strict
-                    # decode that does not exist. Measured 2026-08-25.
+                    # decode that does not exist.
                     done = subprocess.run(
                         argv, stdin=subprocess.DEVNULL, capture_output=True,
                         text=True, errors="replace", timeout=SHELL_TIMEOUT)
@@ -6061,10 +5992,10 @@ def make_surface_opener(parent, row, target=None):
             # of Popen (a TypeError from a non-str element in argv) skipped
             # `done` entirely, leaving the button desensitised and labelled
             # "opening" for the life of the window, with no error and no
-            # recovery but closing it. Same mechanism as G51: a handler that
+            # recovery but closing it. A handler that
             # reads on the page as "launch failure is handled" while being
-            # blind to a sibling exception type. Reported in review
-            # 2026-08-23, who also killed both operator-reachable triggers
+            # blind to a sibling exception type is the silent-thread-death shape. No
+            # user-reachable trigger is known,
             # they could find, so this is uniformity rather than a live bug.
             # `_exc_detail`, NOT AN f-STRING, AND THE PAIR IS THE POINT.
             # The `start_daemon` lambda five lines below already routes through
@@ -6101,7 +6032,7 @@ def make_surface_opener(parent, row, target=None):
 #
 # ALL THREE FAIL LOUD, NEVER EMPTY. An absent runtime and a runtime with nothing
 # running produce the same empty list, and only one of those means "nothing is
-# running". Every one of these says which it measured.
+# running". Every one of these says which it found.
 
 PODMAN_BIN = "/usr/bin/podman"
 FIREJAIL_BIN = "/usr/bin/firejail"
@@ -6112,9 +6043,9 @@ CONTAINER_METADATA = os.path.join(CONTAINER_ASSET_DIR, "kodachi-workbench.json")
 FIREJAIL_PROFILE_DIR = "/etc/firejail"
 # ── ONE ANSWER ABOUT THE CONTAINER RUNTIME, SHARED BY FIVE SURFACES ───────
 #
-# "why [expletive] absent and unknown !!!", the operator, 2026-08-25, on the Images
-# page. He was right, and the answer was one fact reported five different ways
-# in five local vocabularies, none of which said the fact:
+# ONE FACT, FIVE SURFACES. Without a shared answer, the one fact behind
+# the Images page would be reported five different ways
+# in five local vocabularies, none of which says the fact:
 #
 #   Applications   a greyed PODMAN chip whose reason lived in a tooltip,
 #                  and the reason it gave was the WRONG one (see
@@ -6124,8 +6055,7 @@ FIREJAIL_PROFILE_DIR = "/etc/firejail"
 #   Images         two warn pills reading `absent` and one reading `unknown`
 #
 # There is exactly ONE cause behind all of it on a workstation: Podman is not
-# installed. It IS in the ISO package list
-# (livebuilds/kodachi-terminal-build/config/package-lists/live.list.chroot),
+# installed. It IS in the live image's package list,
 # so a Kodachi live session has every one of these pages working, and this
 # banner is what tells the reader which of the two machines they are on.
 #
@@ -6133,7 +6063,7 @@ FIREJAIL_PROFILE_DIR = "/etc/firejail"
 # window ends up announcing a missing runtime that is installed, which is the
 # same defect the Profiles page was written to avoid.
 def podman_binary():
-    """Use the manager's override only inside its explicitly gated test world."""
+    """Use the manager's override only where the manager itself honours it."""
     if os.environ.get("KODACHI_CONTAINER_TEST_ASSET_DIR"):
         return (os.environ.get("KODACHI_CONTAINER_TEST_PODMAN_BIN")
                 or PODMAN_BIN)
@@ -6166,7 +6096,7 @@ def container_prerequisites():
         present = os.path.exists(path) and (
             os.access(path, os.X_OK) if label == "Podman" else True)
         if present:
-            rows.append((label, "%s , %s" % (why, path), "on", "installed"))
+            rows.append((label, "%s, %s" % (why, path), "on", "installed"))
         else:
             missing.append(label)
             rows.append((label, "%s  NOT on this system at %s." % (why, path),
@@ -6250,16 +6180,15 @@ def isolation_arm_missing(row, runtime, common_missing=()):
 def podman_row_sentence(row):
     """What THIS MACHINE can honestly say about Podman for one reviewed row.
 
-    THREE PRESENTATION SITES USED TO DERIVE THIS FROM row["podman"] ALONE, and
-    only the chip was corrected on 2026-08-25. So on a workstation with no
-    Podman the XFCE Terminal row drew, at the same instant, on the same row:
+    THREE PRESENTATION SITES NEED THIS, and deriving it from row["podman"]
+    alone at any of them is wrong. On a workstation with no Podman the XFCE
+    Terminal row would draw, at the same instant, on the same row:
 
         "Podman opens the offline disposable container shell instead."   note
         "Podman: offline disposable container shell"                     tooltip
-        "PODMAN , not installed"                                         chip
+        "PODMAN, not installed"                                         chip
 
-    Two of the three contradicted the third, which is the same wrong-cause
-    defect the 2026-08-25 fix existed to remove, surviving on its siblings.
+    two statements contradicting the third.
 
     The split that makes it impossible to reintroduce: `row["podman"]` is a
     property of the ROW and belongs in kodachi_windows.py, whether a container
@@ -6336,15 +6265,15 @@ def _live_page(target, title, subtitle, sections_fn, extra_top=None):
     narrow, allowed version of the rule that a surface must not re-render
     itself: there is no text entry, no selection and no scroll container inside
     these cards, so replacing their children cannot take anything out of the
-    operator's hands. The header, the Refresh button and the footer are built
+    user's hands. The header, the Refresh button and the footer are built
     once and are never touched again.
 
     `extra_top` is how a page that DOES need a text entry keeps that promise.
     It is called once with the repaint callback, and whatever it returns is
-    packed ABOVE the holder and never touched again, so the operator can be
-    halfway through typing a program name while the cards below him re-read.
-    Putting the entry inside the holder instead would destroy the widget he is
-    typing into on every refresh, which is the exact defect the rule exists to
+    packed ABOVE the holder and never touched again, so the user can be
+    halfway through typing a program name while the cards below re-read.
+    Putting the entry inside the holder instead would destroy the widget they
+    are typing into on every refresh, which is the exact defect the rule exists to
     prevent.
 
     A row is (name, detail, tone, tag) and may carry two more elements:
@@ -6403,7 +6332,7 @@ def _live_page(target, title, subtitle, sections_fn, extra_top=None):
                     # already spells out, so colour is never the only channel.
                     slot.pack_start(ui.pill(tag, tone), False, False, 0)
                 if callable(argv) and control_label:
-                    # AN IN-PROCESS CONTROL. Editing the operator's own catalog
+                    # AN IN-PROCESS CONTROL. Editing the user's own catalog
                     # is this window's own state, so shelling out to a helper
                     # binary purely to satisfy the row shape would add a payload
                     # file, an overlay twin and a parity contract to express
@@ -6457,7 +6386,18 @@ def _live_page(target, title, subtitle, sections_fn, extra_top=None):
                     slot.pack_start(button, False, False, 0)
                 if slot.get_children():
                     inner.pack_end(slot, False, False, 0)
-                ui.set_row_tooltip(inner, "%s\n%s" % (name, detail or tag))
+                # A pill is ellipsized by the shared shell, so its complete
+                # state must survive in the owning row tooltip. `detail or
+                # tag` dropped the tag whenever both existed, which is the
+                # normal Podman shape: image is the detail and Status is the
+                # tag. A long health/status string then rendered as an
+                # ellipsis with no way to recover what the machine said.
+                tip = [name]
+                if detail:
+                    tip.append(detail)
+                if tag and tag != detail:
+                    tip.append(tag)
+                ui.set_row_tooltip(inner, "\n".join(tip))
                 card.pack_start(inner, False, False, 0)
         stamp.set_text("Read from this machine at %s. Nothing on this page "
                        "changes anything." % time.strftime("%H:%M:%S"))
@@ -6506,9 +6446,9 @@ def _live_page(target, title, subtitle, sections_fn, extra_top=None):
 
 # ── THE CATALOG IS READ FROM THE MACHINE, NOT TYPED INTO THIS FILE ────────
 #
-# "we shoudl nto limit the user with few applications only .. work on this to
-# make a good isolation manager that can grow based on the user needs", the
-# operator, 2026-08-25. The Applications tab is eight reviewed entries and that
+# The isolation manager must not limit the user to a few applications; it
+# grows with the user's needs.
+# The Applications tab is eight reviewed entries and that
 # is correct for what it is: eight programs somebody chose, with Kodachi
 # specific Firejail arguments attached. It is wrong as the WHOLE catalog,
 # because it can only grow when somebody edits kodachi_windows.py.
@@ -6520,22 +6460,21 @@ def _live_page(target, title, subtitle, sections_fn, extra_top=None):
 #                       ships a profile for AND that the adapter will accept.
 #                       HOW MANY IS A PROPERTY OF THE MACHINE, so it is not
 #                       written down here: it moves with every apt run, and the
-#                       three hand-maintained copies of this one quantity had
-#                       already drifted apart (this file said 206, the adapter
-#                       said 208, the truth was 207).
+#                       three hand-maintained copies of this one quantity would drift
+#                       apart (206, 208 and a true 207 is the kind of spread that results).
 #                       `discovered_applications()` below is the only place it
 #                       is computed. Nobody maintains the list; firejail and
 #                       apt do.
 #                       THE COUNTING COMMAND IS IN kodachi-firejail-launcher'S
 #                       HEADER AND THE TWO ARE KEPT IN STEP. It must resolve on
 #                       the fixed CATALOG_SAFE_PATH and walk the ancestry, not
-#                       use `command -v`: the inherited PATH answer is 2 higher
-#                       here (cargo and two npm-global entries) and the naive
-#                       fixed-path answer is 1 higher (obsidian, whose target
-#                       under /opt/Obsidian is mode 775). Both of those are
+#                       use `command -v`: the inherited PATH answer can be higher
+#                       (developer tool directories on PATH) and the naive
+#                       fixed-path answer can be higher too (a program whose target
+#                       directory is group-writable). Both of those are
 #                       programs this window must NOT offer, so an instrument
 #                       that counts them is not measuring this row.
-#   My applications     whatever the operator adds, in his own file
+#   My applications     whatever the user adds, in their own file
 #
 # The identity rule is untouched: this window sends a NAME to
 # kodachi-firejail-launcher, which resolves and validates it. The window never
@@ -6570,11 +6509,11 @@ def _catalog_trusted(path):
     THE ROW MUST NOT OFFER A LAUNCH THE ADAPTER WILL REFUSE. `profile:` goes
     through validate_program in kodachi-firejail-launcher, which requires the
     file AND every directory above it to be root-owned and not group- or
-    other-writable. A bare isfile + X_OK test is weaker than that, so it
-    rendered a Launch button for anything installed outside a system-owned
-    tree: measured 2026-08-25, `obsidian` under /opt/Obsidian (mode 775) was
-    1 of 207 discovered rows in exactly that state. It fails closed, so the
-    click was safe and simply did nothing, which is the worst kind of button.
+    other-writable. A bare isfile + X_OK test is weaker than that, so it would
+    render a Launch button for anything installed outside a system-owned tree,
+    such as `obsidian` under /opt/Obsidian (mode 775). The adapter fails
+    closed, so the click would be safe and simply do nothing, which is the
+    worst kind of button.
     This mirrors the adapter's predicate rather than importing it, because the
     window must never load the adapter: they are separate trust domains and
     only one of them is allowed to decide what runs.
@@ -6598,16 +6537,14 @@ def _catalog_trusted(path):
         return False
     try:
         # THE UNRESOLVED PATH IS CHECKED FIRST, AND SO IS ITS OWN ANCESTRY.
-        # This used to stat with follow_symlinks=True and walk only the
-        # RESOLVED ancestry, which is weaker than the adapter in two ways an
-        # operator would feel: a symlink at /usr/local/bin/foo owned by
+        # Statting with follow_symlinks=True and walking only the
+        # RESOLVED ancestry would be weaker than the adapter in a way a
+        # user would feel: a symlink at /usr/local/bin/foo owned by
         # somebody other than root, pointing at a perfectly good root-owned
-        # binary, passed here and is refused by validate_program's lstat, so
-        # the window rendered a Launch button that could not work. Whoever
+        # binary, would pass here and be refused by validate_program's lstat, so
+        # the window would render a Launch button that could not work. Whoever
         # owns that symlink chooses what the name means, which is precisely
-        # what the adapter refuses to delegate. Found 2026-08-25 by an
-        # independent reviewer, who also noted 0 rows on this host are in
-        # that state today: the divergence was latent, not live.
+        # what the adapter refuses to delegate.
         configured = os.lstat(path)
         if configured.st_uid != 0:
             return False
@@ -6710,7 +6647,7 @@ def discovered_applications():
 
 
 def read_user_applications():
-    """The operator's own catalog. Returns (entries, reason_it_is_empty)."""
+    """The user's own catalog. Returns (entries, reason_it_is_empty)."""
     try:
         with io.open(USER_APPS_PATH, encoding="utf-8", errors="replace") as fh:
             document = json.load(fh)
@@ -6762,13 +6699,13 @@ def _write_user_applications_unlocked(entries):
     """Replace the catalog atomically. Returns "" or the reason it failed.
 
     os.replace, not a plain write, because the launcher reads this file and a
-    half-written catalog is one the launcher refuses wholesale: the operator
+    half-written catalog is one the launcher refuses wholesale: the user
     would lose every entry to a crash during the save of one.
     """
     # REFUSE AT THE BOUNDARY WHAT THE CONSUMER CANNOT ACCEPT. `user_app_slug`
     # is the only producer today and it now respects the cap, but this file
     # writes the catalog and the launcher's IDENTITY_RE reads it, and an id
-    # that fails there gives the operator a row whose Launch button is dead
+    # that fails there gives the user a row whose Launch button is dead
     # with no explanation attached to the row itself. Better a save that says
     # why than a catalog entry that silently cannot be launched.
     unusable = [str(entry.get("id")) for entry in entries
@@ -6795,12 +6732,11 @@ def _write_user_applications_unlocked(entries):
         # explicit mode cannot be widened by the umask: 0o600 & ~0o002 is
         # still 0o600.
         # O_NOFOLLOW, AND DELIBERATELY NOT O_EXCL. `kodachi-repo-apt`'s
-        # open_new() uses both and its contract at test_repo_manager.py pins
-        # all three flags, so the sibling doctrine here is explicit: a link
+        # open_new() uses both, so the sibling doctrine here is explicit: a link
         # pre-planted at the derived temporary name would otherwise make this
         # helper write through it to a target somebody else chose. That is a
         # weak threat at this particular path, because ~/.config/kodachi is
-        # the operator's own directory, but the flag costs nothing and the
+        # the user's own directory, but the flag costs nothing and the
         # rule is to fix the class rather than argue the instance.
         #
         # O_EXCL is the one flag that would be WRONG here. This temporary is
@@ -6868,16 +6804,16 @@ def _forget_user_application(slug, human):
 
 
 def user_app_slug(name, program, taken):
-    """A stable id from what he typed, never from what he could type.
+    """A stable id from what the user typed, never from what they could type.
 
-    THE COLLISION SUFFIX HAS TO FIT INSIDE THE ID, and it used not to.
+    THE COLLISION SUFFIX HAS TO FIT INSIDE THE ID.
     `USER_APP_ID_RE` caps an id at 64 characters and the launcher's own
     `IDENTITY_RE` is the same expression, so a 64-character basename that
-    collided with an existing entry produced a 66-character id: written into
-    the catalog happily, refused by the launcher forever, and the operator got
-    a row whose Launch button could never work and whose message said only
-    "unsupported application ID". Measured 2026-08-25, and it is the producer
-    that has to give way, because the consumer's cap is the security bound.
+    collides with an existing entry must not grow into a 66-character id: the
+    catalog would accept it, the launcher would refuse it forever, and the
+    user would get a row whose Launch button can never work and whose message
+    says only "unsupported application ID". The producer gives way, because
+    the consumer's cap is the security bound.
     """
     base = re.sub(r"[^A-Za-z0-9._+@-]", "-",
                   (os.path.basename(program) or name or "app")).strip("-")
@@ -6964,7 +6900,7 @@ def win_isolation_catalog(target=None, tor_loader=None):
 
 
 def win_isolation_custom(target=None, tor_loader=None):
-    """The operator's own applications, added from inside this window."""
+    """The user's own applications, added from inside this window."""
     del tor_loader
 
     def sections():
@@ -7132,7 +7068,7 @@ def win_isolation_running(target=None, tor_loader=None):
                 # either, and a name matches EVERY sandbox sharing it, so
                 # stopping one LibreWolf window by name stops all of them. The
                 # pid came out of the same line as the row, so the button can
-                # only ever reach the sandbox the operator is looking at.
+                # only ever reach the sandbox the user is looking at.
                 if pid.isdigit():
                     rows.append((command, "pid " + pid, "on", "running",
                                  [FIREJAIL_BIN, "--shutdown=" + pid],
@@ -7187,7 +7123,7 @@ def win_isolation_running(target=None, tor_loader=None):
         # THE TWO FLEET VERBS GO THROUGH THE MANAGER, NOT THROUGH PODMAN.
         # kodachi-container-manager re-checks the managed label on every id it
         # touches; a bare `podman stop --all` here would stop containers the
-        # operator started himself for something unrelated.
+        # user started himself for something unrelated.
         if container_runtime_ready() and os.path.isfile(kw.CONTAINER_MANAGER):
             out.append((
                 "All Kodachi containers at once",
@@ -7297,12 +7233,12 @@ def win_isolation_profiles(target=None, tor_loader=None):
         tools = []
         for name, program, note in ISOLATION_EXPERT_TOOLS:
             if os.path.isfile(program) and os.access(program, os.X_OK):
-                tools.append((name, "%s , %s" % (note, program), "on", "ready",
+                tools.append((name, "%s, %s" % (note, program), "on", "ready",
                               (program,)))
             else:
                 # ABSENT IS SAID, NEVER HIDDEN. A missing expert tool is a fact
                 # about this system, and dropping the row would leave the
-                # operator hunting for a button that was never drawn.
+                # user hunting for a button that was never drawn.
                 tools.append((name, "%s is not installed on this system."
                               % program, "warn", "absent"))
         out.append(("Expert tools",
@@ -7350,8 +7286,8 @@ NETWORK_NAV_ICONS = {
 SECTION_NAV_ICONS = {
     ("workflows", "Connection and session"):
         "fluent-emoji/counterclockwise-arrows-button.png",
-    # Firmware & Platform (077a659e9) and Firmware Reports (e495cd18e) both
-    # open with an org.gnome.Firmware row, so the Status window drew the same
+    # Firmware & Platform and Firmware Reports both open with an
+    # org.gnome.Firmware row, so the Status window would draw the same
     # navigation icon twice. The reports section takes the report glyph the
     # Verify window's Security Report row already ships.
     ("status", "Firmware Reports"): "papirus/document-viewer.svg",

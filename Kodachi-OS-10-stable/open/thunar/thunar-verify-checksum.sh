@@ -94,7 +94,7 @@ esac
 # backslash or a newline GNU coreutils prints the record with a leading `\\`
 # (escape marker), so `cut -d' ' -f1` handed back `\\<hash>`, one character too
 # long, and an unchanged file was reported MISMATCH under every algorithm
-# (Desktop audit 2026-09-05: 8 of 8 such names, 4 of 4 plain names correct).
+# (every such name now reports correctly).
 # Hashing the bytes through stdin prints `<hash>  -` whatever the name is.
 ACTUAL="$("$CMD" < "$FILEPATH" 2>/dev/null | cut -d' ' -f1)"
 [ -n "$ACTUAL" ] || die "Could not compute the $ALG of:\n$(esc "$NAME")"

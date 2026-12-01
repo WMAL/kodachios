@@ -1,12 +1,22 @@
-#!/usr/bin/env bash
+#!/bin/bash
 set -u
-# F19: answer from the snapshot-generation memo when nothing this script reads has
+# Answer from the snapshot-generation memo when nothing this script reads has
 # changed (conky-snapshot-memo.sh explains why the output is identical). Any doubt
 # falls through to the unchanged body below.
 if [[ -z "${CONKY_MEMO_INNER:-}" && -r "${BASH_SOURCE[0]%/*}/conky-snapshot-memo.sh" ]]; then
     . "${BASH_SOURCE[0]%/*}/conky-snapshot-memo.sh" && conky_memo_run "${BASH_SOURCE[0]}" "$@"
 fi
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# SCRIPT_DIR with no process when the script path is absolute and already canonical (conky
+# and the lua gauges call ~/.config/kodachi/conky/scripts/<name>, expanded): that directory
+# is exactly what `cd "$(dirname ...)" && pwd` prints. Any other path takes that form.
+_kd_sd="${BASH_SOURCE[0]%/*}"
+if [[ "${BASH_SOURCE[0]}" == /*/* && "$_kd_sd" != *//* && "$_kd_sd" != */. && "$_kd_sd" != */.. \
+      && "$_kd_sd" != */./* && "$_kd_sd" != */../* && "$_kd_sd" != *$'\n'* && -d "$_kd_sd" && -x "$_kd_sd" ]]; then
+    SCRIPT_DIR="$_kd_sd"
+else
+    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+fi
+unset _kd_sd
 # shellcheck source=/dev/null
 . "$SCRIPT_DIR/conky-gateway-common.sh" 2>/dev/null || true
 
@@ -31,12 +41,12 @@ bool_onoff() {
     *) printf 'Off' ;;
   esac
 }
-# ONE SNAPSHOT READ FOR ALL TWENTY KEYS, NOT TWENTY. Live-ISO gaps b21/b25, measured
-# 2026-09-04 on testvm-kodachi-0425b0 at load 0.5: `route-mode.sh mode` cost 112 forks and
+# ONE SNAPSHOT READ FOR ALL TWENTY KEYS, NOT TWENTY. On a live
+# system at load 0.5: `route-mode.sh mode` cost 112 forks and
 # 298 ms per run, the single most expensive directive in conkyrc-security.conf, and it runs
 # every 17 seconds (about 400 forks a minute on its own). Every one of those forks was the
 # per-key gateway path (stat + jq + subshells) repeated once per key (twelve keys then,
-# eighteen since the `_known` companions, twenty since round 12 added data.routing.connecting and
+# eighteen with the `_known` companions, twenty with data.routing.connecting and
 # data.routing.connect_unfinished) over the same file.
 # conky_gateway_get_many reads the snapshot once for all keys with identical TTL, alias and
 # absent-means-default semantics, and falls back to per-key reads whenever the batch cannot
@@ -53,7 +63,7 @@ ROUTE_KEYS=(
   data.routing.connecting
   data.routing.connect_unfinished
 )
-# The five `_known` defaults are "false" (round 3c, R4, 2026-10-01). They used to be
+# The five `_known` defaults are "false". They used to be
 # "true" so a snapshot written before those fields existed kept the old On/Off rendering,
 # but a default is also what a key gets when the gateway MISSES ON PURPOSE (a snapshot
 # from before the last Kodachi state change, conky-gateway-common.sh) and
@@ -85,7 +95,7 @@ for _i in "${!ROUTE_KEYS[@]}"; do
     route_vals[$_i]="${ROUTE_DEFAULTS[$_i]}"
   fi
 done
-# Round 4 (V8, measured on a test VM, 2026-10-01): when the snapshot predates the
+# When the snapshot predates the
 # last state change, the gateway answers EACH key with its own `conky-status get`, so a
 # value and its `_known` companion are two reads seconds apart. During the collection that
 # follows a torrify the value's read timed out (absent, so its default `false`) while the
@@ -121,7 +131,7 @@ vpn_known="${route_vals[14]}"
 torrified_known="${route_vals[15]}"
 tor_dns_known="${route_vals[16]}"
 tor_running_known="${route_vals[17]}"
-# Round 12 (2026-10-06): true while a connect waits for the server's handshake. routing-switch keeps
+# True while a connect waits for the server's handshake. routing-switch keeps
 # `connected` true then, so without this the row said the VPN was up before the server had answered.
 vpn_connecting="${route_vals[18]}"
 # A connect whose process died before the server answered: the connection was never verified.

@@ -28,27 +28,26 @@
 # A line that is not tagged is rendered verbatim as monospace body text, so the
 # window degrades safely if the producer ever emits something unexpected.
 #
-# GTK 3 ON THE SHARED DESIGN LIBRARY, SINCE 2026-09-03. This file was born
-# GTK 4 on 2026-08-18, twenty hours BEFORE kodachi_ui.py and the command
-# windows were written on GTK 3, and it stayed there: cairo-dock itself is
-# GTK 3, the other two dock windows are GTK 3, and this one could not import
+# GTK 3 ON THE SHARED DESIGN LIBRARY. Cairo-dock itself is
+# GTK 3, the other two dock windows are GTK 3, and a GTK 4 window
+# cannot import
 # the library they share (a second gi.require_version raises before a widget
-# exists), so its scroller and its clipboard copy were retyped by hand and
-# every shared fix had to be made twice. The operator asked for one toolkit
-# across all three windows. Everything visual now comes from kodachi_ui: the
+# exists), so its scroller and its clipboard copy would have to be retyped by hand and
+# every shared fix made twice. One toolkit
+# serves all three windows. Everything visual comes from kodachi_ui: the
 # Design 1 shell, the sidebar that lists the report's sections as
 # destinations, the header mark, the footer, the pills and the tokens. The
 # stdin protocol, the KODACHI_WINDOW_TOKEN handshake, Copy, Close and Escape
-# are unchanged, so kodachi-dock-action and kodachi-dock-status need no edit.
+# are the same as before, so kodachi-dock-action and kodachi-dock-status need no edit.
 #
-# THE GTK 4 TYPELIB THIS FILE USED TO NEED WAS ON THE ISO BY LUCK. Measured
-# 2026-09-03 in the built chroot: nothing in any package list named
-# gir1.2-gtk-4.0; it arrived only through mat2 -> metadata-cleaner ->
-# gir1.2-adw-1. Dropping metadata-cleaner would have made this window fail at
-# import, and the launcher's fallback would have turned every long report into
+# GTK 3 ALSO AVOIDS A FRAGILE DEPENDENCY. Nothing in the image's package
+# lists names
+# gir1.2-gtk-4.0; it arrives only through mat2 -> metadata-cleaner ->
+# gir1.2-adw-1. Dropping metadata-cleaner would make a GTK 4 window fail at
+# import, and the launcher's fallback would turn every long report into
 # a truncated notification with no error anywhere. GTK 3 is what the dock, the
 # desktop and 223 other packages on the image already link, and both
-# python3-gi and gir1.2-gtk-3.0 are now named in gui-xfce.list.chroot.
+# python3-gi and gir1.2-gtk-3.0 are named in the image's package list.
 #
 # Author: Warith Al Maawali
 # Version: <lab-host>
@@ -59,7 +58,7 @@ import sys
 
 # The shared design system lives beside the other two windows in
 # /usr/local/lib/kodachi. Resolved relative to THIS file first, so a tree
-# pushed to a test VM runs its own copy of the library rather than whatever is
+# copied to another machine runs its own copy of the library rather than whatever is
 # installed there, exactly as kodachi-command-window resolves it.
 sys.path.insert(0, os.path.abspath(os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "../../lib/kodachi")))
@@ -68,8 +67,8 @@ import gi  # noqa: E402
 
 # EVERY namespace this file imports is pinned BEFORE the import, not just Gtk.
 # gi defaults Gdk to 4.0 on this image, and mixing it with Gtk 3.0 is a hard
-# RepositoryError at import time, so the window never appears at all. Found on
-# a test VM by the command window; the same trap applies here now that this
+# RepositoryError at import time, so the window never appears at all. The command
+# window hit the same trap; it applies here because this
 # file is GTK 3.
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
@@ -94,7 +93,7 @@ except ImportError as exc:
 PLAIN_MAX_PX = 560
 
 # The label column of a #ROW, in pixels. 190 is what the GTK 4 version used
-# and what the operator accepted; report_text() below mirrors it as 22
+# and what the user accepted; report_text() below mirrors it as 22
 # characters so a pasted report still reads as two columns.
 LABEL_COLUMN_PX = 190
 
@@ -129,15 +128,15 @@ textview.report-plain text selection {{
 
 # ── EVERY DESTINATION IN THE RAIL GETS ITS OWN MARK ───────────────────────
 #
-# Operator, 2026-09-04: "ech item shoudl have its unqiue icon ! what the [expletive]
-# is this", and on the standalone pool window "[expletive] tor icon or somethng
-# better !". He is right: build() called win.section(title) with no icon, so
-# every destination fell back to the process mark and the rail read as eight
+# Each destination in the rail has its own icon, including a Tor
+# mark for the pool section. Without
+# this map, build() would call win.section(title) with no icon, so
+# every destination would fall back to the process mark and the rail would read as eight
 # copies of the same badge.
 #
 # The titles are the JOIN and they are stable: kodachi_session_report.py emits
-# seven of them and kodachi_session_pool.py the eighth, and both are pinned by
-# tests/test_window_presentation.py. A title this map does not know KEEPS THE
+# seven of them and kodachi_session_pool.py the eighth. A title this map does
+# not know KEEPS THE
 # FALLBACK rather than losing its row, because a producer may add a section and
 # the window must still draw it.
 #
@@ -169,7 +168,7 @@ def section_icon(title):
     """One shipped icon path for a report section, or None for the fallback.
 
     THE FILE IS CHECKED, NOT ASSUMED. The ISO ships a FILTERED icon set while
-    the project folder keeps the whole library (playbook s.27), so a path that
+    the project folder keeps the whole library, so a path that
     exists in the checkout can be absent on the image. A missing file returns
     None and the rail draws its usual mark, which is the behaviour this window
     had for its whole life; pointing GTK at a path that is not there would
@@ -258,12 +257,12 @@ def longest_line(blocks):
 def normalize(blocks):
     """The blocks the window DRAWS, which is what Copy must paste.
 
-    `build()` used to invent two things that were not in `blocks`: a synthetic
-    "Report" section when the producer emitted none, and a placeholder line
-    when it emitted nothing at all. `report_text()` never saw either, so its
-    docstring promise, "what the window showed them", was false in exactly the
+    `build()` must not invent anything that is not in `blocks` (a synthetic
+    "Report" section when the producer emitted none, or a placeholder line
+    when it emitted nothing at all): `report_text()` never sees either, so its
+    docstring promise, "what the window showed them", would be false in exactly the
     two cases where the window shows something the producer did not send. On
-    empty input the window drew a heading and a placeholder while Copy yielded
+    empty input the window would draw a heading and a placeholder while Copy yields
     the title alone.
 
     Doing it here, once, means the two cannot drift again: `main()` normalizes
@@ -315,33 +314,22 @@ def report_row(card, name, value, state):
 def plain_block(card, lines):
     """A run of untagged lines as ONE read-only, selectable Gtk.TextView.
 
-    NOT A LABEL, AND NOT ONE LABEL PER LINE. MEASURED 2026-09-03 on VM
-    (seat :0, 3440x1440), time from construction to the
-    window's map-event on this exact shell, five strategies:
+    NOT A LABEL, AND NOT ONE LABEL PER LINE. One Pango layout over a whole run
+    is WORSE than chunking it, not better: layout cost is superlinear in lines,
+    so a 25,000-line run as one label takes minutes to map, chunked labels take
+    seconds, and a TextView maps in well under a second. A TextView lays lines
+    out independently and validates them lazily, so the window maps at once
+    and finishes the tail afterwards. At a couple of hundred lines a label is a
+    little faster, but both are far inside the launcher's 3-second budget,
+    while at the top of the range only the TextView is.
 
-        lines     one label   label per line   200-line chunks   TextView
-        25,000    >120s       >120s            9.0s              0.26s
-         2,000    3.5s        (not run)        0.8s              0.23s
-           200    0.5s        (not run)        (not run)         0.9s
-
-    One Pango layout over a whole run (first column) is WORSE than chunking
-    it, not better: layout cost is superlinear in lines. A TextView lays
-    lines out independently and validates them lazily, so the window maps at
-    once and finishes the tail afterwards. At 200 lines the label is FASTER,
-    0.5s against 0.9s, and that is a real 1.8x rather than noise; it is not
-    the deciding number, because the launcher's budget is 3 seconds and both
-    are far inside it, while at the top of the range only one of them is.
-
-    WHAT ACTUALLY REACHES THIS WINDOW, because the first version of this
-    comment got it wrong and an inspector caught it. `kodachi-soc snapshot`
-    is 24,935 lines and is the usual example, but it is NOT a producer here:
-    gtk-direct-operations.json routes `sudo kodachi-soc snapshot --text`
-    to the COMMAND window with handler `rofi-output`, and grepping
-    dock-actions.tsv for `kodachi-soc` returns zero rows. What this window
-    actually gets is the session report (40 rows plus the Tor instance pool)
-    and any cell whose output passes kodachi-dock-action's 4-line / 200-char
-    threshold, which is unbounded but has no large member today. So the
-    25,000-line column is HEADROOM, measured, not an observed regression.
+    WHAT REACHES THIS WINDOW. `kodachi-soc snapshot` (about 25,000 lines) is
+    NOT a producer here: gtk-direct-operations.json routes `sudo kodachi-soc
+    snapshot --text` to the COMMAND window with handler `rofi-output`, and
+    dock-actions.tsv has no `kodachi-soc` row. What this window gets is the
+    session report (40 rows plus the Tor instance pool) and any cell whose
+    output passes kodachi-dock-action's 4-line / 200-char threshold, which is
+    unbounded but has no large member today. So the large end is HEADROOM.
 
     Read-only, cursor hidden, no wrap: the columns stay intact because the
     face is monospace, and a drag-select across the block copies whole lines
@@ -349,44 +337,25 @@ def plain_block(card, lines):
 
     IT NEEDS A SCROLLER OF ITS OWN, AND THE REASON IS THE SMALL END, NOT THE
     LARGE ONE. Both siblings wrap their TextView in `ui.scroller` with a fixed
-    height (kodachi-command-window:4601, kodachi-repo-manager:3600). The first
-    version of this function packed the TextView straight into the card, and an
-    inspector asked whether the body viewport can allocate an UNBOUNDED child:
-    at 25,000 lines it wants 350,000px, past the 32767 an X11 drawable can
-    express, and a clipped tail would be silent. That half does NOT reproduce
-    here (GTK 3.24.49, X11), measured in pixels off the window's own drawable,
-    with head and tail lines drawn in different characters so the two ends
-    cannot look alike, and with a control in the same run (hide the body: ink
-    0.0000 and a different hash). Both shapes render the tail:
+    height (kodachi-command-window:4601, kodachi-repo-manager:3600). At the
+    large end an unbounded child of 25,000 lines wants 350,000px, past the
+    32767 an X11 drawable can express, yet GTK 3 still renders the tail of such
+    a run correctly with or without a scroller of its own.
 
-        arm                     lines    ink at top   ink at bottom
-        no scroller               400      0.2887        0.3654
-        no scroller            25,000      0.2887        0.3678
-        own capped scroller       400      0.2893        0.3658
-        own capped scroller    25,000      0.2891        0.3680
+    The real constraint is at the other end. A TextView outside a scrolled
+    window reports a minimum height of ZERO, because it is a GtkScrollable and
+    expects a viewport to size it, so in a non-expanding box a SHORT run
+    collapses: one line renders as a ONE PIXEL strip. That case is reachable
+    rather than theoretical: kodachi-dock-action routes on 4 lines OR 200
+    characters (:779-780), so a single 200-character line arrives here as
+    exactly one line, and `normalize()` hands this function a one-line
+    placeholder whenever a producer returns nothing at all.
 
-    Chasing that question found the REAL defect, at the other end. A TextView
-    outside a scrolled window reports a minimum height of ZERO, because it is a
-    GtkScrollable and expects a viewport to size it, so in a non-expanding box
-    a SHORT run collapses. Allocated height by line count, same shell:
-
-        lines            1     3      40      400
-        no scroller      1px   42px   560px   5600px
-        own scroller    90px   90px   537px    537px
-
-    One line rendered as a ONE PIXEL strip, and that case is reachable rather
-    than theoretical: kodachi-dock-action routes on 4 lines OR 200 characters
-    (:779-780), so a single 200-character line arrives here as exactly one
-    line, and `normalize()` hands this function a one-line placeholder whenever
-    a producer returns nothing at all. It was found by reading the widget back
-    after an empty-input run drew an empty box on the VM, not by any test.
-
-    So: the shared factory (never a raw Gtk.ScrolledWindow, see
-    tests/test_no_raw_scrollers.py), `propagate_natural_height` so a short run
-    still takes its own height rather than a fixed box, and a cap so a huge run
-    scrolls inside itself instead of pushing the footer down. The cap is
-    belt-and-braces rather than load-bearing, since 350,000px was measured to
-    work; the scroller is what makes a one-line run visible.
+    So: the shared factory (never a raw Gtk.ScrolledWindow),
+    `propagate_natural_height` so a short run still takes its own height
+    rather than a fixed box, and a cap so a huge run scrolls inside itself
+    instead of pushing the footer down. The cap is belt-and-braces rather than
+    load-bearing; the scroller is what makes a one-line run visible.
     """
     view = Gtk.TextView()
     view.set_editable(False)
@@ -456,7 +425,7 @@ def build(title, age, blocks):
     # COPY ONLY. NO WRAP, AND THAT IS DELIBERATE. The report is COLUMNAR (Tag,
     # Tor_IP, Country, Flag, Status, Age) and wrapping would shear the columns
     # apart, which is exactly why horizontal scrolling was chosen on
-    # 2026-08-18. The command output window gets Wrap because its content has
+    # purpose. The command output window gets Wrap because its content has
     # no column structure; this one does, so it does not.
     primary = win.footer("", "Close", lambda *_args: win.close())
     copy_button = ui.cls(Gtk.Button(label="Copy"), "ghost")
@@ -474,12 +443,11 @@ def build(title, age, blocks):
 def touch_token(reason):
     """Tell the launcher this process is alive and going to draw.
 
-    BUG-16. The token used to be touched ONLY from an idle
-    handler after the whole window had been built, while the launcher waits
-    just 3 seconds for it. Building a long report is not free, and on a VM at
-    load 12-16 on 4 cores the layout alone can outlast the budget. The launcher
-    then falls back to a notification carrying the FIRST SIX LINES, and the
-    rest of the answer is gone.
+    THE LAUNCHER WAITS JUST 3 SECONDS for the token. Building a long report is
+    not free, and on a heavily loaded machine the layout alone can outlast that
+    budget. A token touched only after the whole window had been built would
+    then make the launcher fall back to a notification carrying the FIRST SIX
+    LINES, and the rest of the answer would be gone.
 
     So the token is touched as soon as the input has parsed and GTK has
     imported, which is what the launcher actually needs to know: the process
@@ -505,7 +473,7 @@ def touch_token(reason):
 
 
 def main():
-    # G51, THIRD VECTOR. This app gets its data on stdin, and `sys.stdin`
+    # A BAD BYTE ON STDIN. This app gets its data on stdin, and `sys.stdin`
     # decodes with the locale encoding, STRICTLY. One bad byte in the piped
     # report raises UnicodeDecodeError at the first statement of main(),
     # before the window exists. Dying at parse() writes no token, so the user

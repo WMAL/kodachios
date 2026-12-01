@@ -40,7 +40,7 @@ SUDO = "/usr/bin/sudo"
 # "the helper is alive but quiet". That sentinel is PROTOCOL, and this module is
 # the OTHER consumer of the same helper: 16 dock cells in
 # gtk-direct-operations.json run it with outputMode "bounded-text", and the
-# transcript built below is shown to the operator verbatim. Without this filter
+# transcript built below is shown to the user verbatim. Without this filter
 # every one of those cells opens with a line of machine protocol.
 #
 # THIS IS NOW DEFENCE IN DEPTH, NOT THE FIX, and saying so matters because a
@@ -55,8 +55,8 @@ SUDO = "/usr/bin/sudo"
 #
 # THE LITERAL IS DUPLICATED IN THREE FILES ON PURPOSE. The helper runs as root
 # and deliberately imports no kodachi_* module, so a shared constant would mean
-# widening a privileged program's import surface to save a string. A contract
-# asserts all three copies are identical instead.
+# widening a privileged program's import surface to save a string. All three
+# copies must stay identical instead.
 HELPER_STARTED = "kodachi-helper-started:"
 PROXY_BASENAMES = {
     "bash",
@@ -71,8 +71,9 @@ PROXY_BASENAMES = {
     "zsh",
 }
 DIRECT_KINDS = {"linux", "rust", "workflow-profile"}
+# These counts must equal the ones the manifest generator computes into gtk-direct-operations.json, or kodachi_direct refuses the contract.
 EXPECTED_ACTIONABLE_DENOMINATORS = {
-    "commandWindowRows": 411,
+    "commandWindowRows": 432,
     "torExitDraftControls": 87,
     "torExcludePresetDraftControls": 4,
     "torExcludeCountryDraftControls": 76,
@@ -446,18 +447,18 @@ class DirectOperations:
                 raise DirectContractError(f"{control_id}: control has no registry reference")
             if not references:
                 # PRODUCER-OWNED KINDS CARRY NO REGISTRY REFERENCE BY DESIGN.
-                # `surface` was the only one when this was written. `sandbox`
-                # joined it and this line was not updated, so regenerating the
-                # manifest after the Firejail Sandbox window landed produced a
+                # `surface` was the first. `sandbox`
+                # joined it later, and a list that misses a kind makes
+                # regenerating the
+                # manifest produce a
                 # contract this loader REFUSES ENTIRELY, which breaks every GTK
-                # command window, not just that one. That is why the manifest
-                # sat 8 rows stale on master instead of failing visibly.
+                # command window, not just one, while the manifest silently goes stale.
                 #
-                # AND IT HAPPENED A SECOND TIME, 2026-08-26, which is why this
-                # list is now derived from the producers rather than from the
-                # kind that happened to exist when somebody last looked. The
-                # Containers window landed, `sandbox()` in kodachi_windows.py
+                # THE LIST IS DERIVED FROM THE PRODUCERS, not from the
+                # kind that happened to exist at one time. When the
+                # Containers window was added, `sandbox()` in kodachi_windows.py
                 # was RENAMED to `isolated()` and a new `launch()` producer was
+                # added, so the regenerated contract carries kinds `isolated`
                 # added, so the regenerated contract carries kinds `isolated`
                 # and `launch` and ZERO `sandbox`. `sandbox` is dropped here
                 # because it now has 0 call sites in kodachi_windows.py, and
@@ -549,16 +550,14 @@ class DirectOperations:
             if names and not selected:
                 argv = [binding["executable"], *binding["argv"]]
                 if binding.get("needsSudo") or binding.get("runAsUser"):
-                    prefix = [SUDO, "-n"]
-                    if binding.get("runAsUser"):
-                        prefix.extend(["-u", binding["runAsUser"]])
-                    argv = [*prefix, *argv]
+                    argv = privileged_argv(argv, binding.get("runAsUser"),
+                                           binding.get("timeoutSeconds"))
             else:
                 argv = self.argv_for(binding, selected)
             commands.append(shlex.join(argv))
         return " && ".join(commands)
 
-    def argv_for(self, binding, parameters=None):
+    def argv_for(self, binding, parameters=None, interactive=True):
         values = dict(parameters or {})
         descriptors = {item["name"]: item for item in binding["parameters"]}
         allowed = set(descriptors)
@@ -623,11 +622,81 @@ class DirectOperations:
         if binding.get("needsSudo") or binding.get("runAsUser"):
             if not os.path.isfile(SUDO) or not os.access(SUDO, os.X_OK):
                 raise DirectContractError(f"non-interactive privilege tool is absent: {SUDO}")
-            privileged = [SUDO, "-n"]
-            if binding.get("runAsUser"):
-                privileged.extend(["-u", binding["runAsUser"]])
-            return [*privileged, *business]
+            return privileged_argv(business, binding.get("runAsUser"),
+                                   binding.get("timeoutSeconds"), interactive)
         return business
+
+
+PKEXEC = "/usr/bin/pkexec"
+# Programs that open a window but have no polkit action of their own allowing a GUI, so pkexec, which clears DISPLAY
+# and XAUTHORITY, runs them through env. Thunar and Mousepad are not here: Debian's packages ship org.xfce.thunar and
+# org.xfce.mousepad with allow_gui.
+PKEXEC_WINDOW_PROGRAMS_WITHOUT_POLICY = frozenset({"/usr/bin/x-terminal-emulator"})
+# Programs whose bindings open a window: pkexec runs them directly (Thunar and Mousepad need it for their polkit action's
+# allow_gui), so no time limit is put around them.
+PKEXEC_WINDOW_PROGRAMS = frozenset({
+    "/usr/bin/thunar", "/usr/bin/mousepad", "/usr/bin/x-terminal-emulator"})
+
+
+def listing_is_passwordless(listing):
+    """True when `sudo -n -ll` output names a matching rule that needs no password."""
+    for line in listing.splitlines():
+        line = line.strip()
+        if line.startswith("Options:") and any(
+                option.strip() == "!authenticate"
+                for option in line[len("Options:"):].split(",")):
+            return True
+    return False
+
+
+def sudo_runs_without_password(run_as, command):
+    """Would sudo run this exact command without asking for a password? Nothing is run.
+
+    `sudo -n -l CMD` cannot answer it: it succeeds for any PERMITTED command, and on an installed Kodachi the sudo
+    group is permitted everything with a password. `sudo -n -ll CMD`
+    prints the rule that matched, and only a passwordless rule carries `!authenticate`. The same predicate is in the
+    dashboard's sudo_policy.rs, the rofi lib.sh, thunar-root.sh and kodachi-browser-profile; keep them in step.
+    """
+    args = [SUDO, "-n", "-ll"]
+    if run_as:
+        args.extend(["-u", run_as])
+    args.extend(["--", *command])
+    try:
+        done = subprocess.run(
+            args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, env={**os.environ, "LC_ALL": "C"},
+            timeout=15, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0 and listing_is_passwordless(
+        done.stdout.decode("utf-8", "replace"))
+
+
+def privileged_argv(business, run_as=None, timeout_secs=None, interactive=True):
+    """sudo -n where a passwordless rule allows this exact command (every command in the live session, the narrow
+    Kodachi rules on an installed system); otherwise pkexec, which asks for the password through the session's polkit
+    agent. Without pkexec, or for an automatic read (interactive=False), the sudo line is kept, and it fails closed as it
+    always did: a status read must never put a password dialog on screen.
+
+    pkexec execs the command as root with no process of the user's in between, so the window could not stop it when its
+    time ran out; a binding that is not a window therefore runs under `timeout` inside pkexec, with its own budget."""
+    sudo = [SUDO, "-n"]
+    if run_as:
+        sudo.extend(["-u", run_as])
+    if (not interactive or sudo_runs_without_password(run_as, business)
+            or not os.path.isfile(PKEXEC) or not os.access(PKEXEC, os.X_OK)):
+        return [*sudo, *business]
+    argv = [PKEXEC]
+    if run_as:
+        argv.extend(["--user", run_as])
+    if business[0] not in PKEXEC_WINDOW_PROGRAMS and isinstance(timeout_secs, int) and timeout_secs > 0:
+        argv.extend(["/usr/bin/timeout", "--kill-after=5s", f"{timeout_secs}s"])
+    if business[0] in PKEXEC_WINDOW_PROGRAMS_WITHOUT_POLICY:
+        argv.append("/usr/bin/env")
+        for name in ("DISPLAY", "XAUTHORITY"):
+            if os.environ.get(name):
+                argv.append(f"{name}={os.environ[name]}")
+    return [*argv, *business]
 
 
 _REGISTRY = None
@@ -702,7 +771,7 @@ def _strip_helper_protocol(body):
     """Drop kodachi-repo-apt's startup sentinel from user-visible output.
 
     Line-anchored, so a package name or an apt message that merely CONTAINS
-    the literal is not silently eaten from the transcript the operator reads.
+    the literal is not silently eaten from the transcript the user reads.
     Only a line that begins with it is protocol.
     """
     if HELPER_STARTED not in body:
@@ -711,22 +780,49 @@ def _strip_helper_protocol(body):
                       if not line.startswith(HELPER_STARTED))
 
 
+def _own_child(pid):
+    """True while ``pid`` is a child of this process, running or not yet reaped: only then can its number not have been
+    handed to another process."""
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as stat:
+            after_comm = stat.read().rpartition(")")[2].split()
+    except OSError:
+        return False
+    return len(after_comm) > 1 and after_comm[1] == str(os.getpid())
+
+
+def _signal_group(pid, sig):
+    """Signal the process group this window started. A group pkexec started is root's, so the desktop user's killpg is
+    refused; the passwordless kill rule (kept for this and the reinstall drain) signals it instead, and only while the
+    group's leader is still our child (never a reused group number). Group 1 or less is never signalled: killpg(1)
+    reaches every process the caller may signal."""
+    if not isinstance(pid, int) or pid <= 1:
+        return
+    try:
+        os.killpg(pid, sig)
+    except ProcessLookupError:
+        pass
+    except PermissionError:
+        if not _own_child(pid):
+            return
+        try:
+            subprocess.run([SUDO, "-n", "/usr/bin/kill", f"-{int(sig)}", "--", f"-{pid}"],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=10, check=False)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+
 def _terminate(proc):
     if getattr(proc, "stdin", None) is not None and getattr(proc.stdin, "closed", False):
         proc.stdin = None
-    try:
-        os.killpg(proc.pid, signal.SIGTERM)
-    except ProcessLookupError:
-        pass
+    _signal_group(proc.pid, signal.SIGTERM)
     try:
         proc.communicate(timeout=1.0)
         return
     except (subprocess.TimeoutExpired, ValueError):
         pass
-    try:
-        os.killpg(proc.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
+    _signal_group(proc.pid, signal.SIGKILL)
     try:
         proc.communicate(timeout=1.0)
     except (subprocess.TimeoutExpired, ValueError):

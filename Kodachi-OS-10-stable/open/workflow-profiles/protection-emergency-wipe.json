@@ -128,9 +128,9 @@
     {
       "id": 5,
       "type": "command",
-      "cmd": "echo 'Emergency wipe completed'",
+      "cmd": "echo 'Emergency wipe finished: each step above shows its own result'",
       "condition": {
-        "type": "if_success"
+        "type": "always"
       },
       "timeout": 10,
       "confirm": false,
@@ -148,12 +148,12 @@
         "confirm_copy": "",
         "rollback_hint": "Review the step result and restore the prior state before continuing if the command changed system state."
       },
-      "command_id": "workflow.argv.echo.cc81ff1212dff62d",
+      "command_id": "workflow.argv.echo.707de4a6c4801aec",
       "argv": [
         "echo",
-        "Emergency wipe completed"
+        "Emergency wipe finished: each step above shows its own result"
       ],
-      "description": "Run the typed workflow command 'echo 'Emergency wipe completed''."
+      "description": "Run the typed workflow command 'echo 'Emergency wipe finished: each step above shows its own result''."
     }
   ]
 }

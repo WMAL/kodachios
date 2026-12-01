@@ -2,48 +2,72 @@
 # SPDX-License-Identifier: LicenseRef-Kodachi-SAN-1.1
 # Copyright (c) 2013-2026 Warith Al Maawali
 #
-# C2 / F5 (2026-09-30): ONE privileged read per conky cycle, done by root.
+# ONE privileged read per conky cycle, done by root.
 #
 # The user's conky refresh used to run each root read through its own `sudo -n`,
 # about 17 sudo sessions per cycle, and the Kodachi audit rules log every root exec
 # that carries a login auid (-S execve -F euid=0 -F auid>=1000 -k privileged_exec),
 # so each one also logged every helper the root hook spawned. A system service has no
-# login auid, so nothing it runs matches that rule. This oneshot runs the fixed list of
-# root reads once (conky-status privileged-collect, see conky-status/src/privileged.rs)
+# login auid, so nothing it runs matches that rule. This service runs the fixed list of
+# root reads (conky-status privileged-collect --loop, see conky-status/src/privileged.rs)
 # and publishes them to /run/kodachi-conky/privileged.json, root-owned 0640 group sudo.
 # The user side reads that file and falls back to its old sudo path when it is absent
 # or older than 150 s, so stopping this unit restores the previous behaviour.
 #
-# It writes nothing and exits at once while no desktop session runs the conky HUD and
-# no Kodachi dashboard runs.
+# It writes nothing while no desktop session runs the conky HUD and no Kodachi
+# dashboard runs.
 #
-# Round 3b (2026-10-01): the timer fires every 10 s and each run collects only what is
-# due (see the timer). LogLevelMax=notice drops this unit's info-level lines, which
-# systemd.exec(5) applies to the unit's own processes AND to the messages PID 1 logs about
-# the unit, so the per-run "Starting", "Finished" and "Deactivated successfully" lines and
-# the collector's one-line summary no longer reach the journal six times a minute, while a
-# failed run (logged at warning or above) still does.
+# 2026-11-22: ONE long-running process (privileged-collect --loop) instead
+# of a new oneshot every 10 s. Measured on an installed 2-vCPU VM, each oneshot cost
+# 0.92 to 0.97 s of CPU and PID 1 spent 7 to 8.5% of a core starting and reaping them.
+# The loop collects each read when it is due (conky's every 80 s, a visible dashboard's
+# at its own TTL, everything read before a Kodachi state change at once), reports
+# READY=1 as soon as it is set up and pings the watchdog every second while no read is
+# stuck, so a hung collector is restarted. It starts no read while a kodachi-hooks-core
+# upgrade replaces the binaries, and exits by itself when its binary was replaced, so
+# Restart=always brings up the new one. A failing start is retried for ever with a
+# growing delay (2 s up to 60 s, StartLimitIntervalSec=0), where the old timer retried
+# every 10 s; the timer also starts it again 30 s after it stopped. That includes an admin
+# `systemctl stop kodachi-conky-privileged.service`: the timer's OnUnitInactiveSec safety net
+# undoes it within about 30 s, as the 10 s timer did before; to stop collection for good,
+# stop the timer too. The timer only
+# starts this service (see the timer). LogLevelMax=notice drops this unit's info-level
+# lines, which systemd.exec(5) applies to the unit's own processes AND to the messages
+# PID 1 logs about the unit, while a failure (logged at warning or above) still reaches
+# the journal.
 
 [Unit]
-Description=Kodachi conky privileged status reads (one root collection per cycle)
+Description=Kodachi conky privileged status reads (one long-running root collector)
 ConditionFileIsExecutable=/opt/kodachi/dashboard/hooks/conky-status
+StartLimitIntervalSec=0
 
 [Service]
-Type=oneshot
+Type=notify
+NotifyAccess=main
 User=root
 Environment=HOME=/root
-ExecStart=/opt/kodachi/dashboard/hooks/conky-status privileged-collect
+ExecStart=/opt/kodachi/dashboard/hooks/conky-status privileged-collect --loop
+Restart=always
+RestartSec=2s
+# The growing delay (2 s up to 60 s) needs systemd 254 or later (Debian trixie ships 257,
+# Ubuntu 24.04 ships 255); an older systemd logs the two keys as unknown and keeps 2 s.
+RestartSteps=5
+RestartMaxDelaySec=60s
+WatchdogSec=60s
 Nice=10
 IOSchedulingClass=best-effort
 IOSchedulingPriority=7
+# READY=1 comes as soon as the loop is set up, before its first read.
 TimeoutStartSec=90
-# Reap every helper the reads left behind when the oneshot ends.
+# Reap every helper the reads left behind when the collector stops.
 KillMode=control-group
 LogLevelMax=notice
-# Round 11 B5 (2026-10-03): a Kodachi state change kicks this unit with
-# `systemctl restart --no-block` while it may still be activating (cli-core
-# state_change.rs), which ends the running collection with SIGTERM ON PURPOSE.
-# Without this line every such kick was logged at warning level as a unit
-# FAILURE ("Failed with result 'signal'", 13 and 15 times per boot in a real
-# user's journal), which defeats LogLevelMax=notice above.
+# After every Kodachi state change cli-core state_change.rs runs
+# `systemctl start --no-block` on this unit: on the running loop that does
+# nothing (the loop re-reads the stamp every second by itself). It asks for
+# `systemctl restart --no-block` only while the unit is activating, which now
+# lasts until READY=1, a moment after start. A stop or restart (that one, an
+# upgrade, a removal) ends the loop with SIGTERM ON PURPOSE; without this line
+# each was logged at warning level as a unit FAILURE ("Failed with result
+# 'signal'"), which defeats LogLevelMax=notice above.
 SuccessExitStatus=SIGTERM

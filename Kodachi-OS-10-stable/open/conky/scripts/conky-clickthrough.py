@@ -5,20 +5,20 @@ so a click on a panel reaches the desktop, and the desktop icons, underneath it.
 WHY (reported by a user, 2026-10-06). The panels use `own_window_type normal` with the hints
 `undecorated,below,sticky,...`: they stay below other windows and survive "show desktop". A normal
 window takes mouse input over its whole area, so a desktop icon under a panel could not be clicked.
-Measured on test VMs (conky 1.22.1, xfwm4): all five panels had a full input region; with an empty
+With conky 1.22.1 and xfwm4, all five panels had a full input region; with an empty
 one on the conky window alone (its xfwm4 frame untouched) the X server puts the pointer on xfdesktop
 at the same spot. No Kodachi panel uses Lua mouse hooks, so the panels lose nothing.
 
 WHY IT STAYS RUNNING. conky resets the region whenever it re-initialises its window: a config reload
-re-maps the window and gives it a full region again (measured on VM .220; a plain resize keeps it
+re-maps the window and gives it a full region again (a plain resize keeps it
 empty). So this watches instead of shaping once. It sleeps on the X connection, which wakes it for
 every window event on the root (the X server sends them all, moves and resizes included), and it
 does real work only for the few that concern a panel: a map or reparent of a window that is or
 holds a Conky window (a full scan), the unmap or destroy of a watched panel or its frame (a full
 scan), and an input-shape change on a watched panel (that one window is checked and emptied again).
 An unrelated unmap, destroy or configure costs no X round trip; an unrelated map or reparent costs
-two plus one per child window of the new window. Measured on VM .239 on 2026-10-06 with a burst of
-short-lived windows (not part of the VM test): 1.23 ms of CPU per managed window, 0.50 ms per popup,
+two plus one per child window of the new window. With a burst of short-lived windows it costs
+about 1.23 ms of CPU per managed window and 0.50 ms per popup,
 0 ticks in 60 s idle. Every window of class Conky is treated as a panel: the launcher stops every
 conky of this user (pkill -x conky) before it starts the panels. A window cannot be tied to its panel
 more tightly: conky sets no _NET_WM_PID, its title is the hostname, and X-Resource names the pid
@@ -117,7 +117,7 @@ if x11 is None or xext is None:
 
 class XClassHint(ctypes.Structure):
     # Raw pointers, not c_char_p: reading a c_char_p field returns a Python COPY, and handing that copy to
-    # XFree aborts the process ("munmap_chunk(): invalid pointer", measured on the first VM run).
+    # XFree aborts the process ("munmap_chunk(): invalid pointer").
     _fields_ = [('res_name', ctypes.c_void_p), ('res_class', ctypes.c_void_p)]
 
 

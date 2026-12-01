@@ -28,11 +28,9 @@
 #
 #   package  must appear in a Kodachi repository index on this machine
 #   channel  must be a key of CHANNEL_SUITE, i.e. exactly "stable", "beta" or
-#            "dev". This line said "stable or beta" until 2026-08-22 and had
-#            been false since `dev-credentials` landed: check_channel() has
-#            always read CHANNEL_SUITE, which carries all three. A whitelist
-#            described as narrower than it is sends every reviewer past the
-#            member nobody is checking.
+#            "dev". check_channel() reads CHANNEL_SUITE, which carries all three.
+#            A whitelist described as narrower than it is sends every reader past
+#            the member nobody is checking.
 #
 # There is no verb that forwards an option, and no verb that takes a path.
 #
@@ -84,7 +82,7 @@ import urllib.parse
 # The same verbs are also run by 16 dock cells (gtk-direct-operations.json) and
 # 16 ColonyOps commands in the Tauri dashboard
 # (colonyops-linux-command-manifest.json, dispatched from commands_linux.rs),
-# and BOTH show this process's stdout to the operator verbatim. Emitting
+# and BOTH show this process's stdout to the user verbatim. Emitting
 # unconditionally put a line of machine protocol at the top of all 32 of those
 # outputs, which is why this is a flag and not a filter: filtering would have to
 # be repeated in every consumer, in two languages, and the next consumer would
@@ -123,10 +121,9 @@ CHANNEL_URL = {
     "dev": "https://kodachi.cloud/repo-dev",
 }
 # DEV IS BASIC-AUTH AND THE CREDENTIAL LIVES HERE, in the file apt itself reads
-# and in the exact three-line stanza the ISO hook and the acceptance harness
-# already write. Operator, 2026-08-21, on a2.png: "how are dev credentials
-# entered". They were not: the window refused dev outright and offered no way
-# to configure it, so the Dev radio existed only to grey everything out.
+# and in the exact three-line stanza the ISO hook already writes. Without a way to enter them here, the window would refuse
+# dev outright and offer no way to configure it, so the Dev radio would
+# exist only to grey everything out.
 #
 # The directory is 0755 so an unprivileged window can stat the file and know
 # whether dev is configured; the FILE is 0600 root:root so only apt and root
@@ -168,13 +165,13 @@ SOURCE_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+\.(?:list|sources)\Z")
 # `source-add` writes a stanza built from five caller-supplied strings. Every
 # one of them goes through a whitelist AND through no_line_breaks() below.
 #
-# THE WHITELIST ALONE WAS NOT ENOUGH, and this comment used to claim it was.
-# Measured on 2026-08-21 and re-derived here: Python's `$`
+# THE WHITELIST ALONE IS NOT ENOUGH.
+# Python's `$`
 # matches at the end of the string OR immediately before a single trailing
 # newline, so every one of these five accepted "stable\n", "http://x\n" and
 # "evil.sources\n" while the character classes did indeed exclude whitespace.
 # The classes were right; the ANCHOR was the hole, and the comment sent every
-# reviewer past it, which is why it survived 74 contracts and 76 sabotages.
+# reader past it.
 # They now end at `\Z`, and no_line_breaks() states the property separately so
 # a future anchor mistake cannot make this comment false again.
 #
@@ -202,12 +199,12 @@ SOURCE_BACKUP_DIR = "/var/backups/kodachi-apt-sources"
 # NOTHING TO DO: the requested state ALREADY HOLDS, so nothing was changed and
 # nothing failed. A third answer, because the two this helper had were both
 # wrong for it. Returning 0 printed a green "done: add the Stable repository"
-# over an operation that added nothing. Reusing 8 was worse and I tried it
-# first: `verb_source_state` returns 8 for the OPPOSITE situation, where the
+# over an operation that added nothing. Reusing 8 would be worse:
+# `verb_source_state` returns 8 for the OPPOSITE situation, where the
 # requested state does NOT hold and the file could not be changed, so one
 # number would have meant "already right" in one verb and "still wrong" in
 # another, and the window renders unknown codes as "FAILED , exit code 8".
-# Raised in review, 2026-08-30: a false green replaced by a false
+# A false green replaced by a false
 # failure is not a fix.
 #
 # The window carries HELPER_UNCHANGED bound to this value and a contract pins
@@ -238,9 +235,9 @@ def open_new(path, binary=False):
     link even if O_EXCL were somehow satisfied. Both, because they fail for
     different reasons and the cost is one flag.
 
-    Found by a reviewer auditing the check_source docstring: the escalation
-    that docstring described could not happen through the TARGET, and nobody had
-    asked whether it could happen through the TEMPORARY. It could.
+    The escalation this closes cannot happen through the TARGET, which
+    os.replace already protects; it can happen through the TEMPORARY, and
+    these two flags are what stop it.
     """
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
     try:
@@ -259,10 +256,10 @@ def open_new(path, binary=False):
     # permanently red gate gets normalised until a real miss hides behind it.
     # `backslashreplace` rather than `replace` because this writes apt
     # configuration a human later reads: `replace` substitutes a bare `?` and
-    # the operator cannot tell a real question mark from a lost character,
+    # the user cannot tell a real question mark from a lost character,
     # while the backslash form says exactly which codepoint could not be
     # encoded. The binary branch takes neither, since a handler is meaningless
-    # there. Found 2026-08-25 when the contract was widened to see os.fdopen.
+    # there.
     if binary:
         return os.fdopen(handle, "wb")
     return os.fdopen(handle, "w", encoding="utf-8",
@@ -312,12 +309,12 @@ def require_safe_dir(directory):
     check_source validates a name and then RETURNS A PATH; the open and the
     rename happen afterwards, so it is a check-then-use. Whether that window is
     exploitable is decided entirely by this directory's owner and mode, and
-    until 2026-08-21 nothing in this file or in its 72 contracts said a word
-    about either. Asserting it is cheaper than reasoning about the window, and
+    exploitable is decided entirely by this directory's owner and mode, so
+    both are asserted here. Asserting it is cheaper than reasoning about the window, and
     an assumption that is asserted cannot rot: `mkdir -p` and `install -D` have
-    already manufactured 0775 directories on this project under the ambient
+    been known to manufacture 0775 directories under the ambient
     umask, so "that directory is root-only" is exactly the class of assumption
-    that has failed here before.
+    that can fail.
     """
     try:
         info = os.lstat(directory)
@@ -329,11 +326,11 @@ def require_safe_dir(directory):
     # identity other than the one doing the writing can create an entry here.
     # In production that identity is root, because this helper only ever runs
     # under pkexec, so `root` is the answer that counts. `os.geteuid()` is
-    # accepted alongside it for exactly one reason: the contracts drive this
-    # function unprivileged, against a fixture directory the test user owns,
-    # and a security check no test can exercise is the shape this project has
-    # already been burned by. A directory owned by a THIRD uid is refused in
-    # both worlds, which is the case that would matter.
+    # accepted alongside it so the same check still holds when this function
+    # runs unprivileged against a directory its own caller owns: the writer is
+    # then the only identity that can create an entry, which is the property.
+    # A directory owned by a THIRD uid is refused either way, which is the case
+    # that matters.
     if info.st_uid not in (0, os.geteuid()):
         die("%s is owned by uid %d, which is neither root nor the uid %d "
             "running this helper, refusing to write in it"
@@ -355,20 +352,18 @@ LINE_BREAKS = ("\n", "\r", "\x00", "\u2028", "\u2029", "\x0b", "\x0c")
 # disk: a single stanza would come back as two, and a `Signed-By:` sitting
 # after a form feed inside a URI would become a field apt obeys.
 #
-# Raised in review, 2026-08-21 (K2), against the reader in
-# kodachi_repo.py. This is the same defect on the privileged side, where the
+# The same rule applies to the reader in kodachi_repo.py; this is the same
+# defect on the privileged side, where the
 # consequence is a rewritten file rather than a wrong label.
 #
 # no_line_breaks() above does NOT cover it and is not meant to: that guards
 # values this helper WRITES from its own argv, and these two functions rewrite
-# files apt, packages and the operator wrote.
+# files apt, packages and the user wrote.
 #
 # THE COPY IS DELIBERATE. This file runs as root under pkexec and imports
 # nothing from /usr/local/lib, so it cannot share kodachi_repo.apt_lines(). A
-# duplicated guard is normally one guard and one hole, so a contract in
-# tests/test_repo_manager.py asserts over the AST that NEITHER file parses apt
-# text with .splitlines(), naming both, and a sabotage reverts each copy
-# separately.
+# duplicated guard is normally one guard and one hole, so NEITHER file parses
+# apt text with .splitlines(), and each copy must be kept that way on its own.
 def apt_lines(text):
     """`text` split into lines the way apt splits it: on \n, and only on \n."""
     lines = (text or "").split("\n")
@@ -384,8 +379,8 @@ def apt_lines(text):
 # which rows get an Enable button drawn on them, or the button acts on
 # something no row was drawn for (looser) or sits inert on a row it is drawn
 # for (tighter). DISABLING_VALUES decides which `Enabled:` lines count as a
-# change. A contract in tests/test_repo_manager.py asserts both sets are
-# identical to the library's, and a sabotage edits each copy separately.
+# change. Both sets are identical to the library's, and a change to one must
+# be made to the other.
 DEB822_FIELDS = frozenset("""
     types uris suites components enabled architectures architectures-add
     architectures-remove languages languages-add languages-remove targets
@@ -403,10 +398,10 @@ def no_line_breaks(field, value):
 
     Stated as its own guard, deliberately, rather than left implicit in five
     regex anchors. The anchors are correct now (`\Z`, not `$`), but an anchor
-    is one character and the property it carries is invisible at a glance: the
-    version of this file before 2026-08-21 had five `$` anchors and a comment
-    directly above them asserting that no field could carry a newline. Both
-    read as correct. Only one of them was.
+    is one character and the property it carries is invisible at a glance:
+    five `$` anchors under a comment
+    asserting that no field could carry a newline would both
+    read as correct, and only the comment would be.
 
     U+2028 and U+2029 are here because Python's `$` and `\Z` do not treat them
     as line breaks but a text editor, a log viewer and a terminal all do, so a
@@ -482,10 +477,10 @@ def check_channel(name):
     return name
 
 
-# G64: NOTHING IN THIS CHAIN HAD A BOUND, at any of four layers, and the visible
+# WITHOUT A BOUND AT ANY OF THE FOUR LAYERS OF THIS CHAIN, the visible
 # result was the GUI stuck on "working" with every button dead and no way out but
-# closing the window. Reported by a reviewer, 2026-08-23, who swept all six
-# dock Python files and found this was the only unbounded wait among nine.
+# closing the window. This was the only unbounded wait among the nine in
+# the six dock Python files.
 #
 # The producers need no bug at all to reach: a dpkg/apt lock held by
 # unattended-upgrades, or a third-party repo host that completes the TCP
@@ -579,9 +574,9 @@ def take_exclusive_lock():
     hijacked by a symlink an ordinary user planted.
 
     WAITS, then REFUSES with a sentence naming the other run. The alternative,
-    failing instantly, reproduces the defect this exists to remove: the operator
+    failing instantly, reproduces the defect this exists to remove: the user
     presses Update in the window while a dock cell is mid-install and gets an
-    error that reads as though his request were wrong.
+    error that reads as though their request were wrong.
     """
     descriptor = None
     try:
@@ -640,16 +635,16 @@ def apt(*args):
     `APT::Status-Fd=1` is the machine-readable progress channel, and it is
     INDEPENDENT of the quiet level: the animated meter and this protocol are
     produced by different code paths in apt, so asking for one while
-    suppressing the other is coherent. MEASURED 2026-08-29 on this project's
-    development host, `apt-get download -q -o Dpkg::Use-Pty=0
-    -o APT::Status-Fd=1 hello`, 8 output lines of which 6 were protocol:
+    suppressing the other is coherent. For example,
+    `apt-get download -q -o Dpkg::Use-Pty=0
+    -o APT::Status-Fd=1 hello` prints 8 output lines, 6 of them protocol:
 
         dlstatus:1:0.0000:Retrieving file 1 of 1
         Get:1 http://deb.debian.org/debian trixie/main amd64 hello amd64 ...
         dlstatus:1:48.3355:Retrieving file 1 of 1
         dlstatus:1:100.0000:Retrieving file 1 of 1
 
-    That is the whole reason a progress gauge is now possible: the percentage
+    That is the whole reason a progress gauge is possible: the percentage
     arrives on the SAME pipe the window already reads, so no second fd has to
     survive the pkexec hop (pkexec closes everything above 2, which is what
     makes the obvious `Status-Fd=3` design fail silently). The window filters
@@ -666,7 +661,7 @@ def apt(*args):
     APT_WALL_SECONDS, so a genuinely stuck lock still reaches the bounded-run
     rescue above rather than hiding behind this.
 
-    `--force-confdef` and `--force-confold` (round 11, inspector row 8): a
+    `--force-confdef` and `--force-confold`: a
     package upgrade that ships a new version of a configuration file the
     machine has changed (auditd.conf, which Kodachi's own postinst tunes, or
     lightdm-gtk-greeter.conf) makes dpkg ASK which copy to keep. This window
@@ -684,6 +679,74 @@ def apt(*args):
                + list(args))
 
 
+# THE REMOVAL GUARD (2026-11-30). Every INSTALL verb of this helper runs apt-get with -y, and apt-get with -y
+# REMOVES whatever it must to satisfy what it was asked to install, without a question. Measured with apt-get -s on
+# the installed test VM's own dpkg status (<lab-host>-66 stable, the stable and beta channels indexed, this helper's own
+# system pin at stable): "install kodachi-hooks-core/beta" removed kodachi, kodachi-ai, kodachi-conky, kodachi-desktop,
+# kodachi-dashboard and kodachi-pihole; "install kodachi-assets/beta" removed the kodachi metapackage. An install of a
+# package has no business removing anything, so each install verb first runs the SAME apt-get with -s (the same
+# options, the same pin files, the same targets) and refuses, naming every package, when apt would remove any. The
+# deliberately removing verbs (remove, app-remove, autoremove, fix-broken, and full-upgrade, which the window
+# confirms with apt's own list first) are not guarded. A simulation that fails or cannot be read refuses too: a guard
+# that lets the real command run because it could not tell is not a guard.
+#
+# THE SUMMARY LINE HAS TWO OPTIONAL PARTS (2026-11-30). apt-get prints "N reinstalled, " and "N downgraded, " between
+# "newly installed, " and "to remove" when there are any, measured with apt-get -s on Debian 13:
+#   0 upgraded, 0 newly installed, 1 reinstalled, 0 to remove and 12 not upgraded.
+#   0 upgraded, 0 newly installed, 1 downgraded, 0 to remove and 12 not upgraded.
+# The first form of this pattern had no room for them, so it refused every reinstall and every move to an older
+# channel (beta to stable is a downgrade, which is why the install verbs pass --allow-downgrades). Only the
+# "to remove" count is read, by name; either optional part, in either order, is allowed.
+REMOVE_SUMMARY_RE = re.compile(r"^(?P<upgraded>\d+) upgraded, (?P<installed>\d+) newly installed, "
+                               r"(?:\d+ (?:reinstalled|downgraded), ){0,2}"
+                               r"(?P<remove>\d+) to remove and (?P<held>\d+) not upgraded\.$",
+                               re.M)
+
+
+def removal_guard(args, what):
+    """0 when `apt-get -s <args>` removes nothing; otherwise the reason on stderr and 2, nothing changed.
+
+    Returns instead of raising, so a caller that wrote a pin first restores it on the same `code != 0` path it
+    already has for a failed apt run.
+    """
+    # APT::Output-Version=0 pins the summary sentence this pattern reads. apt 3.0 also has a second form,
+    # "Summary:" then "Upgrading: N, Installing: N, Reinstalling: N, Removing: N, Not Upgrading: N", which apt-get
+    # prints when the setting is 30 or more (the apt command sets it for itself; a user can set it for every apt
+    # tool in apt.conf). Measured: with "APT::Output-Version 30" in APT_CONFIG, apt-get -s printed the second form,
+    # and with this -o after it the first; without the pin every install would be refused as unreadable.
+    command = [APT_GET, "-s", "-o", "APT::Output-Version=0", "-o", "Dpkg::Use-Pty=0", "-q",
+               "-o", "Dpkg::Options::=--force-confdef",
+               "-o", "Dpkg::Options::=--force-confold",
+               "-o", "DPkg::Lock::Timeout=%d" % DPKG_LOCK_TIMEOUT] + list(args)
+
+    def refuse(reason):
+        sys.stderr.write("kodachi-repo-apt: %s\n" % reason)
+        sys.stderr.flush()
+        return 2
+
+    try:
+        proc = subprocess.run(command, env=ENV, capture_output=True, text=True, errors="replace",
+                              timeout=TOOL_WALL_SECONDS, check=False)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return refuse("could not check what %s would change (%s). Nothing was changed." % (what, error))
+    out = (proc.stdout or "") + (proc.stderr or "")
+    if proc.returncode != 0:
+        lines = [line.strip() for line in out.splitlines() if line.strip()]
+        return refuse("%s cannot be done: apt's check of it exited %d (%s). Nothing was changed."
+                      % (what, proc.returncode, lines[-1] if lines else "no output"))
+    summary = [match.group("remove") for match in REMOVE_SUMMARY_RE.finditer(out)]
+    removed = sorted({line.split()[1] for line in out.splitlines()
+                      if line.startswith("Remv ") and len(line.split()) > 1})
+    if len(summary) != 1 or int(summary[0]) != len(removed):
+        return refuse("could not read what %s would change (apt's check printed %s). Nothing was changed."
+                      % (what, "no summary line" if not summary else
+                         "%s to remove against %d removal line(s)" % (summary[0], len(removed))))
+    if removed:
+        return refuse("%s would REMOVE %d package(s): %s. Nothing was changed. To move Kodachi's packages to "
+                      "another channel together, set the system channel instead." % (what, len(removed), ", ".join(removed)))
+    return 0
+
+
 def installed_kodachi(allowed):
     """Kodachi packages that are installed, in dpkg's own words."""
     try:
@@ -693,11 +756,11 @@ def installed_kodachi(allowed):
             timeout=TOOL_WALL_SECONDS, check=False).stdout
     except (OSError, subprocess.TimeoutExpired):
         # NONE, NOT EMPTY, AND THE DIFFERENCE IS A CLAIM ABOUT THE MACHINE.
-        # This used to return [], and the one caller then printed "no Kodachi
-        # packages are installed, the pin alone is now in force" and exited 0.
+        # Returning [] would make the one caller print "no Kodachi
+        # packages are installed, the pin alone is now in force" and exit 0.
         # That is a POSITIVE STATEMENT about the machine derived from a
         # question that could not be asked: a dpkg database being rebuilt, a
-        # missing dpkg-query, or a 60-second timeout all produced the sentence
+        # missing dpkg-query, or a 60-second timeout would all produce the sentence
         # "nothing is installed" and a green result. The caller cannot tell the
         # two apart from a list, so the list stops being the channel for it.
         # `None` means "could not ask", `[]` means "asked, none installed".
@@ -820,20 +883,20 @@ def verb_full_upgrade():
 
 
 def verb_fix_broken():
-    """Repair an interrupted dpkg transaction. The counterpart of our own kill.
+    """Repair an interrupted dpkg transaction. The counterpart of this tool's own kill.
 
     WHY THIS BELONGS HERE AND NOT IN A TERMINAL. `run()` above deliberately
     SIGKILLs the apt process GROUP when a run outlives APT_WALL_SECONDS, and the
     window's own close handler documents that cutting apt off mid `dpkg
     --unpack` leaves the machine needing `sudo dpkg --configure -a` before
     anything else can be installed. So this application can CREATE the broken
-    state, by design, on a path it chose. Until now it could not repair it: it
-    printed the command and left the user to find a terminal, which on a
+    state, by design, on a path it chose, and it repairs it too rather than
+    printing the command and leaving the user to find a terminal, which on a
     privacy distribution whose whole point is that the dock replaces terminal
     work is the wrong answer twice over.
 
     ORDER IS LOAD-BEARING. `dpkg --configure -a` first, because a half
-    configured package is the state our own SIGKILL produces and apt refuses to
+    configured package is the state this tool's own SIGKILL produces and apt refuses to
     do anything else while it exists. `apt-get -f install` second, for the
     dependency breakage that a partial unpack leaves behind. Running them the
     other way round makes apt try to resolve dependencies against a database it
@@ -909,13 +972,11 @@ def verb_system_clear():
     decision, made per package, and clearing them here would silently undo work
     the user did one package at a time.
     """
-    # THE FOURTH SITE OF THE SAME FAMILY, AND THE ONE I WALKED PAST THREE
-    # TIMES. `verb_enable` got this guard in round three, `verb_disable` in
-    # round four, and each time I fixed the function I was looking at instead
-    # of enumerating the family. The inspector enumerated it mechanically and
-    # found this: SYSTEM_PIN is a DERIVED root-owned constant, and the shape
+    # THE FOURTH SITE OF THE SAME FAMILY. `verb_enable` and `verb_disable`
+    # carry the same guard, and so does this one: SYSTEM_PIN is a DERIVED
+    # root-owned constant, and the shape
     # below is `backup_source` then `os.remove` with only an `os.path.exists`
-    # test, identical to the two already repaired.
+    # test, identical to the other two.
     #
     # Both halves apply verbatim. `backup_source` opens the path for reading,
     # so it follows a link and copies the TARGET's bytes, while `os.remove`
@@ -924,7 +985,7 @@ def verb_system_clear():
     # DANGLING link, so this verb printed "no machine-wide channel pin is in
     # force", exited 0, and left the link in place, which is a cheerful no-op
     # over a file that is really there. It is a shipped button, two clicks from
-    # the window's foot, and it had no contract at all.
+    # the window's foot.
     if os.path.islink(SYSTEM_PIN):
         say("%s is a symbolic link. Removing it would delete the link and "
             "leave what it points at, and a backup of it would copy that "
@@ -973,8 +1034,8 @@ def is_snapshot_name(value):
     the guard mean what it looks like it means, and it fails CLOSED: an
     unrecognised name refuses the restore rather than passing it through.
 
-    Caught by this helper's own negative control, which asserted an impossible
-    timestamp must not parse and found that it did.
+    The regex alone would accept an impossible timestamp, so the value is
+    also parsed as a date and an impossible one is refused.
     """
     if not SNAPSHOT_RE.match(value or ""):
         return False
@@ -1090,6 +1151,9 @@ def install_package(package, channel, reinstall=False):
     args = ["-y", "--allow-downgrades"]
     if reinstall:
         args.append("--reinstall")
+    code = removal_guard(args + ["install", target], "installing %s from %s" % (package, channel))
+    if code != 0:
+        return code
     return apt(*(args + ["install", target]))
 
 
@@ -1097,8 +1161,8 @@ def verb_remove(package):
     code = apt("-y", "remove", package)
     if code != 0:
         return code
-    # DROP THE PIN WITH THE PACKAGE. Measured on the test VM 2026-08-20: after
-    # install -> switch to beta -> remove, the pin file survived the removal.
+    # DROP THE PIN WITH THE PACKAGE. Otherwise, after
+    # install -> switch to beta -> remove, the pin file survives the removal.
     # A pin for a package that is not installed is not merely litter: it
     # silently decides which channel a LATER install comes from, so a user who
     # removes a package to "start clean" and installs it again gets the old
@@ -1155,7 +1219,10 @@ def verb_system(channel, allowed):
     say("aligning %d installed Kodachi package(s) to %s"
         % (len(packages), channel))
     targets = ["%s/%s" % (name, CHANNEL_SUITE[channel]) for name in packages]
-    code = apt(*(["-y", "--allow-downgrades", "install"] + targets))
+    code = removal_guard(["-y", "--allow-downgrades", "install"] + targets,
+                         "aligning the installed Kodachi packages to %s" % channel)
+    if code == 0:
+        code = apt(*(["-y", "--allow-downgrades", "install"] + targets))
     if code != 0:
         restore_pins(before)
     return code
@@ -1167,10 +1234,10 @@ def _deb822_stanzas(text):
     A BLANK LINE ENDS A STANZA AND STARTS A NEW ONE, and every stanza in a
     `.sources` file is an INDEPENDENT repository. Reading the whole file into
     one dict and letting later keys overwrite earlier ones loses every stanza
-    but the last, which is a duplicate-source generator: measured 2026-08-26, a
-    file whose FIRST stanza was the kodachi beta source and whose second was
-    `deb.debian.org` read back as `configured = False`, so `verb_enable` would
-    have written a second beta source beside the one already there and apt
+    but the last, which is a duplicate-source generator: a
+    file whose FIRST stanza is the kodachi beta source and whose second is
+    `deb.debian.org` would read back as `configured = False`, so `verb_enable` would
+    write a second beta source beside the one already there and apt
     would print "Target Packages is configured multiple times" on every update,
     which is exactly the outcome `channel_sources` exists to prevent.
 
@@ -1180,7 +1247,7 @@ def _deb822_stanzas(text):
 
     ONLY A TRULY EMPTY LINE SEPARATES. A line holding a space, a tab, or three
     spaces DOES NOT, and this is not a style choice: it is what apt does, asked
-    directly rather than assumed. Measured on a test VM with apt itself as
+    directly rather than assumed. With apt itself as
     the oracle, one kodachi stanza and one deb.debian.org stanza in a single
     file, counting the URIs apt says it would fetch:
 
@@ -1227,8 +1294,8 @@ def _stanza_is_switched_off(stanza):
     apt reads `Enabled: no` as "this stanza does not exist". A stanza that is
     switched off must NOT count as configuring the channel: `verb_enable` would
     print "already configured by <path>" at exit 0 over a channel that is off,
-    which is the same fail-open shape as the disable defect, in the arm the
-    contract suite calls a second control.
+    which is the same fail-open shape as a disable that leaves the channel on,
+    in the enable arm.
     """
     return stanza.get("enabled", "").strip().lower() in DISABLING_VALUES
 
@@ -1244,19 +1311,19 @@ def _channel_sources_split(channel):
 
       counted as live      -> `enable` says "already configured" over a channel
                               that is switched off, at exit 0, having done
-                              nothing (F3, and DISABLED_MARK lines by the same
+                              nothing (DISABLED_MARK lines by the same
                               logic)
       counted as absent    -> `enable` writes a SECOND source beside the one
                               already in the file, and re-enabling the first
                               one later produces the duplicate apt complains
-                              about (F4, F5)
+                              about
 
     BINARY ONLY. A `deb-src` entry configures the SOURCE-package channel and
     says nothing about the binary one, so it must not suppress a binary add:
-    measured 2026-08-26, a file holding only `deb-src <beta url> beta main`
-    made `channel_sources("beta")` return the path, and `verb_enable` then
-    refused to write the binary source and exited 0. `_one_line_source_type`
-    already returns the discriminating value; the old call site threw it away.
+    a file holding only `deb-src <beta url> beta main`
+    would make `channel_sources("beta")` return the path, and `verb_enable` would then
+    refuse to write the binary source and exit 0. `_one_line_source_type`
+    returns the discriminating value, and this call site uses it.
     """
     spec_url = CHANNEL_URL[channel]
     suite = CHANNEL_SUITE[channel]
@@ -1404,27 +1471,25 @@ def keyring_carries_only_the_pinned_key(binary):
 
     THE ORACLE MUST BE THE CONSUMER. This function is handed the dearmored
     keyring, which is the object apt will later honour through `Signed-By`,
-    and every judgement below is made about those exact bytes. The previous
-    version asked `gpg --show-keys` about the ARMORED download and then ran a
+    and every judgement below is made about those exact bytes. Asking
+    `gpg --show-keys` about the ARMORED download and then running a
     SECOND parser, `gpg --dearmor`, over the same text to produce the file. Two
     parsers, one decision: anything the first ignores and the second keeps is
     installed without ever being looked at.
 
-    Measured on 2026-08-21, five fixtures, real kodachi key
-    with the real Debian trixie archive key appended. The old predicate here
-    ACCEPTED all four attacker variants and wrote a TWO-KEY keyring each time,
-    and it did not even need the armor-header trick to do it: with no count at
-    all, the plain two-key file was enough. The same defect is in
-    `installers/build-repo.sh`, which generates the public
-    `curl ... | sudo sh` one-liner.
+    Given the real kodachi key
+    with the real Debian trixie archive key appended, in four attacker
+    variants, a predicate on the armor ACCEPTS all four and writes a TWO-KEY keyring each time,
+    and it does not even need the armor-header trick to do it: with no count at
+    all, the plain two-key file is enough.
 
     Two things are checked, and the count is the one that matters:
 
     1. EXACTLY ONE primary key. A pin on a fingerprint says nothing about what
        ELSE came in the same file, and a keyring apt trusts is trusted whole.
-    2. The fingerprint of THAT key, gated on `pub:`. The old walk took the
-       first `fpr:` line in the colon stream with no gate, so a signing SUBKEY
-       fingerprint could be the value compared against the pin.
+    2. The fingerprint of THAT key, gated on `pub:`. A walk that takes the
+       first `fpr:` line in the colon stream with no gate would let a signing SUBKEY
+       fingerprint be the value compared against the pin.
 
     Do NOT "fix" this by enumerating armor headers. That is a denylist, and
     this bug is what a denylist looks like from the inside.
@@ -1439,10 +1504,10 @@ def keyring_carries_only_the_pinned_key(binary):
     # predicate refuse the repository's own legitimate key. Safe, but an
     # availability coupling to a directory that has nothing to do with the
     # decision, and it leaves a keyring behind as a side effect of a read.
-    # Found by a reviewer 2026-08-21, who measured all three states:
+    # The three states of HOME give:
     # writable HOME rc=0 pub=1 pin matches, absent HOME rc=2, HOME mode 555
-    # rc=2. My own first contract hit the same wall and passed for the wrong
-    # reason, which is why the honest-key assertion sits above the attack one.
+    # rc=2. An unusable HOME refuses a good key exactly as it would refuse a
+    # bad one, so the HOME used here is always a fresh private directory.
     home = tempfile.mkdtemp(prefix="kodachi-keyjudge-")
     try:
         try:
@@ -1479,10 +1544,10 @@ def keyring_carries_only_the_pinned_key(binary):
 
 def ensure_keyring():
     """Install the repository key, verified against the pinned fingerprint."""
-    # AN EXISTING KEYRING IS RE-JUDGED, NOT ASSUMED. This used to return 0 on
-    # the mere existence of the file, so a keyring written by any earlier path,
-    # including the vulnerable one above this fix, stayed trusted forever and
-    # repairing the fetch path would not have retired it. Re-verifying costs
+    # AN EXISTING KEYRING IS RE-JUDGED, NOT ASSUMED. Returning 0 on
+    # the mere existence of the file would keep a keyring written by any earlier
+    # path, including an unverified one, trusted forever, and repairing the
+    # fetch path would not retire it. Re-verifying costs
     # one gpg call on a file that is already local.
     if os.path.exists(KEYRING):
         try:
@@ -1498,7 +1563,7 @@ def ensure_keyring():
             return 0
         say("keyring present but NOT trustworthy (%s), replacing it" % detail)
         # REMOVE IT NOW, NOT AFTER A SUCCESSFUL REPLACEMENT. Every exit
-        # between here and the `os.replace` below returns 4 and used to leave
+        # between here and the `os.replace` below returns 4 and must not leave
         # the untrusted file exactly where it was: a failed curl, a failed
         # dearmor, a fresh key that fails the judge. Returning 4 is
         # fail-closed for THIS helper and wide open for the product, because
@@ -1508,7 +1573,7 @@ def ensure_keyring():
         # job. None of them ask this helper's opinion. On a box that already
         # ran the vulnerable path and has blocked or flaky network the repair
         # would then never happen, and nothing would say so again after that
-        # one line of output. Found in review 2026-08-21.
+        # one line of output.
         #
         # The trade is deliberate: a machine with an untrusted keyring and no
         # network loses the repository until it can re-fetch. That is the
@@ -1583,8 +1648,8 @@ def verb_dev_credentials():
     arguments from argv, which is correct for a package name and fatal for a
     secret: /proc/<pid>/cmdline is world readable, so a password passed as an
     argument is visible to every local process for as long as this helper runs,
-    and to `ps` for anyone watching. It is the same rule build-iso.sh and the
-    acceptance harness already follow with `curl -K` instead of `curl --user`.
+    and to `ps` for anyone watching. It is the same rule as `curl -K` instead
+    of `curl --user`.
 
     stdin is two lines, login then password, which is what the window writes
     into the pipe. Trailing newlines are stripped; nothing else is.
@@ -1645,8 +1710,8 @@ def dev_index_residue():
     channel from `repo` (stable) and `repo-beta`, and the underscore after it
     is load-bearing: without it the prefix `kodachi.cloud_repo` matches STABLE
     too and clearing dev credentials would delete the stable index, which is
-    the "my normalizer deleted more than it was aiming at" class. Measured on
-    a test VM the four dev entries are:
+    the class of a normalizer that deletes more than it aims at. On
+    a machine with dev configured the four dev entries are:
 
         kodachi.cloud_repo-dev_dists_dev_InRelease
         kodachi.cloud_repo-dev_dists_dev_main_binary-amd64_Packages
@@ -1668,24 +1733,24 @@ def dev_index_residue():
 def verb_dev_credentials_clear():
     """Clear the key AND the private metadata it fetched.
 
-    WHY REMOVING THE AUTH FILE WAS NEVER ENOUGH, and this is the operator's
-    complaint of 2026-08-29 in its exact form. The dev channel is genuinely
+    WHY REMOVING THE AUTH FILE IS NOT ENOUGH, so clearing dev
+    credentials also clears the dev index. The dev channel is genuinely
     protected at the SERVER: /repo-dev answers 401 without Basic Auth
-    (measured, against stable and beta answering 200 in the same run), so no
+    (while stable and beta answer 200), so no
     amount of reading this file or the GTK source lets anyone FETCH a dev
     package. But apt writes what it fetched into /var/lib/apt/lists as
     0644 root:root, and those files outlive the credential. Deleting only the
-    auth file therefore revoked the ability to DOWNLOAD while leaving the
+    auth file would therefore revoke the ability to DOWNLOAD while leaving the
     complete private catalogue, names, versions, byte sizes, SHA256 digests,
     pool filenames and descriptions, readable by every local user and still
     listed in the window, forever.
 
     A gate that can be revoked but leaves its data behind is not revocable.
 
-    The dev SOURCE is deliberately left in place, unchanged from the previous
-    behaviour: removing a source the user or the installer wrote is a bigger
+    The dev SOURCE is deliberately left in place: removing a source the
+    user or the installer wrote is a bigger
     decision than clearing a key, `disable dev` is the verb for it, and the
-    window now says which of the two it is offering.
+    window says which of the two it is offering.
     """
     residue = dev_index_residue()
     had_auth = os.path.exists(AUTH_FILE)
@@ -1743,7 +1808,7 @@ def verb_enable(channel):
         # sibling `verb_source_state` was changed to return 8 for precisely
         # this pairing. The apt refresh still runs, because re-reading is
         # useful and is what the caller was implicitly asking for; only the
-        # verdict changes. Found by the inspector, 2026-08-30.
+        # verdict changes.
         say("the %s channel is already configured by %s"
             % (channel, ", ".join(existing)))
         code = trusted_update()
@@ -1780,8 +1845,8 @@ def verb_enable(channel):
     # has refused exactly this since it was written, on
     # `os.path.lexists(target)`, so the two verbs disagreed about a
     # destructive act, and it was the GUI's only reachable writer of a Kodachi
-    # source that had the weaker one. Found by the inspector, 2026-08-30,
-    # after the Add repository dialog gained a route to this verb.
+    # source that had the weaker one. The Add repository dialog reaches this
+    # verb too.
     #
     # BACKUP RATHER THAN REFUSE, deliberately, and the two verbs stay
     # different for a reason. `source-add` takes a file name the user typed,
@@ -1799,8 +1864,7 @@ def verb_enable(channel):
         # moved, not restore what was there. A dangling link is worse again:
         # nothing to copy and nothing to restore. Refusing is honest here in a
         # way it would not be for a regular file, because the thing to move
-        # aside is one the user can see and name. Found by the inspector,
-        # 2026-08-30, when I claimed the backup "loses nothing".
+        # aside is one the user can see and name.
         say("%s is a symbolic link. Backing it up would copy what it points "
             "at rather than the link, so it was NOT replaced. Remove or move "
             "the link and try again." % path)
@@ -1843,13 +1907,10 @@ def verb_disable(channel):
     configuration they installed by the documented route.
     """
     path = os.path.join(SOURCES_DIR, "kodachi-%s.sources" % channel)
-    # THE SAME SYMLINK REFUSAL AS `verb_enable`, AND IT IS HERE BECAUSE I
-    # LEFT IT OUT THE FIRST TIME. `verb_enable` gained an islink guard when
-    # the inspector showed that backing up a link copies its TARGET's bytes;
+    # THE SAME SYMLINK REFUSAL AS `verb_enable`, which refuses a link because
+    # backing up a link copies its TARGET's bytes;
     # this verb has the identical shape one function below, `backup_source`
-    # then `os.remove`, and I fixed the one I was looking at and not the
-    # family. Found by the inspector on the NEXT round, which is the third
-    # time in this lane that fixing an instance left a sibling standing.
+    # then `os.remove`, so it needs the same guard.
     #
     # `os.remove` unlinks the LINK and leaves the target in place, so a
     # backup taken through it restores as a DUPLICATE of a file that never
@@ -1865,13 +1926,13 @@ def verb_disable(channel):
     if os.path.islink(path):
         # ONE MESSAGE CHANGE THIS CAUSES, NAMED RATHER THAN DISCOVERED LATER.
         # With a DANGLING link here and the channel configured by some other
-        # file, this used to fall through to `channel_sources` and return 2
+        # file, falling through to `channel_sources` would return 2
         # with "the %s channel is configured by ..., which this helper did not
-        # write and will not remove". It now returns 6 about the link and the
+        # write and will not remove". It returns 6 about the link instead, and the
         # external configuration is reported only on the next run. The link is
         # the thing standing between the user and any further progress, so it
         # is the right thing to say first, but it IS less information in one
-        # go and the inspector was right to make me say so.
+        # go, and it is stated here so it is not mistaken for a regression.
         say("%s is a symbolic link. Removing it would delete the link and "
             "leave what it points at, and a backup of it would copy that "
             "target rather than the link, so nothing was removed. Move or "
@@ -1893,17 +1954,15 @@ def verb_disable(channel):
         # PROMISED to write a file, which is what made a green "done" actively
         # misleading there. Changing these two would repaint them in the dock's
         # `classify_exit` as well, for a gain that is cosmetic where it is not
-        # misleading. Raised by the inspector, 2026-08-30.
+        # misleading.
         return 0
-    # A ROOT `os.remove` OF A DERIVED PATH, WITH A COPY KEPT. This was the
-    # unfixed sibling of the clobber in `verb_enable`: `verb_source_remove`
-    # backs up before deleting and `verb_enable` now backs up before
-    # overwriting, and this one, reachable from a shipped dock cell with no
-    # "is it ours" precondition, simply deleted. The file at this path is
-    # ASSUMED to be the one this helper wrote and nothing verifies it, so the
-    # very fixture the clobber contract uses, an unrelated repository living at
-    # kodachi-stable.sources, was destroyed here with nothing kept. Found by
-    # the inspector, 2026-08-30, one function below the one I had just fixed.
+    # A ROOT `os.remove` OF A DERIVED PATH, WITH A COPY KEPT. Like
+    # `verb_source_remove`, which backs up before deleting, and `verb_enable`,
+    # which backs up before overwriting, this one backs up first: it is
+    # reachable from a shipped dock cell with no "is it ours" precondition.
+    # The file at this path is ASSUMED to be the one this helper wrote and
+    # nothing verifies it, so without the copy an unrelated repository living
+    # at kodachi-stable.sources would be destroyed with nothing kept.
     #
     # FAIL CLOSED, same as enable: if the copy did not happen, the delete does
     # not happen either.
@@ -1938,10 +1997,10 @@ def check_source(where, name):
     directory, and then the result is required to be a regular file that is not
     a symlink.
 
-    THE SYMLINK CHECK DOES NOT DO WHAT THIS DOCSTRING USED TO CLAIM, and the
-    difference is worth writing down because the wrong claim is load bearing.
-    It said a link here would let the verb "rewrite any file on the system as
-    root". It would not: both mutations act on the NAME, and neither follows a
+    THE SYMLINK CHECK DOES NOT STOP A WRITE THROUGH A LINK, and the
+    difference is worth writing down because the opposite belief is load bearing.
+    A link here does NOT let the verb "rewrite any file on the system as
+    root": both mutations act on the NAME, and neither follows a
     link. verb_source_state finishes with `os.replace`, and rename(2) replaces
     the link itself; verb_source_remove finishes with `os.remove`, which unlinks
     the link. What the check actually buys is narrower and still worth having,
@@ -2043,17 +2102,17 @@ def _commented_block_is_a_stanza(block):
     # requires types+uris+suites+components (kodachi_repo._deb822_scan);
     # this required only types+uris, and THIS is the side that writes.
     #
-    # Measured 2026-08-26 on one file holding a live disabled stanza plus
+    # With one file holding a live disabled stanza plus
     #
     #     # Description: how to add one
     #     # Types: deb
     #     # URIs: https://example.com/apt
     #
     # the window declined the block, drew it as "commented block, not read by
-    # this window", and told the operator so; the helper returned changed=4
-    # and turned that example URL into a LIVE apt source. He pressed Enable on
-    # the real repository in the same file and got a second one he had just
-    # been told the window could not read. Looser here is precisely the defect
+    # this window", and told the user so; the helper returned changed=4
+    # and turned that example URL into a LIVE apt source. Pressing Enable on
+    # the real repository in the same file produced a second one the user had
+    # just been told the window could not read. Looser here is precisely the defect
     # the docstring names.
     #
     # The flat-repository exemption travels with it, for the same reason as in
@@ -2067,18 +2126,18 @@ def _commented_block_is_a_stanza(block):
 def _uncomment_deb822(lines):
     """Uncomment every wholly-commented stanza. Returns (lines, count).
 
-    P1, raised in review 2026-08-21 and measured: enabling a commented
-    deb822 stanza returned changed=0 and a byte-identical file, while the
-    one-line path uncommented its row and reported changed=1. The same operator
+    Without this, enabling a commented
+    deb822 stanza would return changed=0 and a byte-identical file, while the
+    one-line path uncomments its row and reports changed=1. The same user
     gesture, on two rows the sources page presents identically as "disabled",
-    worked in one format and was a silent no-op in the other, and changed=0
-    then trips the "must not be rewritten" branch so there was no backup, no
-    new mtime and nothing to notice except that the row stayed off.
+    would work in one format and be a silent no-op in the other, and changed=0
+    then trips the "must not be rewritten" branch so there would be no backup, no
+    new mtime and nothing to notice except that the row stays off.
 
     The stanza is uncommented AS WRITTEN, including a `Types: deb deb-src`.
     The one-line path refuses to switch a `deb-src` line on, and that asymmetry
     is deliberate rather than an oversight: there, `# deb-src ...` is its own
-    row that the operator did not select, and here the stanza IS the row they
+    row that the user did not select, and here the stanza IS the row they
     did select, so rewriting its Types would enable something other than what
     the row they pressed the button on says.
     """
@@ -2114,7 +2173,7 @@ def _toggle_deb822(text, enable):
     for line in apt_lines(text):
         stripped = line.strip().lower()
         if stripped.startswith("enabled:"):
-            # COUNT ONLY THE LINES THAT SWITCH SOMETHING OFF. P3, same report:
+            # COUNT ONLY THE LINES THAT SWITCH SOMETHING OFF.
             # `changed = dropped` counted EVERY `Enabled:` line, `Enabled: yes`
             # included, so a file that explicitly declared itself enabled was
             # rewritten, backed up and given a fresh mtime for no semantic
@@ -2159,21 +2218,21 @@ def _toggle_deb822(text, enable):
 # THE MARK THIS WINDOW PUTS ON A LINE IT SWITCHED OFF ITSELF, so that switching
 # the file back on restores EXACTLY what was switched off and nothing else.
 #
-# C3/C4, 2026-08-21, both executed. Disable commented out every
+# Before this mark existed, Disable commented out every
 # `deb` AND every `deb-src` line; enable uncommented `deb` only. Two consequences,
 # and neither of them announced itself:
 #
 #   THE ROUND TRIP WAS LOSSY. Disable then Enable on a file with active deb-src
 #   entries left those entries commented FOREVER, indistinguishable from the ones
 #   the distribution ships commented. The file quietly stopped meaning what it
-#   meant before the operator touched it.
+#   meant before the user touched it.
 #
 #   THE BUTTON ACTED ON A ROW NOBODY SELECTED. A .list holding a commented deb and
 #   a commented deb-src for the same URI draws TWO rows. Select the deb-src row,
 #   press Enable: changed=1, the helper reports real success, and after the reload
 #   the row that was clicked is still disabled while a DIFFERENT row went live.
 #   Nothing anywhere said which one moved. It fails while looking correct, which is
-#   why it is worse than the dead button in C1.
+#   why it is worse than a dead button.
 #
 # The mark fixes both without ever switching on a `deb-src` line the DISTRIBUTION
 # shipped commented, which is the behaviour the old exclusion existed to protect:
@@ -2188,16 +2247,16 @@ def _one_line_source_type(body):
 
     The prefix form (`startswith("deb ")` and friends) is false for
     `deb\thttp://host/debian trixie main`, which apt reads as a live
-    repository: measured 2026-08-26, apt-get --print-uris returns rc=0 and 7
+    repository: apt-get --print-uris returns rc=0 and 7
     URIs for exactly those bytes. THIS IS THE FAIL-OPEN HALF and it is why the
-    predicate moved here from four startswith calls. `_toggle_one_line(text,
-    False)` walked past the tab line and returned changed=0; `_observed_enabled`
-    uses the same predicate so it agreed; `verb_source_state` therefore took its
-    changed=0 branch and printed "<path> is already disabled, nothing to do" at
-    exit 0, and the window painted a green `done:` over a repository that was
+    predicate is a token test here rather than four startswith calls. With a prefix test, `_toggle_one_line(text,
+    False)` would walk past the tab line and return changed=0; `_observed_enabled`
+    uses the same predicate so it would agree; `verb_source_state` would therefore take its
+    changed=0 branch and print "<path> is already disabled, nothing to do" at
+    exit 0, and the window would paint a green `done:` over a repository that was
     still being fetched, trusted and installed from. In a file holding two
-    entries the sibling count even told him "all of them are switched off
-    together" while one of them stayed live.
+    entries the sibling count would even say "all of them are switched off
+    together" while one of them stays live.
 
     kodachi_repo._source_type() is the same predicate on the window's side and
     the two are pinned to each other by contract.
@@ -2250,9 +2309,9 @@ def _one_line_strip_comment(body):
     `_source_fields`, so the strip belongs at the call site on this side too and
     NOT inside `_one_line_fields`, whose job is only the ParseQuoteWord split.
 
-    WITHOUT THIS THE TOKEN REWRITE IS A FAIL-OPEN REGRESSION AGAINST THE
-    SUBSTRING FORM IT REPLACED, in the same function and in the same direction
-    as the disable defect the rewrite exists to fix. Measured 2026-08-26 with
+    WITHOUT THIS THE TOKEN TEST IS A FAIL-OPEN REGRESSION AGAINST A
+    SUBSTRING TEST, in the same function and in the same direction
+    as the disable defect the token test exists to fix. With
     apt itself as the oracle, on `deb https://kodachi.cloud/repo-beta stable
     main # beta`:
 
@@ -2263,16 +2322,15 @@ def _one_line_strip_comment(body):
                              and not one under /dists/beta/
 
     So apt fetches the stable suite from that line and nothing else, while
-    `channel_sources("beta")` returned the path. `verb_enable("beta")` then took
-    its `if existing:` branch, printed "the beta channel is already configured
-    by <path>", ran `apt update` and returned 0 WITHOUT EVER WRITING THE BETA
-    SOURCE. The operator sees success and the channel is not enabled.
+    `channel_sources("beta")` would return the path. `verb_enable("beta")` would then take
+    its `if existing:` branch, print "the beta channel is already configured
+    by <path>", run `apt update` and return 0 WITHOUT EVER WRITING THE BETA
+    SOURCE. The user would see success and the channel would not be enabled.
 
-    The old substring test could not make this mistake, because it required
+    A substring test cannot make this mistake, because it requires
     `" beta "` with a space on BOTH sides and a trailing comment word ends the
-    line. That is what makes this a regression rather than a pre-existing gap,
-    and it is why a rewrite needs an arm per shape it newly ACCEPTS, not only
-    per shape it newly finds.
+    line. That is why a token test needs an arm per shape it newly ACCEPTS,
+    not only per shape it newly finds.
     """
     return body.split("#", 1)[0].rstrip()
 
@@ -2324,39 +2382,30 @@ def _toggle_one_line(text, enable):
                 # `#kodachi-disabled#   deb ...` and this body still carries
                 # the indent. Testing the unstripped body made Enable a no-op
                 # on every indented entry, and apt honours leading whitespace
-                # (measured 2026-08-26: rc=0, 7 URIs). The consequence was a
+                # (rc=0, 7 URIs). The consequence was a
                 # one-way door: the window drew the row as switchable, Enable
                 # returned changed=0, `_one_line_left_switched_off` had
                 # nothing to say about it so there was no explanation, no
                 # backup and no new mtime, and the repository could only be
                 # recovered by editing the file by hand. Appending `body`
-                # rather than `body.strip()` keeps the operator's own
+                # rather than `body.strip()` keeps the user's own
                 # indentation, so Disable and Enable are byte-level inverses.
                 #
-                # THE ARGUMENT IS DELIBERATELY NOT `body.strip()`, AND THAT IS
-                # A MEASUREMENT, NOT A PREFERENCE. It used to be, as a second
-                # guard against the indented shape above. A three-way revert
-                # matrix (tests/sabotage_repo_sources_contract.py, run
-                # 2026-08-26) proved the strip pinned nothing:
-                #
-                #   revert the token predicate only   -> arm RED
-                #   revert the strip only             -> arm GREEN
-                #   revert both                       -> arm RED
-                #
+                # THE ARGUMENT IS DELIBERATELY NOT `body.strip()`. A strip here, as a
+                # second guard against the indented shape above, would guard nothing:
                 # `_one_line_source_type` reads its head with
                 # `body.split(None, 1)[0]`, which already ignores leading and
-                # trailing whitespace, so the strip was a no-op that a green
-                # arm appeared to protect. Two guards for one property is a
-                # maintenance trap: whoever later deletes the token predicate
-                # as redundant would find the arm still green. One guard plus
-                # one arm that actually fails when it is removed is what
+                # trailing whitespace, so the strip is a no-op. Two guards for one
+                # property is a maintenance trap: whoever later deletes the token
+                # predicate as redundant would still find the indented case covered by
+                # a check that checks nothing. One guard that does the work is what
                 # survives. Do not put the strip back.
                 if _one_line_is_a_source(body):
                     out.append(body)
                     changed += 1
                     continue
             # And a plain `# deb ` line can still be switched on, which is how
-            # an operator turns on something the distribution shipped disabled.
+            # a user turns on something the distribution shipped disabled.
             # `# deb-src ` is NOT switched on here, on purpose: it would double
             # every index fetch and 404 on repositories that publish no sources.
             elif stripped.startswith("#"):
@@ -2394,7 +2443,7 @@ def _one_line_left_switched_off(text):
         # ONE THAT MADE Disable A NO-OP. `startswith("deb-src ")` cannot see
         # `deb-src\thttp://...`, so a .list whose only commented entries are
         # tab-separated deb-src lines produced an EMPTY `left`, the caller
-        # skipped its explaining sentence, and the operator was told "nothing
+        # skipped its explaining sentence, and the user was told "nothing
         # in it could be switched on" with no reason given. Not fail-open like
         # its sibling was, but the identical predicate mistake, found by
         # sweeping the file for the shape rather than by hitting it.
@@ -2406,8 +2455,8 @@ def _one_line_left_switched_off(text):
 def _observed_enabled(path, text):
     """True when the file as written on disk still activates something.
 
-    Read by the changed=0 branch of `source-state`, which used to describe the
-    file with the state the operator ASKED for. A file is enabled when apt
+    Read by the changed=0 branch of `source-state`, so the reply describes the
+    file as it is, not the state the user ASKED for. A file is enabled when apt
     would act on at least one entry in it: an uncommented deb/deb-src line for
     a .list, or a stanza that is neither commented out nor carrying a
     disabling `Enabled:` for a .sources.
@@ -2415,9 +2464,9 @@ def _observed_enabled(path, text):
     if path.endswith(".sources"):
         # Per STANZA, never per file: a `Enabled: no` line reached AFTER a
         # field line still disables the stanza it belongs to, so the two facts
-        # have to be collected together and judged when the stanza ends. An
-        # earlier draft accumulated `active` across the whole file and would
-        # have called a wholly disabled file enabled whenever any stanza put a
+        # have to be collected together and judged when the stanza ends.
+        # Accumulating `active` across the whole file instead would
+        # call a wholly disabled file enabled whenever any stanza put a
         # field above its Enabled line, which is the ordinary way apt writes
         # them.
         fields, disabled, stanzas = False, False, []
@@ -2542,13 +2591,13 @@ def verb_source_state(where, name, enable):
     else:
         body, changed = _toggle_one_line(text, enable)
     if not changed:
-        # C1, 2026-08-21, executed. This sentence used to be
-        # built from the REQUESTED state ("enabled" if enable else "disabled"),
-        # so a file that could not be switched on was reported as "already
-        # ENABLED" while the badge two inches above it still read Disabled, and
-        # the window printed a green "done:" over the top of it. It asserted
+        # This sentence is NOT
+        # built from the REQUESTED state ("enabled" if enable else "disabled"):
+        # that would report a file that could not be switched on as "already
+        # ENABLED" while the badge two inches above it still reads Disabled, and
+        # the window would print a green "done:" over the top of it, asserting
         # the exact opposite of the truth, which is worse than saying nothing.
-        # It is now built from what the file ACTUALLY contains, and when the
+        # It is built from what the file ACTUALLY contains, and when the
         # observed state contradicts the request it says why nothing moved.
         state = "enabled" if _observed_enabled(path, text) else "disabled"
         if state == ("enabled" if enable else "disabled"):
@@ -2637,9 +2686,8 @@ USAGE = ("usage: kodachi-repo-apt update\n"
 # FOR THE SAME REASON apt_lines() AND DEB822_FIELDS ARE DUPLICATED ABOVE: this
 # helper runs as root under pkexec and imports NOTHING from /usr/local/lib, so
 # it cannot read the window's catalog even though the window derives its own
-# copy from exactly this list. A contract in tests/test_repo_manager.py asserts
-# the two are equal, which is what makes the duplication safe rather than a
-# second source of truth.
+# copy from exactly this list. The two are kept equal, which is what makes the
+# duplication safe rather than a second source of truth.
 #
 # THIS LIST IS WHY THE NEW VERBS ARE NOT A ROOT SHELL. `app-install` takes
 # package NAMES from an unprivileged caller, so without an allowlist it would
@@ -2652,8 +2700,7 @@ USAGE = ("usage: kodachi-repo-apt update\n"
 # which admits anything published in a Kodachi index and is a much larger set
 # than these eighteen. Saying "the helper cannot install anything off an
 # eighteen-name allowlist" is therefore false about the helper and true only
-# about the Favourite Apps verbs; an inspector caught exactly that sentence on
-# 2026-08-22.
+# about the Favourite Apps verbs.
 FAVOURITE_PACKAGES = (
     "vlc",
     "audacity",
@@ -2704,6 +2751,9 @@ def verb_app_install(packages):
     rest of this window, like something Kodachi publishes.
     """
     code = trusted_update()
+    if code != 0:
+        return code
+    code = removal_guard(["-y", "install"] + list(packages), "installing %s" % ", ".join(packages))
     if code != 0:
         return code
     return apt(*(["-y", "install"] + list(packages)))
@@ -2757,7 +2807,6 @@ def main(argv):
     # precisely the long silent interval that would otherwise be misreported,
     # so the window must already know the helper is alive by then.
     #
-    # 2026-08-30, inspector finding c804ba72.
     # THE VERB IS FILTERED, NOT INTERPOLATED RAW. `verb` is argv[0] and this
     # line runs BEFORE the dispatch that rejects an unknown one, so an argv
     # carrying a newline would inject a second attacker-chosen line into a

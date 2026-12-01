@@ -1,5 +1,5 @@
 # AppArmor profile for LibreWolf
-# Per audit 2026-04-24: 12 LibreWolf processes were listed under
+# Per debug logs: 12 LibreWolf processes were listed under
 # "unconfined but have a profile defined" in aa-status.txt. No dedicated
 # profile existed in /etc/apparmor.d/. This profile confines LibreWolf
 # with browser-appropriate restrictions, using abstractions already
@@ -91,12 +91,16 @@ profile kodachi-librewolf /usr/{lib,lib64,share}/librewolf/librewolf{,-bin} flag
   /usr/share/myspell/**                     r,
   /usr/share/mime/                          r,
   /usr/share/mime/**                        r,
-  # Per live-ISO log audit 2026-09-06 (<lab-host> build 8): 24 AVC DENIED records in
+  # Per a live-ISO log (<lab-host>): 24 AVC DENIED records in
   # a single 40-minute session for "open /etc/mime.types". The profile granted
   # /usr/share/mime/** but never the flat /etc/mime.types that ships on every
   # Debian system, so LibreWolf could not resolve MIME types for downloads and
   # attachment handling. The file is world-readable (0644) and non-sensitive.
   /etc/mime.types                           r,
+  # A confinement check (installed system, two headless starts, LibreWolf 158.0.1-1 and 159.0-1
+  # alike: 47 and 49 DENIED records, the same set): the flat /etc/mailcap is read beside /etc/mime.types
+  # to find the program for a MIME type (16 records). World-readable (0644), no user data.
+  /etc/mailcap                              r,
   /usr/share/xdg-desktop-portal/            r,
   /usr/share/xdg-desktop-portal/**          r,
   /usr/share/pipewire/                      r,
@@ -113,10 +117,30 @@ profile kodachi-librewolf /usr/{lib,lib64,share}/librewolf/librewolf{,-bin} flag
   /sys/class/drm/**                         r,
   /sys/class/input/                         r,
   /sys/class/input/**                       r,
+  # Same check: the NUMA node list (2 records), read for the memory topology; harmless.
+  /sys/devices/system/node/                 r,
+  # Same check: the machine's model name and SKU (DMI, 2 + 2 records) and a listing of /dev/ (2 records)
+  # stay REFUSED on purpose: they identify the hardware and LibreWolf works without them. The explicit
+  # deny keeps them refused and keeps the refusal out of the audit log, where it was noise every session.
+  deny /sys/devices/virtual/dmi/id/product_name r,
+  deny /sys/devices/virtual/dmi/id/product_sku  r,
+  deny /dev/                                    r,
+  # The first start after a LibreWolf update (5 of 5 starts, 158 -> 159): fontconfig rebuilds the cache of
+  # the new version's own font folder and first tries to chmod the root-owned system cache dir, which file permissions
+  # refuse anyway; it then writes ~/.cache/fontconfig. Refused on purpose, and quiet: one audit line per update otherwise.
+  deny /var/cache/fontconfig/                   w,
 
   # DRI (GPU acceleration)
   /dev/dri/                                 r,
   /dev/dri/*                                rw,
+
+  # glvnd EGL vendor registry: gfxtest lists both directories to pick the EGL driver (user report
+  # 2026-10-26: two gfxtest denials on /etc/glvnd/egl_vendor.d/ and /usr/share/glvnd/egl_vendor.d/;
+  # abstractions/mesa covers neither)
+  /etc/glvnd/egl_vendor.d/                  r,
+  /etc/glvnd/egl_vendor.d/**                r,
+  /usr/share/glvnd/egl_vendor.d/            r,
+  /usr/share/glvnd/egl_vendor.d/**          r,
 
   # Shared memory segments
   /dev/shm/librewolf-*                      rw,
@@ -140,6 +164,23 @@ profile kodachi-librewolf /usr/{lib,lib64,share}/librewolf/librewolf{,-bin} flag
   # confined LibreWolf can only reach its own processes, never another user's.
   owner /proc/[0-9]*/mountinfo              r,
   owner /proc/[0-9]*/oom_score_adj          w,
+  # Same check: memory pressure (1 record; low-memory handling) and the cgroup line of the user's own
+  # processes (2 records), owner-scoped like mountinfo above.
+  /proc/pressure/memory                     r,
+  owner /proc/[0-9]*/cgroup                 r,
+  # Same check: the command line and open-file list of a process (3 records) stay REFUSED: an owner rule
+  # would reach every process of this user, and another program's command line can carry a passphrase,
+  # a token or a file path. LibreWolf ran fully without them; the explicit deny keeps them refused and quiet.
+  deny /proc/[0-9]*/cmdline                 r,
+  deny /proc/[0-9]*/fd/                     r,
+  # Same check, second pass with the rules above: once its cgroup path was readable, LibreWolf read that
+  # cgroup's CPU quota (10 records). Read-only, a number.
+  /sys/fs/cgroup/**/cpu.max                 r,
+  # Same check: the content sandbox asks for CAP_SYS_ADMIN to build its namespace layer (2 records per
+  # start). It was refused before this rule and stays refused, so that sandbox layer stays off exactly
+  # as it was; the explicit deny only keeps the refusal out of the audit log. Allowing it would be a
+  # separate security decision.
+  deny capability sys_admin,
   /proc/sys/kernel/random/uuid              r,
   /proc/sys/kernel/pid_max                  r,
   /proc/sys/kernel/osrelease                r,

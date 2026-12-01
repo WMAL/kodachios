@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 
 # conky-gateway-common.sh
 # ===========================================================
@@ -33,6 +33,34 @@ CONKY_ERROR_LOG="${HOME}/.cache/kodachi/conky-error.log"
 CONKY_LOG_MAX_BYTES="${CONKY_LOG_MAX_BYTES:-1048576}"
 CONKY_ERROR_RATE_LIMIT_SEC="${CONKY_ERROR_RATE_LIMIT_SEC:-30}"
 CONKY_ERROR_RATE_DIR="${XDG_RUNTIME_DIR:-/tmp}/kodachi-conky-error-rate"
+
+# Print one VALUE so that conky shows it as text and never runs it (2026-11-16).
+# Conky RE-PARSES the output of every ${execpi ...} script as conky text, so a value
+# such as "${exec cmd}" (a VPS country from the fleet API, an RSS headline, a reverse
+# DNS name) printed raw would RUN cmd as the desktop user. With conky 1.22.1:
+# "${exec cmd}" and "\${exec cmd}" both execute (a backslash is NOT an escape there);
+# only "$${exec cmd}" stays literal, and "$$" displays as one "$". So every "$" is
+# doubled. Use it on values only, never on the script's own markup ('${color1}').
+# "#" starts a conky COMMENT in execpi output too: "headline #1${alignr}x" lost
+# everything from the "#" (the next column included) and merged the next line, so a
+# headline "C#", a node or PTR name holding "#" was cut. "\#" displays "#", and conky
+# folds only "\" + "#", so "#" -> "\#" alone keeps every value as typed ("a\#b" comes
+# out "a\\#b" and displays "a\#b"; checked with 7 values, all exact).
+# No trailing newline, so it fits inside "$(...)". ${exec}/${execi} output is not
+# re-parsed, so a script printing for those must not use it (it would show "$$").
+conky_text_escape() {
+    local _cte_v="${1:-}"
+    _cte_v="${_cte_v//\$/\$\$}"
+    printf '%s' "${_cte_v//#/\\#}"
+}
+
+# conky_text_escape_to <var> <value>: conky_text_escape into a variable, no subshell.
+conky_text_escape_to() {
+    local -n _ctet_out="$1"
+    local _ctet_v="${2:-}"
+    _ctet_v="${_ctet_v//\$/\$\$}"
+    _ctet_out="${_ctet_v//#/\\#}"
+}
 
 # Ensure cache directory exists
 conky_gateway_ensure_cache_dir() {
@@ -108,9 +136,17 @@ conky_gateway_log_error() {
     fi
 }
 
+# The snapshot path, defined ONCE: conky_gateway_snapshot_path_into <var> sets it with no
+# subshell, conky_gateway_snapshot_path prints it from the same definition.
+conky_gateway_snapshot_path_into() {
+    local -n _cgsp_out="$1"
+    _cgsp_out="${XDG_CONFIG_HOME:-$HOME/.config}/kodachi/conky/data/conky-status.json"
+}
+
 conky_gateway_snapshot_path() {
-    local config_base="${XDG_CONFIG_HOME:-$HOME/.config}"
-    echo "$config_base/kodachi/conky/data/conky-status.json"
+    local _cgsp_v
+    conky_gateway_snapshot_path_into _cgsp_v
+    echo "$_cgsp_v"
 }
 
 # ============ SNAPSHOT DIRECT-READ FAST PATH ============
@@ -145,8 +181,13 @@ declare -gA _CONKY_KEY_ALIASES=(
     ["tor-exit.ip"]="data.ip.tor.ip"
     ["tor-exit.country"]="data.ip.tor.country"
     ["tor-status.onoff"]="data.tor.onoff"
-    # Added 2026-09-05 (conky gap sweep). Keep in step with query.rs KEY_ALIASES.
+    # Keep in step with query.rs KEY_ALIASES.
     ["tor-status.pool"]="data.tor.instances_display"
+    # Keep in step with query.rs KEY_ALIASES.
+    ["tor-status.bootstrap"]="data.tor.bootstrap_display"
+    ["tor-status.fwwatch"]="data.tor.firewall_watch_onoff"
+    ["security-metrics.identity"]="data.health.identity.status"
+    ["security-metrics.identity-alerts"]="data.health.identity.alert_count_display"
     ["network-status.macrandom"]="data.system.network.mac_randomized_human"
     ["network-status.listen"]="data.system.network.listening.display"
     ["network-status.ipv6"]="data.system.network.ipv6_human"
@@ -163,7 +204,7 @@ declare -gA _CONKY_KEY_ALIASES=(
     ["crypto-price.azero"]="data.online_info.prices.azero"
     ["crypto-price.xau"]="data.online_info.prices.xau"
     ["crypto-price.xag"]="data.online_info.prices.xag"
-    # F17: "on" (the default since 2026-10-04), "off" (switched off by the user) or "unknown".
+    # "on" (the default), "off" (switched off by the user) or "unknown".
     ["crypto-price.state"]="data.online_info.prices_state"
     ["version-check.binary"]="data.versions.binary.status"
     ["version-check.terminal"]="data.versions.terminal.status"
@@ -210,7 +251,7 @@ declare -gA _CONKY_KEY_ALIASES=(
     ["security-status.dns"]="data.dns.dnscrypt_active"
 )
 
-# THE STATE STAMP (round 3b, inspector B, 2026-10-01). Every Kodachi state mutation
+# THE STATE STAMP. Every Kodachi state mutation
 # (tor-switch, routing-switch, dns-switch, health-control) ends by writing
 # /run/kodachi/state-changed-at ("<unix_secs> <source>") as root. A snapshot written at or
 # before that second describes the state BEFORE the change, so every reader below treats
@@ -275,27 +316,32 @@ _conky_snapshot_times() {
 # Fast path: read a value directly from the snapshot JSON without spawning
 # the conky-status binary. Uses jq for extraction. Returns 1 if snapshot
 # is stale/missing or key not found (caller falls back to binary).
-_conky_snapshot_read() {
-    local key="${1:-}"
-    local allow_stale="${2:-false}"
-    [[ -n "$key" ]] || return 1
+# The per-key snapshot read, into <var> with no subshell: _conky_snapshot_read_into <var> <key> <allow_stale>.
+# _conky_snapshot_read below prints the same value from it, so both forms answer alike.
+_conky_snapshot_read_into() {
+    local -n _csri_out="$1"
+    shift
+    _csri_out=""
+    local _csri_key="${1:-}"
+    local _csri_stale="${2:-false}"
+    [[ -n "$_csri_key" ]] || return 1
 
     # user.* keys are computed on-the-fly by the binary, not in snapshot
-    case "$key" in user.*) return 1 ;; esac
+    case "$_csri_key" in user.*) return 1 ;; esac
 
     # jq must be available for the fast path
     command -v jq >/dev/null 2>&1 || return 1
 
-    local config_base="${XDG_CONFIG_HOME:-$HOME/.config}"
-    local snapshot_file="$config_base/kodachi/conky/data/conky-status.json"
+    local _csri_base="${XDG_CONFIG_HOME:-$HOME/.config}"
+    local _csri_snap="$_csri_base/kodachi/conky/data/conky-status.json"
     # READER TOLERANCE MUST EXCEED THE REFRESH TRIGGER, OR EVERY CYCLE HAS A
-    # GUARANTEED SLOW-PATH WINDOW (fix 2026-08-17, VM-measured).
+    # GUARANTEED SLOW-PATH WINDOW.
     #   focus-alert.sh only triggers a refresh once age > FOCUS_ALERT_GATEWAY_TTL (120)
     #   readers here counted the snapshot fresh only while age <= CONKY_GATEWAY_TTL (120)
     # Both thresholds were the SAME number, so the instant a refresh became
     # eligible was the instant reads started missing the fast path, and the
     # window lasted for the whole duration of the refresh it had just triggered.
-    # Measured on testvm-kodachi-91fb5c: age cycled 113 -> 123 -> 133 -> 143 -> 4,
+    # On a live system: age cycled 113 -> 123 -> 133 -> 143 -> 4,
     # i.e. ~20-30s of every ~150s spent on the slow path, which spawns the binary
     # ONCE PER KEY (route-mode.sh alone asks for 12).
     # 180 puts the reader tolerance 60s above the trigger, comfortably clearing
@@ -303,49 +349,127 @@ _conky_snapshot_read() {
     # path returned this very same cached data anyway (`conky-status get` runs
     # with force_refresh=false and answers from stale_from_cached), so no
     # displayed value changes; only the per-key process spawns disappear.
-    local ttl="${CONKY_GATEWAY_TTL:-180}"
-    [[ "$ttl" =~ ^[0-9]+$ ]] || ttl=180
+    local _csri_ttl="${CONKY_GATEWAY_TTL:-180}"
+    [[ "$_csri_ttl" =~ ^[0-9]+$ ]] || _csri_ttl=180
 
     # Check snapshot exists and is within TTL
-    [[ -s "$snapshot_file" ]] || return 1
-    local now_ts file_ts age
-    printf -v now_ts '%(%s)T' -1 2>/dev/null || now_ts=$(date +%s 2>/dev/null || echo 0)
-    _conky_snapshot_times "$snapshot_file" || return 1
-    file_ts="$_CONKY_SNAP_TS"
-    # Round 3b: a snapshot from before the last state change is a miss, stale reads included.
-    (( file_ts > _CONKY_STAMP_TS )) || return 1
-    if [[ "$allow_stale" != "true" ]]; then
-        age=$((now_ts - file_ts))
-        (( age <= ttl )) || return 1
+    [[ -s "$_csri_snap" ]] || return 1
+    local _csri_now _csri_fts _csri_age
+    printf -v _csri_now '%(%s)T' -1 2>/dev/null || _csri_now=$(date +%s 2>/dev/null || echo 0)
+    _conky_snapshot_times "$_csri_snap" || return 1
+    _csri_fts="$_CONKY_SNAP_TS"
+    # A snapshot from before the last state change is a miss, stale reads included.
+    (( _csri_fts > _CONKY_STAMP_TS )) || return 1
+    if [[ "$_csri_stale" != "true" ]]; then
+        _csri_age=$((_csri_now - _csri_fts))
+        (( _csri_age <= _csri_ttl )) || return 1
     fi
 
     # Resolve virtual key to JSON dot-path
-    local json_path=""
-    if [[ -n "${_CONKY_KEY_ALIASES[$key]+x}" ]]; then
-        json_path="${_CONKY_KEY_ALIASES[$key]}"
+    local _csri_path=""
+    if [[ -n "${_CONKY_KEY_ALIASES[$_csri_key]+x}" ]]; then
+        _csri_path="${_CONKY_KEY_ALIASES[$_csri_key]}"
     else
-        case "$key" in
-            data.*|meta.*|adapters.*) json_path="$key" ;;
-            *) json_path="data.$key" ;;
+        case "$_csri_key" in
+            data.*|meta.*|adapters.*) _csri_path="$_csri_key" ;;
+            *) _csri_path="data.$_csri_key" ;;
         esac
     fi
-    [[ -n "$json_path" ]] || return 1
+    [[ -n "$_csri_path" ]] || return 1
 
     # Extract value with jq (single lightweight process)
-    local value
-    value=$(jq -r "
-        .${json_path} as \$v |
+    local _csri_value
+    _csri_value=$(jq -r "
+        .${_csri_path} as \$v |
         if \$v == null then \"__CONKY_NULL__\"
         else (\$v | tostring)
         end
-    " "$snapshot_file" 2>/dev/null) || return 1
+    " "$_csri_snap" 2>/dev/null) || return 1
 
-    [[ -n "$value" && "$value" != "__CONKY_NULL__" ]] || return 1
-    printf '%s\n' "$value"
+    [[ -n "$_csri_value" && "$_csri_value" != "__CONKY_NULL__" ]] || return 1
+    _csri_out="$_csri_value"
+}
+
+_conky_snapshot_read() {
+    local _csr_v
+    _conky_snapshot_read_into _csr_v "$@" || return 1
+    printf '%s\n' "$_csr_v"
 }
 
 _conky_snapshot_fast_read() {
     _conky_snapshot_read "${1:-}" "false"
+}
+
+# ONE snapshot read for a script that prints several fields (a whole panel row per run).
+#   conky_gateway_prefetch <key>...
+# fills CONKY_GW_PREFETCH[key] with every value _conky_snapshot_fast_read would have returned
+# for that key, from ONE stat and ONE jq over the snapshot, and sets CONKY_GW_PREFETCH_FRESH=1
+# when the snapshot was fresh (so a key it lacks reads as its default, exactly as
+# conky_gateway_get_or_default's fresh-snapshot short-circuit). On any doubt (no jq, no fresh
+# snapshot, a state change after it, a jq error) it leaves both empty and every field goes
+# through conky_gateway_value's unchanged per-key path.
+declare -gA CONKY_GW_PREFETCH=()
+CONKY_GW_PREFETCH_FRESH=0
+conky_gateway_prefetch() {
+    CONKY_GW_PREFETCH=()
+    CONKY_GW_PREFETCH_FRESH=0
+    command -v jq >/dev/null 2>&1 || return 1
+    local snapshot_file="${XDG_CONFIG_HOME:-$HOME/.config}/kodachi/conky/data/conky-status.json"
+    local ttl="${CONKY_GATEWAY_TTL:-180}"
+    [[ "$ttl" =~ ^[0-9]+$ ]] || ttl=180
+    [[ -s "$snapshot_file" ]] || return 1
+    local now_ts
+    printf -v now_ts '%(%s)T' -1 2>/dev/null || return 1
+    _conky_snapshot_times "$snapshot_file" || return 1
+    (( _CONKY_SNAP_TS > _CONKY_STAMP_TS )) || return 1
+    (( now_ts - _CONKY_SNAP_TS <= ttl )) || return 1
+    local key json_path prog="" n=0
+    local -a keys=() vals=()
+    for key in "$@"; do
+        case "$key" in user.*|"") continue ;; esac
+        if [[ -n "${_CONKY_KEY_ALIASES[$key]+x}" ]]; then
+            json_path="${_CONKY_KEY_ALIASES[$key]}"
+        else
+            case "$key" in
+                data.*|meta.*|adapters.*) json_path="$key" ;;
+                *) json_path="data.$key" ;;
+            esac
+        fi
+        keys+=("$key")
+        # The per-key read's own expression; an error in one path is that key's miss only.
+        prog+="(try (.${json_path} as \$v | if \$v == null then \"__CONKY_NULL__\" else (\$v | tostring) end) catch \"__CONKY_NULL__\"), "
+    done
+    if (( ${#keys[@]} > 0 )); then
+        # NUL after every value (none can hold one: a NUL is dropped, as bash drops it from
+        # the per-key read's command substitution).
+        mapfile -d '' -t vals < <(jq -j "[${prog%, }] | .[] | gsub(\"\\u0000\"; \"\") + \"\\u0000\"" "$snapshot_file" 2>/dev/null)
+        (( ${#vals[@]} == ${#keys[@]} )) || return 1
+        for (( n = 0; n < ${#keys[@]}; n++ )); do
+            local v="${vals[n]}"
+            # A command substitution drops every trailing newline; the per-key read is one.
+            while [[ "$v" == *$'\n' ]]; do v="${v%$'\n'}"; done
+            [[ -n "$v" && "$v" != "__CONKY_NULL__" ]] && CONKY_GW_PREFETCH["${keys[n]}"]="$v"
+        done
+    fi
+    CONKY_GW_PREFETCH_FRESH=1
+    return 0
+}
+
+# conky_gateway_value <var> <key> <default> [timeout] [bin]: conky_gateway_get_or_default's
+# answer (without its trailing newline) into <var>: from the prefetch when it holds the key or
+# the snapshot was fresh, otherwise through conky_gateway_get_or_default itself.
+conky_gateway_value() {
+    local -n _cgv_out="$1"
+    local key="$2" default_value="$3"
+    if [[ -n "${CONKY_GW_PREFETCH[$key]+x}" ]]; then
+        _cgv_out="${CONKY_GW_PREFETCH[$key]}"
+        return 0
+    fi
+    if (( CONKY_GW_PREFETCH_FRESH == 1 )) && [[ "$key" != user.* ]]; then
+        _cgv_out="$default_value"
+        return 0
+    fi
+    _cgv_out=$(conky_gateway_get_or_default "$key" "$default_value" "${4:-3}" "${5:-}")
 }
 
 _conky_snapshot_stale_read() {
@@ -369,7 +493,7 @@ _conky_snapshot_is_fresh() {
     printf -v now_ts '%(%s)T' -1 2>/dev/null || now_ts=$(date +%s 2>/dev/null || echo 0)
     _conky_snapshot_times "$snapshot_file" || return 1
     file_ts="$_CONKY_SNAP_TS"
-    # Round 3b: a snapshot from before the last state change is not fresh, so a key it
+    # A snapshot from before the last state change is not fresh, so a key it
     # lacks goes to the binary instead of short-circuiting to the caller's default.
     (( file_ts > _CONKY_STAMP_TS )) || return 1
     age=$((now_ts - file_ts))
@@ -421,13 +545,34 @@ conky_gateway_binary_healthy() {
 }
 
 # Path of the cross-process memo for conky_gateway_find_binary. See that function.
+# The binary memo path, defined ONCE: _conky_bin_memo_file_into <var> sets it with no subshell,
+# _conky_bin_memo_file prints it from the same definition.
+_conky_bin_memo_file_into() {
+    local -n _cbmf_out="$1"
+    _cbmf_out="${XDG_CONFIG_HOME:-$HOME/.config}/kodachi/conky/data/.conky-gateway-bin"
+}
+
 _conky_bin_memo_file() {
-    printf '%s/kodachi/conky/data/.conky-gateway-bin\n' "${XDG_CONFIG_HOME:-$HOME/.config}"
+    local _cbmf_v
+    _conky_bin_memo_file_into _cbmf_v
+    printf '%s\n' "$_cbmf_v"
 }
 
 conky_gateway_find_binary() {
+    local _cgfb_r
+    conky_gateway_find_binary_into _cgfb_r || return 1
+    echo "$_cgfb_r"
+}
+
+# THE binary lookup, into <var> (BIN=""; conky_gateway_find_binary_into BIN), with no subshell:
+# this shell's cache, then the cross-process memo (see the comment above conky_gateway_find_binary),
+# then the installed and developer candidates in order. conky_gateway_find_binary prints from it,
+# so both forms give one answer. Returns 1 when no candidate is healthy.
+conky_gateway_find_binary_into() {
+    local -n _cgfbi_out="$1"
+    _cgfbi_out=""
     if [[ -n "${CONKY_GATEWAY_BIN_CACHE:-}" ]] && conky_gateway_binary_healthy "${CONKY_GATEWAY_BIN_CACHE:-}"; then
-        echo "$CONKY_GATEWAY_BIN_CACHE"
+        _cgfbi_out="$CONKY_GATEWAY_BIN_CACHE"
         return 0
     fi
 
@@ -435,15 +580,15 @@ conky_gateway_find_binary() {
     # script is a FRESH shell, so that cache has never survived a single invocation: the
     # candidate enumeration below ran on every call every panel made.
     #
-    # Measured on testvm-kodachi-0425b0 (live <lab-host> beta) 2026-09-04, INTERLEAVED A/B/A/B,
-    # 15 calls per block, 5 rounds, medians: 39 ms without the memo, 33 ms with it, and the
-    # memo won every one of the 5 rounds. 25 panel scripts call this and the panels make
+    # On a live <lab-host> beta system, INTERLEAVED A/B/A/B,
+    # 15 calls per block, five repetitions, medians: 39 ms without the memo, 33 ms with it, and the
+    # memo won every one of the five repetitions. 25 panel scripts call this and the panels make
     # roughly 100 calls a minute, so it is worth about 0.6 CPU-seconds a minute.
     #
-    # THE FIRST NUMBER I MEASURED FOR THIS WAS 45 ms AND IT WAS WRONG, which is worth leaving
-    # here because the mistake is easy to repeat on these boxes. Sequential blocks (all of
-    # "old", then all of "new") on a VM whose load moves between 3 and 10 attribute the load
-    # drift to the change: the same script measured 200 ms in one block and 110 ms twenty
+    # SEQUENTIAL TIMING GIVES A WRONG FIGURE (45 ms), which is worth leaving
+    # here because the mistake is easy to repeat on a loaded machine. Sequential blocks (all of
+    # "old", then all of "new") on a machine whose load moves between 3 and 10 attribute the load
+    # drift to the change: the same script took 200 ms in one block and 110 ms twenty
     # minutes later with no code difference at all. Only alternating the two variants inside
     # the same window cancels that, and it cut the apparent effect from 45 ms to 6 ms.
     # conky_gateway_binary_healthy is genuinely free (a [[ -x ]] builtin, no fork), so the
@@ -456,18 +601,18 @@ conky_gateway_find_binary() {
     # candidate appearing later. The ordering comment below is explicit that installed
     # binaries must outrank developer checkouts, and a memo of a lower candidate would
     # otherwise outlive that.
-    local _memo_file _memo_ttl _memo_ts _memo_path _now
-    _memo_file="$(_conky_bin_memo_file)"
-    _memo_ttl="${CONKY_GATEWAY_BIN_CACHE_TTL:-300}"
-    [[ "$_memo_ttl" =~ ^[0-9]+$ ]] || _memo_ttl=300
-    if [[ -s "$_memo_file" ]]; then
-        printf -v _now '%(%s)T' -1 2>/dev/null || _now=0
-        _memo_ts=$(stat -c %Y "$_memo_file" 2>/dev/null || echo 0)
-        if [[ "$_memo_ts" =~ ^[0-9]+$ ]] && (( _now > 0 )) && (( _now - _memo_ts <= _memo_ttl )); then
-            IFS= read -r _memo_path < "$_memo_file" 2>/dev/null || _memo_path=""
-            if conky_gateway_binary_healthy "$_memo_path"; then
-                CONKY_GATEWAY_BIN_CACHE="$_memo_path"
-                echo "$_memo_path"
+    local _cgfbi_file _cgfbi_ttl _cgfbi_ts _cgfbi_path _cgfbi_now
+    _conky_bin_memo_file_into _cgfbi_file
+    _cgfbi_ttl="${CONKY_GATEWAY_BIN_CACHE_TTL:-300}"
+    [[ "$_cgfbi_ttl" =~ ^[0-9]+$ ]] || _cgfbi_ttl=300
+    if [[ -s "$_cgfbi_file" ]]; then
+        printf -v _cgfbi_now '%(%s)T' -1 2>/dev/null || _cgfbi_now=0
+        _cgfbi_ts=$(stat -c %Y "$_cgfbi_file" 2>/dev/null || echo 0)
+        if [[ "$_cgfbi_ts" =~ ^[0-9]+$ ]] && (( _cgfbi_now > 0 )) && (( _cgfbi_now - _cgfbi_ts <= _cgfbi_ttl )); then
+            IFS= read -r _cgfbi_path < "$_cgfbi_file" 2>/dev/null || _cgfbi_path=""
+            if conky_gateway_binary_healthy "$_cgfbi_path"; then
+                CONKY_GATEWAY_BIN_CACHE="$_cgfbi_path"
+                _cgfbi_out="$_cgfbi_path"
                 return 0
             fi
         fi
@@ -475,60 +620,85 @@ conky_gateway_find_binary() {
 
     if [[ -n "${KODACHI_CONKY_STATUS_BIN:-}" ]] && conky_gateway_binary_healthy "${KODACHI_CONKY_STATUS_BIN:-}"; then
         CONKY_GATEWAY_BIN_CACHE="$KODACHI_CONKY_STATUS_BIN"
-        echo "$KODACHI_CONKY_STATUS_BIN"
+        _cgfbi_out="$KODACHI_CONKY_STATUS_BIN"
         return 0
     fi
 
-    local home_dir="${HOME:-}"
-    local script_dir=""
-    local conky_root=""
-    local via_path=""
+    local _cgfbi_home="${HOME:-}"
+    local _cgfbi_sdir=""
+    local _cgfbi_root=""
+    local _cgfbi_via=""
     if [[ -n "${BASH_SOURCE[0]:-}" ]]; then
-        script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-        conky_root="$(cd "$script_dir/.." && pwd)"
+        _cgfbi_sdir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+        _cgfbi_root="$(cd "$_cgfbi_sdir/.." && pwd)"
     fi
 
-    via_path=$(command -v conky-status 2>/dev/null || true)
+    _cgfbi_via=$(command -v conky-status 2>/dev/null || true)
 
     # Installed, installer-validated binaries must outrank developer checkouts.
     # A half-built checkout must never become the desktop status producer merely
     # because the installed binary is absent from PATH.
-    local candidates=(
+    local _cgfbi_cands=(
         "/opt/kodachi/dashboard/hooks/conky-status"
         "/usr/local/bin/conky-status"
     )
-    if [[ -n "$via_path" ]]; then
-        candidates+=("$via_path")
+    if [[ -n "$_cgfbi_via" ]]; then
+        _cgfbi_cands+=("$_cgfbi_via")
     fi
 
-    if [[ -n "$home_dir" ]]; then
-        candidates+=(
-            "$home_dir/k900/dashboard/hooks/conky-status"
-            "$home_dir/dashboard/hooks/conky-status"
-            "$home_dir/Desktop/dashboard/hooks/conky-status"
+    if [[ -n "$_cgfbi_home" ]]; then
+        _cgfbi_cands+=(
+            "$_cgfbi_home/k900/dashboard/hooks/conky-status"
+            "$_cgfbi_home/dashboard/hooks/conky-status"
+            "$_cgfbi_home/Desktop/dashboard/hooks/conky-status"
         )
     fi
-    if [[ -n "$conky_root" ]]; then
-        candidates+=(
-            "$conky_root/bin/conky-status"
+    if [[ -n "$_cgfbi_root" ]]; then
+        _cgfbi_cands+=(
+            "$_cgfbi_root/bin/conky-status"
         )
     fi
-    local candidate
-    for candidate in "${candidates[@]}"; do
-        if conky_gateway_binary_healthy "$candidate"; then
-            CONKY_GATEWAY_BIN_CACHE="$candidate"
+    local _cgfbi_cand
+    for _cgfbi_cand in "${_cgfbi_cands[@]}"; do
+        if conky_gateway_binary_healthy "$_cgfbi_cand"; then
+            CONKY_GATEWAY_BIN_CACHE="$_cgfbi_cand"
             # Refresh the memo, best effort. Written in place rather than through a temp file
             # plus rename: the payload is one short line, and a reader that catches a torn
             # write simply fails conky_gateway_binary_healthy and re-resolves, which is the
             # same path a missing memo takes. A failure here (read-only home, full disk) must
             # never stop the caller getting its answer, hence the guards.
             conky_gateway_ensure_cache_dir 2>/dev/null || true
-            printf '%s\n' "$candidate" > "$(_conky_bin_memo_file)" 2>/dev/null || true
-            echo "$candidate"
+            printf '%s\n' "$_cgfbi_cand" > "$(_conky_bin_memo_file)" 2>/dev/null || true
+            _cgfbi_out="$_cgfbi_cand"
             return 0
         fi
     done
     return 1
+}
+
+# The user's directory for the per-key single-flight locks of conky_gateway_get: in
+# XDG_RUNTIME_DIR, owned by the user, a real directory. Sets <var> and returns 0, or 1.
+_conky_gateway_sf_dir() {
+    local -n _sfd_out="$1"
+    _sfd_out=""
+    [[ -n "${XDG_RUNTIME_DIR:-}" && -d "$XDG_RUNTIME_DIR" && -O "$XDG_RUNTIME_DIR" ]] || return 1
+    local _sfd="$XDG_RUNTIME_DIR/kodachi-conky-gateway"
+    [[ -e "$_sfd" ]] || mkdir -m 700 "$_sfd" 2>/dev/null || true
+    [[ -d "$_sfd" && ! -L "$_sfd" && -O "$_sfd" ]] || return 1
+    _sfd_out="$_sfd"
+}
+
+# Print a key's last successful `conky-status get` answer when it is at most <ttl> seconds old.
+_conky_gateway_sf_last() { # <file> <ttl>
+    local _sfl_file="$1" _sfl_ttl="$2" _sfl_now _sfl_at _sfl_val=""
+    [[ -f "$_sfl_file" && ! -L "$_sfl_file" && -O "$_sfl_file" ]] || return 1
+    printf -v _sfl_now '%(%s)T' -1 2>/dev/null || return 1
+    _sfl_at=$(stat -c %Y "$_sfl_file" 2>/dev/null) || return 1
+    [[ "$_sfl_at" =~ ^[0-9]+$ ]] || return 1
+    (( _sfl_now - _sfl_at <= _sfl_ttl )) || return 1
+    IFS= read -r -d '' _sfl_val < "$_sfl_file"
+    [[ -n "$_sfl_val" ]] || return 1
+    printf '%s\n' "$_sfl_val"
 }
 
 conky_gateway_get() {
@@ -546,7 +716,7 @@ conky_gateway_get() {
     # this lower-level helper directly, so they must receive the same in-shell
     # fresh-snapshot behavior as get_or_default and multiline.
     local _fast_val
-    if _fast_val=$(_conky_snapshot_fast_read "$key" 2>/dev/null); then
+    if _conky_snapshot_read_into _fast_val "$key" "false" 2>/dev/null; then
         printf '%s\n' "$_fast_val"
         return 0
     fi
@@ -569,16 +739,44 @@ conky_gateway_get() {
         effective_timeout=$(conky_gateway_effective_timeout "$timeout_seconds")
     fi
 
+    # ONE `conky-status get <key>` at a time per user and key. When the snapshot is stale every
+    # panel object asking for a key reached this spawn at once, each with its own timeout. The
+    # caller that holds the key's lock runs it; a caller that finds the lock held prints that
+    # key's last successful answer if it is at most the snapshot TTL old, and otherwise fails as
+    # a failed call does, so conky_gateway_get_or_default shows the stale snapshot value or the
+    # default exactly as when the binary is dead. No trusted runtime directory or no flock: the
+    # call runs as before. user.* keys are user commands computed live on every call: never shared.
+    local _sf_dir="" _sf_name="" _sf_fd=""
+    if [[ "$key" != user.* ]] && command -v flock >/dev/null 2>&1 && _conky_gateway_sf_dir _sf_dir; then
+        _sf_name="${key//[^A-Za-z0-9_.-]/_}"
+        if { exec {_sf_fd}>>"$_sf_dir/$_sf_name.lock"; } 2>/dev/null; then
+            if ! flock -n "$_sf_fd" 2>/dev/null; then
+                exec {_sf_fd}>&-
+                _conky_gateway_sf_last "$_sf_dir/$_sf_name.last" "$cache_ttl" && return 0
+                conky_gateway_log_error "a read of this key is already running" "$key"
+                return 1
+            fi
+        else
+            _sf_fd=""
+        fi
+    fi
+
     local error_output
     local result
     error_output=$(conky_gateway_mktemp_file)
 
     if result=$(timeout "$effective_timeout" "$bin" get "$key" "--default=$default_value" --ttl "$cache_ttl" 2>"$error_output"); then
         rm -f "$error_output"
+        if [[ -n "$_sf_fd" ]]; then
+            { printf '%s' "$result" > "$_sf_dir/.$_sf_name.$$" && mv -f "$_sf_dir/.$_sf_name.$$" "$_sf_dir/$_sf_name.last"; } 2>/dev/null \
+                || rm -f "$_sf_dir/.$_sf_name.$$" 2>/dev/null
+            exec {_sf_fd}>&-
+        fi
         echo "$result"
         return 0
     else
         local exit_code=$?
+        [[ -n "$_sf_fd" ]] && exec {_sf_fd}>&-
         local error_msg
         error_msg=$(cat "$error_output" 2>/dev/null | head -n1)
         rm -f "$error_output"
@@ -602,7 +800,7 @@ conky_gateway_get_or_default() {
 
     # Fast path: read directly from snapshot JSON (no binary spawn)
     local _fast_val
-    if _fast_val=$(_conky_snapshot_fast_read "$key" 2>/dev/null); then
+    if _conky_snapshot_read_into _fast_val "$key" "false" 2>/dev/null; then
         printf '%s\n' "$_fast_val"
         return 0
     fi
@@ -661,7 +859,7 @@ conky_gateway_get_multiline_or_default() {
     local bin="${4:-}"
 
     local _fast_val
-    if _fast_val=$(_conky_snapshot_fast_read "$key" 2>/dev/null); then
+    if _conky_snapshot_read_into _fast_val "$key" "false" 2>/dev/null; then
         printf '%s\n' "$_fast_val"
         return 0
     fi
@@ -705,7 +903,7 @@ conky_gateway_get_multiline_or_default() {
     fi
 }
 
-# THE ONE known-flag predicate (round 3 inspector, 2026-10-01): a `*_known` value read from
+# THE ONE known-flag predicate: a `*_known` value read from
 # the snapshot is known ONLY when it is literally true (case and whitespace ignored). A
 # "false", null, "?", an empty answer or any other token is unknown, so an Off that rides
 # on it is never shown as measured. Every conky script that gates on a `*_known` key calls
@@ -716,8 +914,8 @@ conky_known_is_true() {
     [[ "$raw" == "true" ]]
 }
 
-# THE BOOT PLACEHOLDER IS NOT AN ERROR (operator, 2026-10-18: "we dont need such a long line on start
-# up in red"). Until conky-status finishes its first runtime detection, slowest right after the ISO
+# THE BOOT PLACEHOLDER IS NOT AN ERROR, and it is not drawn as a long red line at start-up.
+# Until conky-status finishes its first runtime detection, slowest right after the ISO
 # boots, the snapshot carries ONE placeholder line in each runtime field (AI agents, VPN, firewall):
 # "${color6}runtime state unknown: detection did not finish" (adapters/system.rs
 # unknown_runtime_block). Printed as it is, that is a long red line that reads like a failure, and a
@@ -861,7 +1059,7 @@ conky_gateway_with_color() {
 # ============ MULTI-KEY SNAPSHOT READ ============
 # ONE stat AND ONE jq FOR N KEYS, INSTEAD OF N OF EACH.
 #
-# WHY. Measured on testvm-kodachi-0425b0 (live <lab-host> beta), 2026-09-04, idle desktop:
+# WHY. On a live <lab-host> beta system with an idle desktop:
 # a single `conky_gateway_get_or_default` call costs ~322 ms and ~15 forks, and the panels
 # make roughly 100 of them a minute. Broken down over 20-call blocks with the ambient fork
 # rate subtracted: bash startup 31 ms, sourcing this file +21 ms, conky_gateway_find_binary
@@ -870,7 +1068,7 @@ conky_gateway_with_color() {
 # attribute 73.4 CPU-seconds per minute of that to the four conky panels, 30.6% of the box.
 # The cost is per KEY, so conkyrc-security.conf's 46 ${execi} directives pay it 46 times.
 #
-# The 2026-08-17 TTL fix in _conky_snapshot_read removed the per-key BINARY spawn. This
+# The TTL fix in _conky_snapshot_read removed the per-key BINARY spawn. This
 # removes the per-key STAT AND JQ for callers that want several keys at once, which is the
 # only remaining per-key cost on the fast path.
 #
@@ -893,8 +1091,8 @@ conky_gateway_get_many() {
     # what each caller would have got on its own.
     # The fallback forwards the caller's timeout and already-resolved binary, so a batch that
     # cannot be served costs exactly what the per-key calls it replaces cost: without them a
-    # caller that had resolved $BIN once would re-resolve it once per key (live-ISO gap b25,
-    # 2026-09-04, route-mode.sh: twelve resolutions instead of one on the stale-snapshot path).
+    # caller that had resolved $BIN once would re-resolve it once per key
+    # (route-mode.sh: twelve resolutions instead of one on the stale-snapshot path).
     # CONKY_GATEWAY_MANY_TIMEOUT / CONKY_GATEWAY_MANY_BIN are read from the environment so the
     # positional signature stays "<default> key..." for every existing caller.
     _conky_many_fallback() {
@@ -923,7 +1121,7 @@ conky_gateway_get_many() {
     printf -v now_ts '%(%s)T' -1 2>/dev/null || now_ts=$(date +%s 2>/dev/null || echo 0)
     _conky_snapshot_times "$snapshot_file" || { _conky_many_fallback; return 0; }
     file_ts="$_CONKY_SNAP_TS"
-    # Round 3b: a snapshot from before the last state change is never served as a batch.
+    # A snapshot from before the last state change is never served as a batch.
     (( file_ts > _CONKY_STAMP_TS )) || { _conky_many_fallback; return 0; }
     age=$((now_ts - file_ts))
     (( age <= ttl )) || { _conky_many_fallback; return 0; }
@@ -960,7 +1158,7 @@ conky_gateway_get_many() {
     # program did not do what this function claims, and silently printing fewer values than
     # the caller asked for would shift every value it unpacks by one.
     #
-    # F19 (2026-09-30): counted and emitted with builtins. `printf | grep -c ''` and
+    # Counted and emitted with builtins. `printf | grep -c ''` and
     # `printf | while read` cost four processes per call; mapfile over a here-string
     # yields the same line count (a here-string appends the one newline printf did) and
     # the same lines, with none.

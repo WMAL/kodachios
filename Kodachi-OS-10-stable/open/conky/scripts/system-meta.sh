@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 
 # system-meta.sh
 # ===========================================================
@@ -22,7 +22,7 @@
 # Uses the conky-status gateway where applicable.
 
 set -u
-# F19: answer from the snapshot-generation memo when nothing this script reads has
+# Answer from the snapshot-generation memo when nothing this script reads has
 # changed (conky-snapshot-memo.sh explains why the output is identical). Besides the
 # snapshot this script reads build-meta.json, so every candidate path
 # resolve_build_meta_file below may pick is declared: one appearing, disappearing
@@ -42,17 +42,34 @@ if [[ -z "${CONKY_MEMO_INNER:-}" && -r "${BASH_SOURCE[0]%/*}/conky-snapshot-memo
     unset CONKY_MEMO_DEPS
 fi
 FIELD="${1:-files}"
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# SCRIPT_DIR with no process when the script path is absolute and already canonical (conky
+# and the lua gauges call ~/.config/kodachi/conky/scripts/<name>, expanded): that directory
+# is exactly what `cd "$(dirname ...)" && pwd` prints. Any other path takes that form.
+_kd_sd="${BASH_SOURCE[0]%/*}"
+if [[ "${BASH_SOURCE[0]}" == /*/* && "$_kd_sd" != *//* && "$_kd_sd" != */. && "$_kd_sd" != */.. \
+      && "$_kd_sd" != */./* && "$_kd_sd" != */../* && "$_kd_sd" != *$'\n'* && -d "$_kd_sd" && -x "$_kd_sd" ]]; then
+    SCRIPT_DIR="$_kd_sd"
+else
+    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+fi
+unset _kd_sd
 # shellcheck source=/dev/null
 . "$SCRIPT_DIR/conky-gateway-common.sh" 2>/dev/null || true
-BIN=$(conky_gateway_find_binary 2>/dev/null || true)
+# The binary lookup with no subshell when the helper has its no-subshell form; a helper
+# without it (an older or a stub gateway file) takes the command-substitution form.
+BIN=""
+if declare -F conky_gateway_find_binary_into >/dev/null 2>&1; then
+    conky_gateway_find_binary_into BIN 2>/dev/null || true
+else
+    BIN=$(conky_gateway_find_binary 2>/dev/null || true)
+fi
 
 sanitize_value() {
     # PURE BASH ON PURPOSE. This used to be `$(echo "$value" | sed ...)`, which is a subshell
     # plus a sed on EVERY call, and this function is called from get_key, get_build_meta_value,
     # compose_version_with_build and first_non_na, so it is the hottest thing in the conky path.
     #
-    # Measured on an installed <lab-host> desktop, 2026-09-24, 40 s window: the machine ran 4,969
+    # On an installed <lab-host> desktop, in a 40 s window, the machine ran 4,969
     # forks (124/s) while idle, and this script's six subcommands were the top spawners at
     # roughly 31/s between them. `sed s/[[:space:]]\+/ /g` was the single most frequent child
     # command sampled. Each call cost a fork for the command substitution plus a fork for sed;
@@ -73,7 +90,7 @@ sanitize_value() {
     # `printf`, NEVER `echo`. MEASURED against the pre-rewrite version: a value
     # of `-n`, `-e`, `-E` or `-ne` is swallowed by bash's builtin echo as an OPTION, so those four
     # inputs printed "N/A" before this function was rewritten and printed an EMPTY LINE afterwards.
-    # An empty line in a conky ${exec} is a blank field on the operator's desktop, which is exactly
+    # An empty line in a conky ${exec} is a blank field on the user's desktop, which is exactly
     # the class of silent wrong output this function exists to prevent.
     #
     # AND ONE ACCEPTED DIFFERENCE FROM THE OLD `sed` VERSION, stated rather than hidden: under a
@@ -81,8 +98,7 @@ sanitize_value() {
     # space, and these bash substitutions do not, so 9 of 24 measured inputs differ there. They are
     # left alone deliberately: adding multibyte literals to the replacement list behaves differently
     # depending on whether conky runs this under a UTF-8 or a C locale, and that is not a change to
-    # make during a release freeze. The earlier claim that this rewrite was byte-identical was wrong
-    # in both of these ways.
+    # make lightly.
     if [[ -z "$value" ]]; then
         printf '%s\n' "N/A"
     else
@@ -118,9 +134,9 @@ compose_version_with_build() {
     echo "$version"
 }
 
-# F19 (2026-09-30): every field evaluates ALL its first_non_na candidates, so one
+# Every field evaluates ALL its first_non_na candidates, so one
 # call made about nine get_key reads, each a subshell, a stat and a jq (a burst of
-# ~440 processes every 300 s on the live VM). While the snapshot is fresh every key
+# ~440 processes every 300 s on a live session). While the snapshot is fresh every key
 # this script names is prefetched with ONE jq (conky_gateway_get_many). On a fresh
 # snapshot conky_gateway_get_or_default answers from the same fast-path read with the
 # same alias and null rules, and returns the default for an absent or empty key,
@@ -294,7 +310,7 @@ compose_version_from_keys() {
 #
 # build-meta.json carries a figure for all three tracks, but an ISO build stamps only its OWN
 # track (`iso_stamped_track`). The other ISO edition keeps whatever was frozen into the binary
-# pack, which is older every time the other edition is rebuilt. Measured on the <lab-host> stable
+# pack, which is older every time the other edition is rebuilt. On the <lab-host> stable
 # desktop image: the panel showed Terminal local <lab-host> against remote <lab-host> and lit the
 # update dot, on a freshly built image, for an edition the machine does not even have. The
 # frozen 19 came from `pack_date` 2026-09-25T16:12:46Z, since when terminal went 19 -> 20 -> 21
@@ -353,17 +369,21 @@ edition_build_unknown() {
     return 1
 }
 
+# ONE stat and ONE jq for every key above, in this shell (conky_gateway_prefetch), when the
+# snapshot is fresh: each key holds its value, or the miss sentinel where the fresh snapshot
+# lacks it, exactly the table the conky_gateway_get_many batch built (that batch fell back
+# key by key on any doubt, and get_key does the same here when the prefetch does not run).
 if [[ -n "${BIN:-}" ]] \
-    && declare -F conky_gateway_get_many >/dev/null 2>&1 \
-    && declare -F _conky_snapshot_is_fresh >/dev/null 2>&1 \
-    && _conky_snapshot_is_fresh; then
-    _sm_vals=()
-    mapfile -t _sm_vals < <(conky_gateway_get_many "$SM_PREFETCH_MISS" "${SM_PREFETCH_KEYS[@]}" 2>/dev/null)
-    if (( ${#_sm_vals[@]} == ${#SM_PREFETCH_KEYS[@]} )); then
-        for _sm_i in "${!SM_PREFETCH_KEYS[@]}"; do
-            SM_PREFETCH["${SM_PREFETCH_KEYS[$_sm_i]}"]="${_sm_vals[$_sm_i]}"
-        done
-    fi
+    && declare -F conky_gateway_prefetch >/dev/null 2>&1 \
+    && conky_gateway_prefetch "${SM_PREFETCH_KEYS[@]}" 2>/dev/null \
+    && (( CONKY_GW_PREFETCH_FRESH == 1 )); then
+    for _sm_k in "${SM_PREFETCH_KEYS[@]}"; do
+        if [[ -n "${CONKY_GW_PREFETCH[$_sm_k]+x}" ]]; then
+            SM_PREFETCH["$_sm_k"]="${CONKY_GW_PREFETCH[$_sm_k]}"
+        else
+            SM_PREFETCH["$_sm_k"]="$SM_PREFETCH_MISS"
+        fi
+    done
 fi
 
 case "$FIELD" in
@@ -386,7 +406,7 @@ case "$FIELD" in
             *)      printf '%s\n' '${color3}?' ;;
         esac
         ;;
-    # "CURRENT" IS LOCAL ONLY (round 3p, step-0 on 164531b90): the last fallbacks of each *_cur block were the ONLINE
+    # "CURRENT" IS LOCAL ONLY: the last fallbacks of each *_cur block were the ONLINE
     # version (with the local build number), so with every local source missing version-check.sh compared the online
     # record with itself and called the machine current. No local source now prints N/A, which reads as unknown.
     binary_cur)
@@ -399,9 +419,9 @@ case "$FIELD" in
             "$(get_key "data.versions.binary.cur" "N/A")" \
             "$(get_key "data.health.binary_version" "N/A")"
         ;;
-    # THE "LATEST" COLUMN PAIRS THE ONLINE VERSION WITH THE ONLINE BUILD NUMBER (round 3p, 2026-10-24). These
+    # THE "LATEST" COLUMN PAIRS THE ONLINE VERSION WITH THE ONLINE BUILD NUMBER. These
     # fallbacks paired it with the LOCAL build-meta number (data.versions.<x>.nb), so whenever the online nightly
-    # was not in the snapshot the panel advertised a build that does not exist (desktop 72 live VM under load:
+    # was not in the snapshot the panel advertised a build that does not exist (a desktop live session under load:
     # "latest" terminal <lab-host> from the pack's lockstep editions, while the server served <lab-host>) or called
     # an out-of-date machine current. No online number now means the version alone, never a local number.
     binary_on)

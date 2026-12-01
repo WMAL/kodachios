@@ -70,7 +70,7 @@ Kodachi 10 is the current stable line: new capabilities, wider feature coverage,
 | | |
 |---|---|
 | Live changelog | [kodachi.cloud/docs/changelog.html](https://kodachi.cloud/docs/changelog.html) ([raw](https://kodachi.cloud/apps/os/CHANGELOG.md)) |
-| What ships in the open | [Kodachi-OS-10-stable/open](Kodachi-OS-10-stable/open) , 226 files: the installer scripts, all 122 workflow profiles, the dock command surface, the Thunar actions, the conky collectors and the AppArmor profile. Everything there already ships in the ISO as plaintext |
+| What ships in the open | [Kodachi-OS-10-stable/open](Kodachi-OS-10-stable/open) , 228 files: the installer scripts, all 124 workflow profiles, the dock command surface, the Thunar actions, the conky collectors and the AppArmor profile. Everything there already ships in the ISO as plaintext |
 | R&D history | [Kodachi-OS-9-legacy/v9-behind-scenes-progress](Kodachi-OS-9-legacy/v9-behind-scenes-progress) |
 
 ---
@@ -86,8 +86,8 @@ Kodachi asks for a lot of trust. These exist so you do not have to give it blind
 | **[Development Activity](https://kodachi.cloud/tools/architecture.html#activity)** | The live build ledger. What is being worked on right now, as it happens. |
 | **[Knowledge Graph](https://kodachi.cloud/tools/architecture.html#graph)** | A live map of how every part of Kodachi connects to every other part. |
 | **[Command Library](https://kodachi.cloud/tools/command-library.html)** | Every signed CLI command, searchable by binary, by name, or by plain-language goal such as "erase logs". Destructive commands are flagged. Nothing executes. |
-| **[Workflow Simulator](https://kodachi.cloud/tools/workflow-simulator.html)** | Watch a real Kodachi workflow run without running it: control travels a circuit diagram step by step while each command streams sample output. 122 workflows across 14 subsystems, from torrification to the emergency kill switch. |
-| **[Dashboard Gallery](https://kodachi.cloud/docs/gallery.html)** | 62 annotated screenshots of the real control plane, captured on a live system. Filter by topic or play it as a reel. See it before you install it. |
+| **[Workflow Simulator](https://kodachi.cloud/tools/workflow-simulator.html)** | Watch a real Kodachi workflow run without running it: control travels a circuit diagram step by step while each command streams sample output. 124 workflows across 14 subsystems, from torrification to the emergency kill switch. |
+| **[Dashboard Gallery](https://kodachi.cloud/docs/gallery.html)** | 63 annotated screenshots of the real control plane, captured on a live system. Filter by topic or play it as a reel. See it before you install it. |
 | **[Binary Documentation](https://kodachi.cloud/docs/)** | Reference for every service and binary. |
 | **[Warrant Canary](https://kodachi.cloud/tools/warrant.html)** | Current signed statement. |
 

@@ -116,7 +116,7 @@ fi
 # `|| PASS=""` is load-bearing: `set -e` is in force, and a cancelled zenity
 # exits 1, so a bare assignment would abort here and the cancel branch below
 # would never run.
-# MODE IS ESCAPED HERE, AND THIS IS THE THIRD BINDING OF THAT NAME IN THIS LANE.
+# MODE IS ESCAPED HERE, AND THIS IS THE THIRD BINDING OF THAT NAME IN THE THUNAR ACTIONS.
 # `thunar-openssl.sh` has no `-m` flag: `getopts "f:"` is the whole option set. MODE
 # is bound three ways in THIS file, at :72 and :77 from string literals and at :79
 # from `zenity --list` output, lowercased at :90, with no `*)` validation arm
@@ -128,13 +128,11 @@ fi
 # below is left alone while this one is escaped. That asymmetry looks like an
 # oversight and is the actual contract.
 #
-# THE CLASS HISTORY, because it is the reason this comment exists. I proved MODE
-# was a closed set in this file, put the NAME on a safe list, and shipped the
-# defect in two other scripts that bind it from $OPTARG. I then fixed those two
-# and shipped it a third time HERE, in the file where I had originally done the
-# proving, because that pass keyed on `$OPTARG` rather than on "reaches Pango".
-# Found by a reviewer's independent paren-balanced census with a taint trace,
-# after two of my own detectors had declared the class closed. A safe-list entry is
+# WHY MODE IS ESCAPED HERE although it is a closed set in this file: the same
+# name is bound from $OPTARG in two other scripts, and a check keyed on
+# `$OPTARG` rather than on "reaches Pango" misses this binding.
+# Every binding that reaches Pango is escaped.
+# A safe-list entry is
 # (file, line, binding), and clearing a class needs a census of the SINK, not of
 # the producing idiom you happened to fix last.
 PASS=$(zenity --password --title="OpenSSL ${MODE^}" \
@@ -166,8 +164,8 @@ ERROR_OUTPUT=$(mktemp)
 # The passphrase goes through a 0600 file, never through argv.
 #
 # `-pass pass:<secret>` places the passphrase in this process's command line,
-# which every local process can read from /proc/<pid>/cmdline. Measured on the
-# live ISO 2026-08-26 against a 250 MB input, with a positive control proving
+# which every local process can read from /proc/<pid>/cmdline. On the
+# live ISO against a 250 MB input, with a positive control proving
 # the ps probe was not blind: the openssl passphrase was FOUND in `ps -eo args`
 # while the passphrase of thunar-gpg-encrypt.sh, which already uses a 0600
 # --passphrase-file, was absent in the same window. This matches that script.

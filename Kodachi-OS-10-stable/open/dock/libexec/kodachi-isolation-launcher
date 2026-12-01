@@ -47,10 +47,9 @@ RUNTIMES = ("native", "firejail", "podman")
 # Each adapter stays independently auditable: you can read this file and know
 # exactly what it will execute without following an import into another file
 # whose table could be widened by someone editing only that file. The drift
-# hazard a copy creates is closed by a detector instead of by coupling:
-# tests/test_isolation_launcher.py asserts this table is identical to the
-# Firejail wrapper's APP_SPECS in both directions, so adding an application to
-# one file and not the other is a RED, not a silent divergence.
+# hazard a copy creates is closed by keeping this table identical to the
+# Firejail wrapper's APP_SPECS in both directions: an application is added to
+# both files or to neither.
 APP_SPECS = {
     "librewolf": "/usr/local/bin/librewolf",
     "keepassxc": "/usr/bin/keepassxc",
@@ -79,11 +78,11 @@ NO_DISPLAY_REASON = (
 # The manager pins PODMAN_BIN="/usr/bin/podman" at its line 31 and dies at its
 # line 232 on `[[ -x "$PODMAN_BIN" ]]`. A `which` that found
 # /usr/local/bin/podman would make this adapter answer "available" while the
-# manager it is about to exec dies anyway, which reinstates the defect one
-# layer down and would pass any test that installs podman ANYWHERE.
+# manager it is about to exec dies anyway: "available" would then mean
+# "podman exists somewhere", which is not what the manager needs.
 PODMAN_BIN = "/usr/bin/podman"
 
-# And the test override is gated exactly as the manager gates it: the manager
+# And the podman path override is gated exactly as the manager gates it: the manager
 # reads KODACHI_CONTAINER_TEST_PODMAN_BIN only when
 # KODACHI_CONTAINER_TEST_ASSET_DIR is set (its lines 35-40). Honouring the
 # override without that gate would let this adapter and the product disagree
@@ -176,13 +175,13 @@ def runtime_available(runtime, app_id):
     # for a row that would still refuse afterwards.
     #
     # WITHOUT THIS CLAUSE THE ADAPTER SUCCEEDS AND THE FAILURE MOVES INTO A
-    # WINDOW THAT CLOSES WITH IT. Traced on 2026-08-26 and
-    # then observed: runtime_available() returned (True, ""), both
-    # validate_program() calls passed because the manager and the terminal ARE
-    # shipped, and os.execv opened an xfce4-terminal titled "Kodachi Disposable
-    # Container Shell" which ran the manager, hit its own `[[ -x $PODMAN_BIN ]]`
-    # die at line 232, and closed with the command, taking the one sentence that
-    # explained it. The operator sees a window flash and vanish, which reads as
+    # WINDOW THAT CLOSES WITH IT. Without it,
+    # runtime_available() returns (True, ""), both
+    # validate_program() calls pass because the manager and the terminal ARE
+    # shipped, and os.execv opens an xfce4-terminal titled "Kodachi Disposable
+    # Container Shell" which runs the manager, hits its own `[[ -x $PODMAN_BIN ]]`
+    # die, and closes with the command, taking the one sentence that
+    # explained it. The user sees a window flash and vanish, which reads as
     # a crash rather than a refusal.
     if runtime == "podman" and not container_runtime_ready():
         return False, PODMAN_ABSENT_REASON

@@ -214,7 +214,7 @@
       "condition": {
         "type": "always"
       },
-      "timeout": 30,
+      "timeout": 120,
       "confirm": false,
       "nice_level": 0,
       "cell_store": "info",
@@ -272,9 +272,9 @@
     {
       "id": 9,
       "type": "command",
-      "cmd": "echo 'System check advanced completed successfully'",
+      "cmd": "echo 'System check advanced finished: each step above shows its own result'",
       "condition": {
-        "type": "if_success"
+        "type": "always"
       },
       "timeout": 10,
       "confirm": false,
@@ -292,12 +292,12 @@
         "confirm_copy": "",
         "rollback_hint": "Review the step result and restore the prior state before continuing if the command changed system state."
       },
-      "command_id": "workflow.argv.echo.efd94adbec51dbf1",
+      "command_id": "workflow.argv.echo.0975eddad83935d3",
       "argv": [
         "echo",
-        "System check advanced completed successfully"
+        "System check advanced finished: each step above shows its own result"
       ],
-      "description": "Run the typed workflow command 'echo 'System check advanced completed successfully''."
+      "description": "Run the typed workflow command 'echo 'System check advanced finished: each step above shows its own result''."
     }
   ]
 }

@@ -19,17 +19,16 @@
 # pair from the shipped action registry, usr/local/lib/kodachi-rofi/
 # menu-actions.sh, and the driver resolves it at run time.
 #
-# That indirection is not decoration, it is the fix for a real defect. The first
-# draft of this file COPIED the command strings, and when they were checked
-# against the registry almost every one was wrong in a way that still looked
+# That indirection is not decoration. Command strings copied by hand
+# drift from the registry in ways that still look
 # plausible: `routing-switch reset` is really `reset --force`, `auto` is really
 # `auto-select --json`, `socks-enable` is really `microsocks-enable` with a
-# credential the registry handler mints per invocation (D29; it used to carry a
-# fixed literal here), `tor-switch verify` is really `torverify`, `start-main` is really
+# credential the registry handler mints per invocation,
+# `tor-switch verify` is really `torverify`, `start-main` is really
 # `start-tor`, `new-circuit` is really `new-circuit-main-tor`, `panic --level
 # soft` is really `panic-soft`, and Torrify is a three-command chain rather than
-# one word. A window that shipped those would have failed at the moment of use,
-# with the operator holding the bag.
+# one word. A window that shipped copies would fail at the moment of use,
+# with the user holding the bag.
 #
 # So: one source of truth, and `--validate` proves every reference resolves.
 #
@@ -47,7 +46,7 @@
 #            Firejail wrapper. It never carries a command string.
 #
 # A row with no `check` opens in the UNKNOWN position and says so, rather than
-# showing a confident OFF for something nobody measured.
+# showing a confident OFF for something nobody has read.
 
 DEV = "Device Control"
 SVC = "System Services"
@@ -77,10 +76,10 @@ def sw(name, on, off, check=None, icon=None, note=None, cat=DEV, check_cat=None,
 
     USB Guard is the case that forced it: `USB Guard Enable` and `USB Guard
     Disable` are filed under Hardening while `USB Guard Status` is filed under
-    Storage & USB. With a single `cat` this helper could not express that, so
-    the switch shipped with check=None and could never show the state that IS.
-    That is the same defect as Block Internet and its undo living in different
-    categories, reappearing one level down in my own helper: a filing taxonomy
+    Storage & USB. With a single `cat` this helper could not express that, and
+    the switch would carry check=None and never show the state that IS. That
+    is the same defect as Block Internet and its undo living in different
+    categories, one level down: a filing taxonomy
     is not a description of how the pieces relate.
     """
     return {"kind": "switch", "name": name, "note": note, "icon": icon,
@@ -94,9 +93,9 @@ def sw(name, on, off, check=None, icon=None, note=None, cat=DEV, check_cat=None,
 # ── RECOVERY ROWS: EXEMPT FROM THE REGISTRY'S confirm BIT ───────────────────
 #
 # The driver reads column 3 of the action registry and asks before running any
-# row the registry marks confirm=1. That is right for the 40 unguarded rows the
-# 2026-08-19 audit found, and WRONG for nine of them, which is the qualifier
-# a reviewer added by reading the registry BY CATEGORY:
+# row the registry marks confirm=1. That is right for most of them, and
+# WRONG for the Emergency undos, which reading the registry BY CATEGORY
+# shows:
 #
 #     29 of 32 Emergency rows carry confirm=1, INCLUDING Panic Recover,
 #     Disarm Kill Switch, Create Recovery Point and all four Unblock rows.
@@ -112,9 +111,8 @@ def sw(name, on, off, check=None, icon=None, note=None, cat=DEV, check_cat=None,
 # own: a new registry row is protected by default and only becomes exempt when
 # somebody writes the word on it and says why.
 #
-# IT IS ALSO BOUNDED BY CATEGORY, AND MY FIRST VERSION WAS NOT. I measured the
-# 85% blanket in Emergency and then applied the conclusion in three categories
-# where I had measured nothing. Re-derived per category:
+# IT IS ALSO BOUNDED BY CATEGORY. The 85% blanket in Emergency does not
+# carry over to the other categories, which look like this:
 #
 #     Emergency  29/34 = 85%   blanket, so the bit is a mis-click policy
 #     Identity    4/19 = 21%   \
@@ -129,7 +127,7 @@ def sw(name, on, off, check=None, icon=None, note=None, cat=DEV, check_cat=None,
 #
 # So the exemption is SIX rows and all six are Emergency undos: the five Unblock
 # Internet rows and Panic Recover. USB Guard Enable, Reset MAC, De-Torrify and
-# Disarm Kill Switch were exempt for one commit and are not any more. The last
+# Disarm Kill Switch are NOT exempt. The last
 # three are TIER 2 by the registry's own doc block above, "recoverable from the
 # dock, but silently drops a protection the user believes is on", which is the
 # definition of a row that should ask.
@@ -137,9 +135,9 @@ def sw(name, on, off, check=None, icon=None, note=None, cat=DEV, check_cat=None,
 
 # ── STATIC BADGES ───────────────────────────────────────────────────────────
 #
-# WHY THESE EXIST. The operator read the Connect list and said: "peope seing the
-# list woudl think mita and dante are more secure then v2ray and amzin wg !!!
-# its confusing". He is right, and the list caused it. A column of protocol
+# WHY THESE EXIST. A bare list of protocol names invites a reader to assume
+# mita and dante are more secure than v2ray and AmneziaWG, which is
+# backwards. A column of protocol
 # names carries no comparison, so the reader supplies one, and the one they
 # supply here is backwards: dante is a PLAIN SOCKS5 proxy with no encryption at
 # all and it sat two rows below WireGuard looking like a peer of it.
@@ -163,9 +161,9 @@ def sw(name, on, off, check=None, icon=None, note=None, cat=DEV, check_cat=None,
 #    7  xray-vmess, v2ray, mita       AEAD, but older or less reviewed designs
 #    6  shadowsocks      AEAD ciphers, no TLS-grade handshake authentication
 #    1  dante            SOCKS5 in the clear: no encryption whatsoever
-# SPEED IS THE OPERATOR'S OWN RANKING, given 2026-08-19: "hysteria2 is the
-# fastest ! then wiregard so hystrea2 i woudl give it 10/10 but wg I would give
-# it 8/10 then the rest will floow". So hysteria2 10, WireGuard 8, and the rest
+# SPEED is a practical ranking: hysteria2 is the
+# fastest, then WireGuard, so hysteria2 is 10/10 and WireGuard
+# 8/10, and the rest
 # ladder down from there: AmneziaWG 7 (WireGuard plus junk packets on every
 # handshake), the Xray family and shadowsocks and dante 6-7, mita 6, OpenVPN 5
 # (userspace plus TLS framing), OpenVPN over Cloak 4 (TCP inside TCP, which
@@ -191,10 +189,10 @@ NOENC = ("Not encrypted", "danger")
 TORDNS = ("DNS through Tor", "on")
 NOTORDNS = ("DNS not through Tor", "danger")
 
-# WHICH TORRIFY MODES CARRY DNS, AND HOW I GOT IT WRONG THE FIRST TIME.
-# I derived this from the registry ROW's command chain, marking a row TORDNS only
-# when it contained an explicit `start-tor-dns-nftables` step. That marked the three
-# Balanced modes as leaking DNS, the operator said that was wrong, and he was right:
+# WHICH TORRIFY MODES CARRY DNS: READ THE BINARY, NOT THE COMMAND LINE.
+# A row's command chain does not show it. Marking a row TORDNS only
+# when it contains an explicit `start-tor-dns-nftables` step would mark the three
+# Balanced modes as leaking DNS, which is wrong:
 # the chain is not the behaviour. `tor-switch torrify-system-nftables-load-balanced`
 # redirects DNS ITSELF. firewall.rs:7409 says "DNS will be load balanced along with
 # TCP traffic", and generate_round_robin_rules emits, per Tor instance,
@@ -205,7 +203,7 @@ NOTORDNS = ("DNS not through Tor", "danger")
 # (commands_tor.rs:566-585), so the dock and the dashboard agree.
 #
 # The ONE mode that genuinely has no DNS is `torrify-system-iptables`, and that is the
-# binary's own words, not mine: firewall.rs:3193 logs "WARNING: This command does NOT
+# binary's own words: firewall.rs:3193 logs "WARNING: This command does NOT
 # redirect DNS. Without DNS, internet may not work. Use torrify-system-iptables-dns
 # instead."
 #
@@ -227,13 +225,13 @@ def ch(name, label, icon=None, note=None, cat=RTG, badges=None, recovery=False,
 # text says why and what to do ("wlp1s0 skipped as the active management
 # (default-route) interface. Re-run with --force to include it."). Quick
 # Commands' "Random MAC" carries a fixed `failure_summary` so a failed run never
-# paints the old and new MAC values on screen (a280d71cf), and that summary
-# replaced this reason too, so a one-NIC laptop showed "MAC address
-# randomization failed." with no cause and no remedy. A row may now name the
+# paints the old and new MAC values on screen, and on its own that summary
+# would replace this reason too, so a one-NIC laptop would show "MAC address
+# randomization failed." with no cause and no remedy. A row may name the
 # line markers of a REASON its producer prints: those lines, and only those,
 # are shown under the summary, with any MAC-shaped token still withheld.
-# Every marker is a literal substring of a sentence in
-# dashboard/hooks/rust/health-control/src/cli_commands/mac_management.rs.
+# Every marker is a literal substring of a sentence that health-control's
+# MAC management commands print.
 MAC_GUARD_REASONS = (
     "Re-run with --force",
     "skipped as the active management (default-route) interface",
@@ -352,12 +350,12 @@ NO_DISPLAY_REASON = (
     "application cannot draw from inside one."
 )
 # THE SECOND REASON, AND NAMING THE WRONG ONE IS A DEFECT, NOT A WORDING
-# CHOICE. Until 2026-08-25 every refused PODMAN arm said NO_DISPLAY_REASON,
-# including on a machine with no Podman installed at all. So the window told
-# the operator that his container had no display socket when the truth was
-# that there was no container runtime on the box to have one. He read the
-# greyed chip next to a "not run" pill and asked, correctly, "why i cant run
-# pdaman and it says not run". A window that answers with the wrong cause is
+# CHOICE. A refused PODMAN arm must not say NO_DISPLAY_REASON
+# on a machine with no Podman installed at all, or the window tells
+# the user that the container has no display socket when the truth is
+# that there is no container runtime on the box to have one. A greyed
+# chip next to a "not run" pill then gives no hint
+# why Podman cannot run. A window that answers with the wrong cause is
 # worse than one that says nothing, because it sends the reader to fix the
 # wrong thing.
 PODMAN_ABSENT_REASON = (
@@ -373,8 +371,8 @@ def isolated(name, app_id, executable, icon=None, note=None, profile="default",
     `podman` is the ONLY per-row runtime flag, because native and Firejail are
     available for every reviewed application by construction: they both run a
     program that is already installed on this host. `podman` must equal the
-    adapter's CONTAINER_CAPABLE table, and tests/test_isolation_launcher.py
-    asserts that in both directions so the two cannot drift apart silently.
+    adapter's CONTAINER_CAPABLE table in both directions, so the two cannot
+    drift apart.
     """
     if profile not in ("dedicated", "default"):
         raise ValueError("isolated profile must be dedicated or default")
@@ -488,10 +486,36 @@ WINDOWS = {
                        "papirus/org.gnunet.Messenger.svg", cat=SVC,
                        execution="launch", handoff=True, effect="launch"))),
             ]},
+            # Kodachi's own I2P router. A switch: i2p-status --json carries
+            # `running` (the unit is active), which read_switch reads as is.
+            {"caption": "I2P sites over Tor", "mode": "switch", "rows": [
+                sw("I2P sites over Tor", "I2P Enable", "I2P Disable", "I2P Status",
+                   "papirus/preferences-system-network-proxy.svg",
+                   "For .i2p sites only, through Kodachi Tor, which must be running; it needs your Kodachi "
+                   "login. Browser HTTP proxy: 127.0.0.1:4444; the first start takes 2 to 4 minutes. If the I2P "
+                   "router (i2pd) is not installed, install it with its service kept off clearnet: "
+                   "sudo systemctl mask i2pd.service, then sudo apt install i2pd.", cat=RTG),
+            ]},
             {"caption": "Protection", "mode": "switch", "rows": [
                 sw("Intrusion guard", "Intrusion Guard Start", "Intrusion Guard Stop",
                    "Intrusion Guard Status", "papirus/yast-security.svg",
                    "fail2ban, bans repeated failed logins.", cat=SVC),
+                # The state rule for companion-status (two units, no single
+                # boolean) is in kodachi-command-window read_switch. Pairing stays in a
+                # terminal by design: it shows the phone's key there once.
+                sw("Phone companion", "Phone Companion Enable", "Phone Companion Disable",
+                   "Phone Companion Status", "papirus/network-workgroup.svg",
+                   "A paired phone reads a short status and can start a soft or medium panic with "
+                   "your PIN, over an onion service. Pair a phone in a terminal: "
+                   "sudo health-control companion-pair.", cat=SVC),
+            ]},
+            # The companion's one destructive control, beside its switch: it forgets
+            # every paired phone and the next pairing gets a new onion address. Red, and it asks first,
+            # like the other controls that remove everything.
+            {"caption": "Paired phones", "mode": "action", "rows": [
+                act("Unpair All Phones", "Unpair All Phones", "fluent-emoji/broken-chain.png",
+                    "Unpairs every phone and forgets the onion address. The next pairing gets a new one.",
+                    cat=SVC, danger=True, confirm=True),
             ]},
             {"caption": "Traces and discovery", "mode": "switch", "rows": [
                 sw("System logs", "System Logs Enable", "System Logs Disable",
@@ -499,11 +523,10 @@ WINDOWS = {
                    "papirus/gnome-logs.svg",
                    "Off stops journald keeping a record.", cat=SVC),
             ]},
-            # THESE ARE STATES, NOT ERRANDS. They shipped as one-way "Run"
-            # buttons under a heading that said "Turn off", so the window could
-            # not tell you whether printing was already off and clicking twice
-            # meant nothing. The operator: "they should be toggle controls based
-            # on their status! this is wrong".
+            # THESE ARE STATES, NOT ERRANDS. One-way "Run"
+            # buttons under a heading that says "Turn off" cannot tell you
+            # whether printing is already off, and clicking twice
+            # means nothing. Each one is a toggle that follows its status.
             #
             # Every one of the five has a full Enable/Disable/Status triplet in
             # the registry, checked before this was written, so nothing here is
@@ -527,8 +550,7 @@ WINDOWS = {
             {"caption": "Maintenance", "mode": "action", "rows": [
                 # This row's payload runs the offline-networkmanager toggle off
                 # and on, so on a machine where "Disable network management" is
-                # on it turns NetworkManager back on: the note says so (rounds
-                # 12 and 13).
+                # on it turns NetworkManager back on: the note says so.
                 act("Restart NetworkManager", "NetworkManager Restart",
                     "papirus/tdenetworkmanager.svg",
                     "If NetworkManager was disabled by Kodachi (Disable network "
@@ -573,16 +595,16 @@ WINDOWS = {
                 # cold boot defense mechanisms status".
                 sw("Cold boot defence", "Cold Boot Defense Enable", "Cold Boot Defense Disable",
                    "Cold Boot Status", "papirus/gnome-dev-memory.svg",
-                   "Clears keys from RAM so a frozen memory chip gives nothing up.", cat=HRD),
+                   "Overwrites free memory before suspend or hibernate and on power loss, "
+                   "and zeroes kernel memory from the next boot.", cat=HRD),
                 sw("Wipe RAM at shutdown", "RAM Wipe Enable", "RAM Wipe Disable",
                    "RAM Wipe Status",
                    "Memory-Freer-icon.png", cat=HRD),
                 # THE STATUS COMMAND EXISTED ALL ALONG AND THE SWITCH DID NOT
                 # READ IT. `check` was None, so this control could never show
                 # the state that IS and opened permanently unknown. The
-                # operator's complaint about the K8 carry-over was exactly this:
-                # "all four K9 rows only look ... the user can read the policy
-                # and cannot change it". The change half was here; what was
+                # user could read the USB policy and not see or change its state here,
+                # because the switch had no position. The change half was here; what was
                 # missing was the READ that makes a switch honest.
                 #
                 # `Storage & USB / USB Guard Status` runs `health-control
@@ -590,14 +612,19 @@ WINDOWS = {
                 # invented, it is simply wired to the control it describes.
                 # A switch whose off command exists but whose status does not is
                 # worse than a button: it renders a confident position nobody
-                # measured.
+                # read.
                 sw("Block unknown USB", "USB Guard Enable", "USB Guard Disable",
                    "USB Guard Status", "papirus/security-high.svg",
                    "usbguard. New devices are refused until you allow them.",
                    cat=HRD, check_cat=STU),
-                sw("Answer ping", "Unblock Ping (ICMP)", "Block Ping (ICMP)", None,
+                # block-ping drops THIS machine's outgoing echo-requests (icmp_control.rs: -I OUTPUT ...
+                # echo-request -j DROP); inbound pings are still answered. This row does not say
+                # "Answer ping" or "Off makes this machine invisible to a plain ICMP probe", a protection
+                # the command does not give. health-control has no ping status, so the state stays unread.
+                sw("Outgoing ping", "Unblock Ping (ICMP)", "Block Ping (ICMP)", None,
                    "papirus/network-wired.svg",
-                   "Off makes this machine invisible to a plain ICMP probe.", cat=IPN),
+                   "Off stops this machine sending pings (IPv4 and IPv6). Others can still ping it. "
+                   "Its current state cannot be read.", cat=IPN),
             ]},
             {"caption": "Swap", "mode": "action", "rows": [
                 act("Encrypt swap", "Swap Encrypt", "papirus/kgpg.svg",
@@ -624,11 +651,11 @@ WINDOWS = {
         "apply_label": "Apply identity changes",
         "sections": [
             {"caption": "MAC address", "mode": "action", "rows": [
-                # A user report on a one-NIC Wi-Fi laptop (Kodachi <lab-host>): this row
-                # said "every interface" and changed nothing, because the plain
+                # On a one-NIC Wi-Fi laptop the plain row
+                # would say "every interface" and change nothing, because the plain
                 # command skips the interface carrying the default route, which on
                 # such a machine is the only one, and exits 1 saying so. The plain
-                # form stays the default (operator ruling 2026-09-03: the primary
+                # form stays the default (the primary
                 # Randomize MAC is the same plain command on every surface); the
                 # row below it is the separate, named form that also includes the
                 # active interface, mirroring the Lite dashboard entry
@@ -643,6 +670,19 @@ WINDOWS = {
                 act("Restore real", "Reset MAC", "papirus/network-wired.svg", cat=IDN),
                 rep("Show current", "Show MAC Addresses", "papirus/office-address-book.svg",
                     cat=IDN),
+            ]},
+            # mac-rotation --status --json carries `enabled` (null when it
+            # cannot be read, which stays unknown). --enable without a value is every 60 minutes.
+            # The first rotation is one interval after turning it on (OnActiveSec), and
+            # rotating the interface in use drops the connection briefly and can bring a new DHCP address. The
+            # second sentence is the binary's and the dashboard's wording. It keeps the guarantee word ONLY:
+            # the interface in use changes only while VPN and Tor are off.
+            {"caption": "Timed MAC rotation", "mode": "switch", "rows": [
+                sw("Timed rotation", "MAC Rotation Enable", "MAC Rotation Disable", "MAC Rotation Status",
+                   "fluent-emoji/stopwatch.png",
+                   "New MAC addresses every 60 minutes until you turn it off. The interface you are connected "
+                   "through is changed only while VPN and Tor are off, and then the connection drops for a few "
+                   "seconds and can get a new address.", cat=IDN),
             ]},
             {"caption": "Hostname", "mode": "action", "rows": [
                 act("Randomise", "Randomize Hostname", "papirus/computersettings.svg", cat=IDN),
@@ -659,16 +699,15 @@ WINDOWS = {
             ]},
             # THE SWITCH IS NOT A REPORT, AND THIS SECTION NEEDED BOTH.
             #
-            # The operator, 2026-08-23, on the shipped window: "we dont have a
-            # button to show what is the status of ip v6 enabled or disabled",
-            # and on the row below it, "this should show the terminal window and
-            # show the decoy traffic while its working!! now nothing happens
-            # when you enable it".
+            # A user needs a button that shows whether IPv6 is enabled or
+            # disabled, and the decoy traffic row below needs a terminal window that
+            # shows the traffic while it runs, since enabling it otherwise looks
+            # as if nothing happens.
             #
             # Every OTHER section in this window pairs its actions with a "Show
-            # current" report; this one shipped with neither, so the switch
-            # position was the only thing a user could read, and when the state
-            # could not be read it showed a pill and nothing else. A switch says
+            # current" report; without one, the switch
+            # position would be the only thing a user could read, and when the state
+            # could not be read it would show a pill and nothing else. A switch says
             # on or off. It cannot say WHICH addresses are up, or what the
             # generator has actually been fetching.
             {"caption": "Network stack", "mode": "switch", "rows": [
@@ -729,9 +768,15 @@ WINDOWS = {
                 rep("Servers in use", "List DNS Servers", "fluent-emoji/ledger.png", cat=DNS),
                 rep("Health check", "DNS Health Check", "fluent-emoji/medical-symbol.png", cat=DNS),
                 rep("Leak test", "DNS Leak Test", "fluent-emoji/droplet.png",
-                    "Asks whether your queries are escaping the tunnel.", cat=DNS),
+                    "Asks whether your queries are escaping the tunnel. Tested by kodachi.cloud, "
+                    "Kodachi's own test, so no third party sees the lookups.", cat=DNS),
+                rep("Leak test (bash.ws)", "DNS Leak Test (bash.ws)", "fluent-emoji/world-map.png",
+                    "The same test through bash.ws, a third-party service. Use it when "
+                    "kodachi.cloud could not confirm the result.", cat=DNS),
                 rep("Leak discover", "DNS Leak Discover",
                     "fluent-emoji/magnifying-glass-tilted-right.png", cat=DNS),
+                rep("UDP leak test", "UDP Leak Test", "fluent-emoji/satellite-antenna.png",
+                    "Sends a UDP packet to Cloudflare, once more if no answer comes back, to see if it leaks.", cat=DNS),
             ]},
         ],
     },
@@ -782,8 +827,8 @@ WINDOWS = {
                    "Tor running on the VPS, not on this machine.", badges=scores(8, 2)),
             ]},
             # A choice window applies ONE protocol, so it had no way OUT: the only
-            # buttons were Close and Connect. Operator, a14: "how can someone
-            # disconnect!". This runs the same row the Routing window uses.
+            # buttons were Close and Connect, and nobody could disconnect.
+            # This runs the same row the Routing window uses.
             {"caption": "Stopping", "mode": "action", "rows": [
                 act("Disconnect", "Disconnect Routing", "fluent-emoji/broken-chain.png",
                     "Drops the current tunnel and puts normal routing back.",
@@ -858,9 +903,7 @@ WINDOWS = {
                 ch("Balanced, consistent", "Balanced Torrify Consistent",
                    "fluent-emoji/chains.png", "Keeps one destination on one instance.",
                    cat=TOR, badges=[TORDNS]),
-                # THE DNS ONE FIRST, THE BARE ONE UNDER IT. Operator's ruling,
-                # after I first proposed dropping the bare row entirely: "or swap
-                # the dns make it top and without dns make it below it". Both stay
+                # THE DNS ONE FIRST, THE BARE ONE UNDER IT. Both stay
                 # reachable, and the one that works is the one you reach first.
                 # The order is doing real work here, because the binary itself
                 # warns about the second: firewall.rs:3193 logs "WARNING: This
@@ -872,15 +915,35 @@ WINDOWS = {
                    "through Tor.",
                    cat=TOR, badges=[TORDNS]),
                 ch("iptables only", "Torrify iptables", "papirus/filter.svg",
-                   "The same without DNS redirection. tor-switch itself warns "
-                   "that the internet may stop working: use the row above unless "
-                   "you know why you want this.",
+                   "The same without DNS redirection: your configured resolver keeps "
+                   "working outside Tor, and every other public resolver is refused. "
+                   "Use the row above unless you know why you want this.",
                    cat=TOR, badges=[NOTORDNS]),
             ]},
             {"caption": "Check", "mode": "action", "rows": [
                 rep("Am I on Tor?", "Verify Tor Connection", "papirus/security-medium.svg",
                     cat=TOR),
                 rep("Torrify state", "Torrify State", "papirus/tor.svg", cat=SES),
+            ]},
+            # The health-control watch-guard type firewall-rules. It notices that the
+            # torrify firewall was removed and asks tor-switch firewall-guard to put the same
+            # torrify back; it never blocks and only logs. Two actions rather than a switch:
+            # `watch-guard status` lists every watch and carries no single boolean for this one,
+            # so a switch could only draw a guessed position (read_switch); the status row is the
+            # read-back. Stop passes --no-unblock: the watch never blocked, so there is nothing to
+            # lift. The note says what the dashboard Kill Switch card says, kept to one line of
+            # this window's note column (about 59 characters).
+            {"caption": "Keep the Tor firewall in place", "mode": "action", "rows": [
+                # papirus/firewall-config.svg is a retired asset, so this row
+                # uses a different icon.
+                act("Watch the Tor firewall", "Tor Firewall Watch Enable",
+                    "papirus/security-high.svg",
+                    "Puts the Tor firewall you applied back if it is removed.", cat=TOR),
+                act("Stop watching", "Tor Firewall Watch Disable",
+                    "papirus/preferences-system-firewall.svg",
+                    "Turns the watch off. Your firewall stays as it is.", cat=TOR),
+                rep("Watch status", "Watchguard Status", "papirus/preferences-system-privacy.svg",
+                    cat=HRD),
             ]},
         ],
     },
@@ -918,9 +981,17 @@ WINDOWS = {
                 rep("Pool overview", "Tor Instance Pool", "papirus/org.gnome.Boxes.svg", cat=SES),
                 rep("Instances and their IPs", "List Instances With IPs", "papirus/gnome-maps.svg",
                     cat=TOR),
+                rep("Live circuits", "Show Circuits", "apps/onioncircuits.svg",
+                    "Every relay in use, with its role and country.", cat=TOR),
                 act("Circuit monitor", "Tor Circuit Monitor", "fluent-emoji/chart-increasing.png",
                     "Opens nyx in a terminal.", cat=PRV, execution="launch",
                     effect="launch"),
+            ]},
+            {"caption": "Onion services and bridges", "mode": "action", "rows": [
+                rep("Onion services", "Onion Services", "papirus/network-server.svg",
+                    "The onion services this machine hosts.", cat=TOR),
+                rep("Bridges", "Bridge Status", "fluent-emoji/chains.png",
+                    "Your bridges and the transport each one uses.", cat=TOR),
             ]},
         ],
     },
@@ -976,9 +1047,9 @@ WINDOWS = {
 
     "killswitch": {
         "title": "Kill Switch",
-        # Case 05cd0a (2026-10-19): the old texts promised a block when the tunnel drops. Arming
+        # The texts do not promise a block when the tunnel drops. Arming
         # only sets a high-alert flag (health-control kill_switch_status_message); Soft and Medium
-        # run panic_mode now (kill_network: firewall DROP + interfaces down, then clipboard and
+        # run panic_mode (kill_network: firewall DROP + interfaces down, then clipboard and
         # lock; Medium adds kill_processes, drop_caches and unmount_external_devices).
         "subtitle": "Cut all traffic now, or set the high-alert flag.",
         "apply_label": "Set kill switch",
@@ -1017,20 +1088,19 @@ WINDOWS = {
             ]},
             # A DESTRUCTIVE ACTION AND ITS REVERSE BELONG IN THE SAME PLACE.
             #
-            # This section used to hold "Block internet" ALONE. The undo,
+            # A section holding "Block internet" ALONE would be a trap. The undo,
             # `Unblock Internet`, sits in the Recovery category, and these
             # windows are built per category, so cutting your own network here
-            # meant hunting for the restore behind the System icon. The operator
-            # found it immediately: "some window have block intenrt but does not
-            # have unblock !!!". Being one click from the undo matters most at
+            # would mean hunting for the restore behind the System icon, so the
+            # undo sits here too. Being one click from the undo matters most at
             # exactly the moment you have just cut yourself off.
             #
-            # SEVEN METHODS EXIST AND ONE BARE ROW SHIPPED. The binary takes
+            # SEVEN METHODS EXIST, SO THERE IS MORE THAN ONE ROW. The binary takes
             # --method firewall|ufw|iptables|nftables|interfaces|auto|all on both
             # subcommands, plus --allow-local on the block. "Keep this LAN" is
             # listed FIRST because a plain block takes SSH and the local router
-            # with it, which is how a fail-closed ipv4 DROP stranded a test VM
-            # for seven minutes with no rollback. The safest shape is the one the
+            # with it, and a fail-closed ipv4 DROP can strand a remote machine
+            # with no rollback. The safest shape is the one the
             # eye lands on first, and the widest one is marked danger.
             {"caption": "Cut the network", "mode": "action",
              "note": "Every cut here has its undo directly underneath it.",
@@ -1125,9 +1195,8 @@ WINDOWS = {
 
 # ── windows originally generated from dock-actions.tsv ────────────────────
 #
-# THE GENERATOR FOR THIS BLOCK NO LONGER EXISTS and I am saying so rather than
-# leaving a pointer to a path nobody can follow. It ran once, out of an agent
-# scratchpad, and was not committed. These sections have been hand-edited many
+# THE GENERATOR FOR THIS BLOCK NO LONGER EXISTS. These sections have been
+# hand-edited many
 # times since, so regenerating them would now LOSE work rather than refresh it.
 # Treat this block as hand-maintained. The Recipes block below is different: its
 # generator IS committed and IS still the source.
@@ -1137,17 +1206,16 @@ WINDOWS = {
 
 WINDOWS["sandbox"] = {
     "title": "Applications",
-    # MEASURED, NOT GUESSED. Eight rows of name + note + a three-arm chip strip
+    # SIZED FROM THE CONTENT. Eight rows of name + note + a three-arm chip strip
     # + a pill + a Launch button need 852px minimum and 876px natural on a real
     # display. The shell resolves a standalone window to
     # min(1080, max(width + SIDEBAR_WIDTH, 940)), so the 640 default produced
-    # 940 and this window opened 96px narrower than its own content, clipping
+    # 940 and this window would open 96px narrower than its own content, clipping
     # the Launch column and refusing to be dragged down to the size it opened
     # at. 880 + 184 = 1064 covers the natural width and stays inside the 1080
-    # family bound. Pinned by tests/test_isolation_window.py GeometryContracts,
-    # which measures get_default_size() against get_preferred_width(); reading
-    # get_size() after show_all() cannot see this, because GTK has already
-    # grown the allocation to the minimum and the arm compares it to itself.
+    # family bound. Compare get_default_size() against get_preferred_width() to
+    # see it; reading get_size() after show_all() cannot, because GTK has
+    # already grown the allocation to the minimum and compares it to itself.
     "width": 880,
     "subtitle": "FIREJAIL: graphical applications and terminals. PODMAN: "
                 "terminal shells only, because Kodachi containers have no "
@@ -1191,12 +1259,12 @@ WINDOWS["sandbox"] = {
         # container's missing display socket, not anything about terminals being
         # special. A shell needs a pty; every row above needs a window.
         #
-        # NEITHER NOTE MENTIONS PODMAN ANY MORE, on purpose. Both used to end
-        # with "Podman opens the offline disposable container shell instead.",
-        # which is a claim about the MACHINE, and this module cannot know
-        # whether Podman is installed on it. On a box without it the row read
+        # NEITHER NOTE MENTIONS PODMAN, on purpose. Ending either
+        # with "Podman opens the offline disposable container shell instead."
+        # would be a claim about the MACHINE, and this module cannot know
+        # whether Podman is installed on it. On a box without it the row would read
         # that promise beside a chip saying "PODMAN , not installed". The
-        # driver composes that sentence now, from podman_row_sentence(), which
+        # driver composes that sentence instead, from podman_row_sentence(), which
         # can ask. `podman=True` still says what the ROW offers, which is the
         # part that genuinely belongs here.
         {"caption": "Terminals", "mode": "isolated", "rows": [
@@ -1222,12 +1290,12 @@ WINDOWS["sandbox"] = {
 # open a terminal.
 WINDOWS["containers"] = {
     "title": "Containers",
-    # "its nto clear are we cxontrolling podaman here or firejail !!!", the
-    # operator, 2026-08-25, on this exact page. Every verb here is Podman and
-    # not one of them said so: the rows read Disposable Shell, Status, Start
-    # All, Stop All, which name a lifecycle without naming whose lifecycle it
-    # is. The subtitle said Podman once, above the fold, in small type. The
-    # section captions now carry it, because a caption is on screen next to the
+    # Podman or Firejail? This page must say which one it controls.
+    # Every verb here is Podman, and
+    # rows that read only Disposable Shell, Status, Start
+    # All, Stop All name a lifecycle without naming whose lifecycle it
+    # is, and a subtitle that says Podman once, above the fold, in small type, is
+    # easy to miss. The section captions carry it, because a caption is on screen next to the
     # button being pressed.
     "subtitle": "PODMAN ONLY. Every button on this page drives rootless "
                 "Podman containers owned by Kodachi. Firejail is not "
@@ -1318,7 +1386,7 @@ WINDOWS["status"] = {
         # THE ROW BELOW IS THE SAME READING THE DASHBOARD'S VITALS PANEL SHOWS, because both run
         # `health-control firmware-security-check`. That is deliberate: a firmware panel written
         # twice is a firmware panel that will eventually disagree with itself about one machine,
-        # which is the two-numbers defect the operator has already had to report on the score.
+        # which is the two-numbers defect the user has already had to report on the score.
         #
         # It sits after "What Protects Me" and before the IP lookups because firmware is part of
         # what protects the machine, not part of checking where it appears to be.
@@ -1415,11 +1483,19 @@ WINDOWS["verify"] = {
         {"caption": "Malware", "mode": "action", "rows": [
             checked(rep("Rootkit Scan", "Rootkit Scan", "papirus/chkrootkit.svg", cat="Security & Integrity")),
             checked(rep("Deep Rootkit Scan", "Enhanced Rootkit Scan", "fluent-emoji/microscope.png", cat="Security & Integrity"), required_any=(("rkhunter", "chkrootkit"),)),
-            checked(rep("Virus Scan", "ClamAV Scan", "papirus/clamav.svg", cat="Security & Integrity"), required_any=(("clamscan", "clamdscan"),)),
+            # The note names the install step: Kodachi does
+            # not ship ClamAV, so without it this row would read "Not detected" and say nothing more, while
+            # health-control (CLAMAV_INSTALL_STEP) and the dashboard give the step. Same words here.
+            checked(rep("Virus Scan", "ClamAV Scan", "papirus/clamav.svg",
+                        "Needs ClamAV, which Kodachi does not install: install it once with sudo apt install "
+                        "clamav clamav-freshclam; its clamav-freshclam service then downloads the virus list "
+                        "in the background (a few minutes the first time) and keeps it current.",
+                        cat="Security & Integrity"), required_any=(("clamscan", "clamdscan"),)),
         ]},
         {"caption": "Audit", "mode": "action", "rows": [
             checked(rep("Full Audit", "Lynis Audit", "fluent-emoji/scroll.png", cat="Security & Integrity"), required_all=("lynis",)),
             checked(rep("Audit Status", "Lynis Status", "papirus/searchmonkey.svg", cat="Security & Integrity")),
+            checked(rep("Hidden Wi-Fi Audit", "Hidden Wi-Fi Audit", "papirus/nm-device-wireless.svg", "Saved Wi-Fi networks marked hidden, which make this machine broadcast their names, and how to turn that off. It changes nothing.", cat="Device Control"), required_all=("nmcli",)),
             checked(rep("Check Hardware RNG", "Hardware RNG Verify", "papirus/preferences-other.svg", cat="Storage & USB")),
         ]},
         {"caption": "Reports", "mode": "action", "rows": [
@@ -1428,28 +1504,31 @@ WINDOWS["verify"] = {
             checked(rep("Scan Security Findings", "Security Remediate", "papirus/freefilesync.svg",
                         "Scans for common findings. It does not apply changes.",
                         cat="Security & Integrity"), required_all=("ufw", "apt")),
+            checked(rep("System Doctor", "System Doctor", "fluent-emoji/stethoscope.png", "Previous boots, boot readiness, failed services, Tor firewall guard, disk space.", cat="System Info")),
+            checked(rep("Boot Readiness", "Boot Readiness", "papirus/org.gnome.Firmware.svg", "Whether every installed kernel can still boot. It changes nothing.", cat="System Info")),
         ]},
         {"caption": "Network", "mode": "action", "rows": [
             checked(rep("Am I On Tor?", "Verify Tor Connection", "papirus/security-medium.svg", cat="Tor")),
             checked(rep("Instances And IPs", "List Instances With IPs", "papirus/utilities-log-viewer.svg", cat="Tor")),
         ]},
-        # ONE section, not one per row. Each of these arrived as its own
-        # `{"caption": "Added, read only"}` block, so the window drew the SAME
-        # heading twice in a row with a single row under each. Measured on
-        # testvm-kodachi-91fb5c: 2 identical captions here and 7 in `system`.
+        # ONE section, not one per row. One
+        # `{"caption": "Added, read only"}` block per row would make the window draw the SAME
+        # heading several times in a row with a single row under each.
         # A caption repeated verbatim reads to the user as a rendering fault.
         {"caption": "Security operations, read only", "mode": "action", "rows": [
             checked(rep("SOC Snapshot", "SOC Snapshot", "papirus/gnome-system-monitor.svg", "Full host telemetry snapshot.", cat="Security & Integrity")),
             checked(rep("SOC Exposure Summary", "SOC Exposure Summary", "fluent-emoji/magnifying-glass-tilted-right.png", "What this host exposes, summarised.", cat="Security & Integrity")),
+            checked(rep("SOC Real-Time Scan Status", "SOC Real-Time Scan Status", "fluent-emoji/eye.png", "Whether the warn-only file scan is on and its list. It needs a free abuse.ch Auth-Key first: https://auth.abuse.ch/.", cat="Security & Integrity")),
+            checked(rep("SOC LAN Watch", "SOC LAN Watch (60 s)", "fluent-emoji/eyes.png", "Watches the local network for attacks.", cat="Security & Integrity")),
+            checked(rep("SOC Published Onion Services", "SOC Published Onion Services", "fluent-emoji/satellite-antenna.png", "Published onion services, listening or not.", cat="Security & Integrity")),
+            checked(rep("SOC Identity Alerts", "SOC Identity Alerts", "fluent-emoji/locked.png", "Account, sudo, SSH key and setuid changes.", cat="Security & Integrity")),
         ]},
     ],
 }
 
-# The first WINDOWS["account"] definition used to sit here and was fully
-# overwritten by the one below, so it never rendered. It was also the OLD
-# shape the operator rejected: rep("Sign In") and rep("Sign Out") as two
-# Show buttons rather than one switch that reads the live state. Removed
-# rather than left as 20 lines of code that cannot run.
+# WINDOWS["account"] is defined ONCE, below, as one switch that reads the
+# live state, not as two Show buttons for Sign In and Sign Out. A second
+# definition here would be silently overwritten by that one and never render.
 
 WINDOWS["system"] = {
     "title": "System",
@@ -1483,10 +1562,9 @@ WINDOWS["system"] = {
         {"caption": "Screens, continued", "mode": "action", "rows": [
             # Screen LAYOUT is one choice with three answers, and the display
             # window already modelled it that way. The generator, which maps one
-            # TSV cell to one report row, flattened all three into "Show"
-            # buttons: the operator asked "is it [expletive] show or run!" because a
-            # button that CHANGES YOUR SCREEN LAYOUT was labelled like a report.
-            # Restored as a radio group; see the Screen layout section below.
+            # TSV cell to one report row, would flatten all three into "Show"
+            # buttons, so a button that CHANGES YOUR SCREEN LAYOUT would be labelled like a report.
+            # So it is a radio group; see the Screen layout section below.
             rep("Screen Layout", "Display Status", "papirus/preferences-desktop-keyboard.svg", cat="Desktop"),
         ]},
         {"caption": "Storage", "mode": "action", "rows": [
@@ -1497,6 +1575,8 @@ WINDOWS["system"] = {
         {"caption": "Clean Up", "mode": "action", "rows": [
             act("Clear System Logs", "Wipe Logs", "papirus/trashindicator.svg", cat="Data Wiping", danger=True, confirm=True),
             act("Clear Browser Data", "Wipe Browser Data", "papirus/sweeper.svg", cat="Data Wiping", danger=True, confirm=True),
+            rep("Clear User Traces (Dry Run)", "Clear User Traces (Dry Run)", "papirus/drill-search.svg", "Shows which files Clear User Traces would clear. Changes nothing.", cat="Data Wiping"),
+            act("Clear User Traces", "Clear User Traces", "fluent-emoji/sponge.png", "Shell and tool histories, recent files and thumbnails, yours and root's. Cannot be undone.", cat="Data Wiping", danger=True, confirm=True),
             act("Clear Caches", "Clear Cache", "papirus/gcleaner.svg", cat="Data Wiping", danger=True, confirm=True),
             act("Kill Top Memory Hog", "Memory Force Clean", "papirus/gnome-dev-memory.svg", cat="Data Wiping", danger=True, confirm=True),
             act("Clean Up Packages", "Package Cleanup", "papirus/synaptic.svg", cat="Maintenance", danger=True, confirm=True),
@@ -1583,11 +1663,10 @@ WINDOWS["system"] = {
 #
 # The generator maps one TSV cell to one row, which is right for a launcher list
 # and WRONG for a control surface: it turned all eight Account cells into
-# `rep()` rows, so every control in the window literally read "Show". The
-# operator's words: "why the account gtk is bad in all controls it says show !!
-# it should be a toggle button sign in or for sign out".
+# `rep()` rows, so every control in the window literally read "Show".
+# Sign in and sign out belong on one toggle.
 #
-# He is right, and the reason is worth keeping: A LAUNCHER IS A VERB, A CONTROL
+# The reason is worth keeping: A LAUNCHER IS A VERB, A CONTROL
 # IS A STATE. Authenticate and Logout are not two errands, they are two ends of
 # one fact about the session, and the same is true of Activate and Release for
 # the licence. Both become switches whose position is READ before the window
@@ -1674,9 +1753,9 @@ WINDOWS["quick"] = {
             act("Fallback DNS", "Fallback DNS", "papirus/network-modem.svg", cat=DNS),
             surface("More DNS controls", "network", "pdns.png", tab="dns"),
         ]},
-        # G18, operator a10: Quick Commands had nothing to REPAIR with, so a
-        # user whose internet had just died had to go hunting through the
-        # Network and Recovery surfaces. The three families he named, in the
+        # Quick Commands has something to REPAIR with, so a
+        # user whose internet has just died does not have to go hunting through the
+        # Network and Recovery surfaces. Three families, in the
         # order you would actually try them: internet, then routing, then DNS.
         {"caption": "Repair", "mode": "action", "rows": [
             act("Fast repair internet", "Fast Recover Internet",
@@ -1749,7 +1828,7 @@ TABBED = {
     # dedicated Firejail profile that is not installed.
     "isolation": {
         # THE TITLE MATCHES THE DOCK CELL. The cell says Isolation Manager and
-        # the window said Sandbox, so the operator clicked one name and a
+        # the window said Sandbox, so the user clicked one name and a
         # different name opened. It also under-described the window: three of
         # the seven tabs below are Podman, and "Sandbox" reads as Firejail
         # alone. Count them in the list rather than trusting this sentence,
@@ -1775,13 +1854,12 @@ TABBED = {
         "subtitle": "Everything about how this machine reaches the internet and Tor.",
         "width": 780,
         "height": 860,
-        # ORDER IS THE OPERATOR'S, NUMBERED ON HIS OWN SCREENSHOT (a7):
+        # THE ORDER IS FIXED:
         # Connect 1, Routing 2, Tor 3, Exit Country 4, Avoid 5, Tor Service 6.
-        # "you have the grouping wrong keep the tor tabs all together and connect
-        # call it something with vpn and keep them together".
+        # The VPN tabs stay together and all the Tor tabs stay together.
         #
-        # The first draft put Routing between Avoid and Tor Service, which split
-        # the four Tor surfaces in half with a VPN surface. Now the two VPN tabs
+        # Routing between Avoid and Tor Service would split
+        # the four Tor surfaces in half with a VPN surface. The two VPN tabs
         # are adjacent, then all four Tor tabs are adjacent, then the three that
         # belong to neither.
         "tabs": [
@@ -1826,10 +1904,10 @@ def referenced_surfaces():
 
 
 # ── the Recipes window, generated by ─────────────────────────────────────
-#   livebuilds/kodachi-terminal-build/scripts/dock/gen-recipes-window.py
+#   the dock's Recipes generator
 #
-# MEASURED GAP: the shipped registry holds 96 `Workflows` rows and exactly TWO
-# were reachable from any window. A workflow is a multi-step recipe the product
+# THE GAP THIS FILLS: the shipped registry holds 96 `Workflows` rows and only TWO
+# would otherwise be reachable from any window. A workflow is a multi-step recipe the product
 # already implements (`workflow-manager run <name>`), which is the single most
 # valuable thing a dock can offer: one click for a sequence a user would
 # otherwise have to assemble by hand, in the right order, from eight controls.
@@ -1844,8 +1922,7 @@ def referenced_surfaces():
 # BE PRECISE ABOUT WHEN THAT PROTECTION APPLIES. It fires when somebody RUNS the
 # generator. NOTHING RUNS IT AT BUILD TIME, and nothing runs
 # `kodachi_windows.py --validate` or `kodachi-dock-action --check` during an ISO
-# build either. An earlier version of this comment said "fails at build time",
-# which promised a gate that does not exist. The real protection between a
+# build either. The real protection between a
 # renamed registry label and a dead dock button is a person remembering to run
 # the validator, so run it after touching menu-actions.sh:
 #
@@ -1853,7 +1930,7 @@ def referenced_surfaces():
 
 WINDOWS["workflows"] = {
     "title": "Recipes",
-    "subtitle": "122 canonical workflow files; 94 runnable recipe controls + 2 workflow tools = 96 controls, generated from the registry and canonical profiles.",
+    "subtitle": "124 canonical workflow files; 94 runnable recipe controls + 2 workflow tools = 96 controls, generated from the registry and canonical profiles.",
     "sections": [
         {"caption": 'Protect me now', "mode": "action",
          "note": 'One click each. These run a whole sequence, not a single setting.',
@@ -1937,7 +2014,7 @@ WINDOWS["workflows"] = {
             act('Tor DNS leak check', 'WF: Tor DNS Verify Leak', 'papirus/tor.svg',
                 'Changes settings: starts Tor and Tor DNS redirection before testing.',
                 cat=WFL, workflow_meta={'kind': 'run', 'profile_id': 'tor-dns-verify-leak', 'profile_path': 'dashboard/hooks/config/profiles/tor-dns-verify-leak.json', 'description': 'Setup Tor DNS and verify no DNS leaks exist', 'body_steps': 3, 'body_commands': 3, 'body_pauses': 0, 'top_level_includes': (), 'inline_includes': (), 'direct_include_edges': 0, 'expanded_steps': 3, 'expanded_commands': 3, 'expanded_pauses': 0, 'inherited_profiles': (), 'inherited_executions': 0, 'flags': ('auth', 'danger', 'sudo')}),
-            rep('Auth full verify', 'WF: Auth Full Verify', 'papirus/preferences-certificates.svg', cat=WFL, workflow_meta={'kind': 'run', 'profile_id': 'auth-full-verify', 'profile_path': 'dashboard/hooks/config/profiles/auth-full-verify.json', 'description': 'Complete authentication verification with all checks: login, IDs, heartbeat, group', 'body_steps': 4, 'body_commands': 4, 'body_pauses': 0, 'top_level_includes': (), 'inline_includes': (), 'direct_include_edges': 0, 'expanded_steps': 4, 'expanded_commands': 4, 'expanded_pauses': 0, 'inherited_profiles': (), 'inherited_executions': 0, 'flags': ('auth', 'sudo')}),
+            rep('Auth full verify', 'WF: Auth Full Verify', 'papirus/preferences-certificates.svg', cat=WFL, workflow_meta={'kind': 'run', 'profile_id': 'auth-full-verify', 'profile_path': 'dashboard/hooks/config/profiles/auth-full-verify.json', 'description': 'Complete authentication verification with all checks: login, IDs, heartbeat, group', 'body_steps': 4, 'body_commands': 4, 'body_pauses': 0, 'top_level_includes': (), 'inline_includes': (), 'direct_include_edges': 0, 'expanded_steps': 4, 'expanded_commands': 4, 'expanded_pauses': 0, 'inherited_profiles': (), 'inherited_executions': 0, 'flags': ()}),
             act('Detorrify verify', 'WF: Detorrify Verify', 'papirus/filter.svg',
                 'Changes things: it removes the torrify rules, then verifies.',
                 cat=WFL, workflow_meta={'kind': 'run', 'profile_id': 'detorrify-complete-verify', 'profile_path': 'dashboard/hooks/config/profiles/detorrify-complete-verify.json', 'description': 'Complete detorrification: remove all Tor routing and verify direct connection', 'body_steps': 6, 'body_commands': 6, 'body_pauses': 0, 'top_level_includes': (), 'inline_includes': (), 'direct_include_edges': 0, 'expanded_steps': 6, 'expanded_commands': 6, 'expanded_pauses': 0, 'inherited_profiles': (), 'inherited_executions': 0, 'flags': ('auth', 'danger', 'destructive', 'sudo')}),
@@ -1953,8 +2030,8 @@ WINDOWS["workflows"] = {
                 'Changes settings: benchmarks protocols and exports routing config.',
                 cat=WFL, workflow_meta={'kind': 'run', 'profile_id': 'routing-protocol-benchmark', 'profile_path': 'dashboard/hooks/config/profiles/routing-protocol-benchmark.json', 'description': 'Benchmark all routing protocols, export results, display scores', 'body_steps': 3, 'body_commands': 3, 'body_pauses': 0, 'top_level_includes': ('base-auth-check',), 'inline_includes': (), 'direct_include_edges': 1, 'expanded_steps': 5, 'expanded_commands': 5, 'expanded_pauses': 0, 'inherited_profiles': ('base-auth-check',), 'inherited_executions': 1, 'flags': ('auth', 'danger', 'sudo')}),
             rep('Monitoring', 'WF: Monitoring', 'papirus/utilities-system-monitor.svg', cat=WFL, workflow_meta={'kind': 'run', 'profile_id': 'monitoring', 'profile_path': 'dashboard/hooks/config/profiles/monitoring.json', 'description': 'Comprehensive read-only monitoring snapshot: current IP/geo, DNS configuration, routing status, Tor instance status, active network connections and routes. (Per-type selection is not possible in the workflow runner because step conditions cannot read parameters; this shows all monitors at once.)', 'body_steps': 9, 'body_commands': 9, 'body_pauses': 0, 'top_level_includes': (), 'inline_includes': (), 'direct_include_edges': 0, 'expanded_steps': 9, 'expanded_commands': 9, 'expanded_pauses': 0, 'inherited_profiles': (), 'inherited_executions': 0, 'flags': ('auth', 'sudo')}),
-            rep('Show workflow state', 'WF: Show State', 'fluent-emoji/ledger.png', cat=WFL, workflow_meta={'kind': 'utility', 'command': 'sudo workflow-manager state', 'description': 'Workflow utility, not a runnable workflow.'}),
-            rep('List templates', 'WF: List Templates', 'fluent-emoji/card-index.png', cat=WFL, workflow_meta={'kind': 'utility', 'command': 'sudo workflow-manager list', 'description': 'Workflow utility, not a runnable workflow.'}),
+            rep('Show workflow state', 'WF: Show State', 'fluent-emoji/ledger.png', cat=WFL, workflow_meta={'kind': 'utility', 'command': 'workflow-manager state', 'description': 'Workflow utility, not a runnable workflow.'}),
+            rep('List templates', 'WF: List Templates', 'fluent-emoji/card-index.png', cat=WFL, workflow_meta={'kind': 'utility', 'command': 'workflow-manager list', 'description': 'Workflow utility, not a runnable workflow.'}),
          ]},
         {"caption": 'Emergency recipes', "mode": "action",
          "note": 'The panic and lockdown sequences. Every one of these is disruptive.',
@@ -1964,7 +2041,7 @@ WINDOWS["workflows"] = {
                 cat=WFL, danger=True, confirm=True, workflow_meta={'kind': 'run', 'profile_id': 'emergency-panic', 'profile_path': 'dashboard/hooks/config/profiles/emergency-panic.json', 'description': 'Unified emergency panic profile: Execute soft, medium, or hard panic mode based on selected level parameter. Uses base-auth-check profile for authentication. Consolidates 3 panic profiles into one parametrized workflow with optional security score checking.', 'body_steps': 3, 'body_commands': 2, 'body_pauses': 1, 'top_level_includes': ('base-auth-check',), 'inline_includes': (), 'direct_include_edges': 1, 'expanded_steps': 5, 'expanded_commands': 4, 'expanded_pauses': 1, 'inherited_profiles': ('base-auth-check',), 'inherited_executions': 1, 'flags': ('auth', 'danger', 'destructive', 'sudo')}),
             act('Panic, medium', 'WF: Emergency Panic Medium', 'papirus/security-medium.svg',
                 'This runs a whole sequence of steps, not one command. Accepting here is the only time this window asks you.',
-                cat=WFL, danger=True, confirm=True, workflow_meta={'kind': 'run', 'profile_id': 'emergency-panic-medium', 'profile_path': 'dashboard/hooks/config/profiles/emergency-panic-medium.json', 'description': 'Emergency medium panic mode: kill network, clear clipboard, terminate non-essential processes, clear memory, unmount devices, lock screen. Uses base-auth-check profile for authentication.', 'body_steps': 4, 'body_commands': 2, 'body_pauses': 2, 'top_level_includes': ('base-auth-check',), 'inline_includes': (), 'direct_include_edges': 1, 'expanded_steps': 6, 'expanded_commands': 4, 'expanded_pauses': 2, 'inherited_profiles': ('base-auth-check',), 'inherited_executions': 1, 'flags': ('auth', 'danger', 'destructive', 'sudo')}),
+                cat=WFL, danger=True, confirm=True, workflow_meta={'kind': 'run', 'profile_id': 'emergency-panic-medium', 'profile_path': 'dashboard/hooks/config/profiles/emergency-panic-medium.json', 'description': 'Emergency medium panic mode: kill network, clear clipboard, terminate non-essential processes, clear memory caches, unmount devices, lock screen. Uses base-auth-check profile for authentication.', 'body_steps': 4, 'body_commands': 2, 'body_pauses': 2, 'top_level_includes': ('base-auth-check',), 'inline_includes': (), 'direct_include_edges': 1, 'expanded_steps': 6, 'expanded_commands': 4, 'expanded_pauses': 2, 'inherited_profiles': ('base-auth-check',), 'inherited_executions': 1, 'flags': ('auth', 'danger', 'destructive', 'sudo')}),
             act('Disconnect everything', 'WF: Emergency Disconnect All', 'fluent-emoji/broken-chain.png',
                 'This runs a whole sequence of steps, not one command. Accepting here is the only time this window asks you.',
                 cat=WFL, danger=True, confirm=True, workflow_meta={'kind': 'run', 'profile_id': 'emergency-disconnect-all', 'profile_path': 'dashboard/hooks/config/profiles/emergency-disconnect-all.json', 'description': 'Disconnect all protocols, reset routing, and verify clean state', 'body_steps': 5, 'body_commands': 5, 'body_pauses': 0, 'top_level_includes': (), 'inline_includes': (), 'direct_include_edges': 0, 'expanded_steps': 5, 'expanded_commands': 5, 'expanded_pauses': 0, 'inherited_profiles': (), 'inherited_executions': 0, 'flags': ('auth', 'danger', 'destructive', 'sudo')}),
@@ -1996,8 +2073,8 @@ WINDOWS["workflows"] = {
         {"caption": 'Tor routing variants', "mode": "action",
          "note": 'Different ways to push traffic through Tor. Pick one; they are alternatives, not steps.',
          "rows": [
-            act('Torrify, iptables', 'WF: Torrify iptables Simple', 'papirus/filter.svg', cat=WFL, workflow_meta={'kind': 'run', 'profile_id': 'torrify-dns-iptables-simple', 'profile_path': 'dashboard/hooks/config/profiles/torrify-dns-iptables-simple.json', 'description': 'Simple Tor DNS torrification with iptables: auth check, torrify system and DNS, verify connection', 'body_steps': 0, 'body_commands': 0, 'body_pauses': 0, 'top_level_includes': ('base-torrify-full',), 'inline_includes': (), 'direct_include_edges': 1, 'expanded_steps': 11, 'expanded_commands': 11, 'expanded_pauses': 0, 'inherited_profiles': ('base-auth-check', 'base-torrify-full'), 'inherited_executions': 2, 'flags': ('auth', 'danger', 'sudo')}),
-            act('Torrify, nftables', 'WF: Torrify nftables Simple', 'papirus/preferences-system-firewall.svg', cat=WFL, workflow_meta={'kind': 'run', 'profile_id': 'torrify-dns-nftables-simple', 'profile_path': 'dashboard/hooks/config/profiles/torrify-dns-nftables-simple.json', 'description': 'Simple Tor DNS torrification with nftables: auth check, torrify system and DNS, verify connection', 'body_steps': 0, 'body_commands': 0, 'body_pauses': 0, 'top_level_includes': ('base-torrify-full',), 'inline_includes': (), 'direct_include_edges': 1, 'expanded_steps': 11, 'expanded_commands': 11, 'expanded_pauses': 0, 'inherited_profiles': ('base-auth-check', 'base-torrify-full'), 'inherited_executions': 2, 'flags': ('auth', 'danger', 'sudo')}),
+            act('Torrify, iptables', 'WF: Torrify iptables Simple', 'papirus/filter.svg', cat=WFL, workflow_meta={'kind': 'run', 'profile_id': 'torrify-dns-iptables-simple', 'profile_path': 'dashboard/hooks/config/profiles/torrify-dns-iptables-simple.json', 'description': 'Simple Tor DNS torrification with iptables: auth check, torrify system and DNS, verify connection', 'body_steps': 0, 'body_commands': 0, 'body_pauses': 0, 'top_level_includes': ('base-torrify-full',), 'inline_includes': (), 'direct_include_edges': 1, 'expanded_steps': 8, 'expanded_commands': 8, 'expanded_pauses': 0, 'inherited_profiles': ('base-auth-check', 'base-torrify-full'), 'inherited_executions': 2, 'flags': ('auth', 'danger', 'sudo')}),
+            act('Torrify, nftables', 'WF: Torrify nftables Simple', 'papirus/preferences-system-firewall.svg', cat=WFL, workflow_meta={'kind': 'run', 'profile_id': 'torrify-dns-nftables-simple', 'profile_path': 'dashboard/hooks/config/profiles/torrify-dns-nftables-simple.json', 'description': 'Simple Tor DNS torrification with nftables: auth check, torrify system and DNS, verify connection', 'body_steps': 0, 'body_commands': 0, 'body_pauses': 0, 'top_level_includes': ('base-torrify-full',), 'inline_includes': (), 'direct_include_edges': 1, 'expanded_steps': 8, 'expanded_commands': 8, 'expanded_pauses': 0, 'inherited_profiles': ('base-auth-check', 'base-torrify-full'), 'inherited_executions': 2, 'flags': ('auth', 'danger', 'sudo')}),
             act('Balance, iptables round robin', 'WF: Torrify LB iptables RR', 'fluent-emoji/shuffle-tracks-button.png', cat=WFL, workflow_meta={'kind': 'run', 'profile_id': 'torrify-balance-iptables-roundrobin', 'profile_path': 'dashboard/hooks/config/profiles/torrify-balance-iptables-roundrobin.json', 'description': 'Load-balanced Tor torrification with iptables using ROUND-ROBIN algorithm: Distributes traffic evenly across all Tor instances in sequential order.', 'body_steps': 0, 'body_commands': 0, 'body_pauses': 0, 'top_level_includes': ('base-tor-load-balance',), 'inline_includes': (), 'direct_include_edges': 1, 'expanded_steps': 11, 'expanded_commands': 11, 'expanded_pauses': 0, 'inherited_profiles': ('base-auth-check', 'base-tor-load-balance', 'base-tor-multiinstance-setup'), 'inherited_executions': 3, 'flags': ('auth', 'danger', 'sudo')}),
             act('Balance, iptables weighted', 'WF: Torrify LB iptables Weighted', 'fluent-emoji/balance-scale.png', cat=WFL, workflow_meta={'kind': 'run', 'profile_id': 'torrify-balance-iptables-weighted', 'profile_path': 'dashboard/hooks/config/profiles/torrify-balance-iptables-weighted.json', 'description': 'Load-balanced Tor torrification with iptables using WEIGHTED algorithm: Distributes traffic based on instance weight/priority for prioritized routing.', 'body_steps': 0, 'body_commands': 0, 'body_pauses': 0, 'top_level_includes': ('base-tor-load-balance',), 'inline_includes': (), 'direct_include_edges': 1, 'expanded_steps': 11, 'expanded_commands': 11, 'expanded_pauses': 0, 'inherited_profiles': ('base-auth-check', 'base-tor-load-balance', 'base-tor-multiinstance-setup'), 'inherited_executions': 3, 'flags': ('auth', 'danger', 'sudo')}),
             act('Balance, iptables consistent', 'WF: Torrify LB iptables Consistent', 'fluent-emoji/chains.png', cat=WFL, workflow_meta={'kind': 'run', 'profile_id': 'torrify-balance-iptables-consistent', 'profile_path': 'dashboard/hooks/config/profiles/torrify-balance-iptables-consistent.json', 'description': 'Load-balanced Tor torrification with iptables using CONSISTENT-HASHING algorithm: Routes traffic based on connection hash for stable routing per connection.', 'body_steps': 0, 'body_commands': 0, 'body_pauses': 0, 'top_level_includes': ('base-tor-load-balance',), 'inline_includes': (), 'direct_include_edges': 1, 'expanded_steps': 11, 'expanded_commands': 11, 'expanded_pauses': 0, 'inherited_profiles': ('base-auth-check', 'base-tor-load-balance', 'base-tor-multiinstance-setup'), 'inherited_executions': 3, 'flags': ('auth', 'danger', 'sudo')}),
@@ -2044,7 +2121,7 @@ WINDOWS["workflows"] = {
             act('Security hardening', 'WF: Base Security Hardening', 'shield_yellow.png', cat=WFL, workflow_meta={'kind': 'run', 'profile_id': 'base-security-hardening', 'profile_path': 'dashboard/hooks/config/profiles/base-security-hardening.json', 'description': 'Base profile: Perform security hardening actions (verify, conditional harden, MAC randomization, hostname randomization, timezone randomization). Include this for security setup workflows.', 'body_steps': 5, 'body_commands': 5, 'body_pauses': 0, 'top_level_includes': (), 'inline_includes': (), 'direct_include_edges': 0, 'expanded_steps': 5, 'expanded_commands': 5, 'expanded_pauses': 0, 'inherited_profiles': (), 'inherited_executions': 0, 'flags': ('auth', 'danger', 'sudo')}),
             rep('System status', 'WF: Base System Status', 'papirus/Stacer.svg', cat=WFL, workflow_meta={'kind': 'run', 'profile_id': 'base-system-status', 'profile_path': 'dashboard/hooks/config/profiles/base-system-status.json', 'description': 'Base profile: Display current system status (IP, MAC, hostname, timezone, security, routing, DNS). Read-only status display. Include this for system state visibility.', 'body_steps': 9, 'body_commands': 9, 'body_pauses': 0, 'top_level_includes': (), 'inline_includes': (), 'direct_include_edges': 0, 'expanded_steps': 9, 'expanded_commands': 9, 'expanded_pauses': 0, 'inherited_profiles': (), 'inherited_executions': 0, 'flags': ('auth', 'sudo')}),
             act('Recovery sequence', 'WF: Base Recovery Sequence', 'repair.png', cat=WFL, workflow_meta={'kind': 'run', 'profile_id': 'base-recovery-sequence', 'profile_path': 'dashboard/hooks/config/profiles/base-recovery-sequence.json', 'description': 'Base profile: Standard recovery sequence (disconnect, recover, reset, recover-internet, verify connectivity). Include this for network recovery workflows. Designed to restore network connectivity after failures or panic modes.', 'body_steps': 7, 'body_commands': 7, 'body_pauses': 0, 'top_level_includes': (), 'inline_includes': (), 'direct_include_edges': 0, 'expanded_steps': 7, 'expanded_commands': 7, 'expanded_pauses': 0, 'inherited_profiles': (), 'inherited_executions': 0, 'flags': ('auth', 'danger', 'destructive', 'sudo')}),
-            act('Torrify, full', 'WF: Base Torrify Full', 'papirus/tor.svg', cat=WFL, workflow_meta={'kind': 'run', 'profile_id': 'base-torrify-full', 'profile_path': 'dashboard/hooks/config/profiles/base-torrify-full.json', 'description': 'Base profile: Complete system torrification with DNS and all traffic routed through Tor. Supports both simple and full modes with parametrized firewall backend (iptables/nftables).', 'body_steps': 9, 'body_commands': 9, 'body_pauses': 0, 'top_level_includes': ('base-auth-check',), 'inline_includes': (), 'direct_include_edges': 1, 'expanded_steps': 11, 'expanded_commands': 11, 'expanded_pauses': 0, 'inherited_profiles': ('base-auth-check',), 'inherited_executions': 1, 'flags': ('auth', 'danger', 'sudo')}),
+            act('Torrify, full', 'WF: Base Torrify Full', 'papirus/tor.svg', cat=WFL, workflow_meta={'kind': 'run', 'profile_id': 'base-torrify-full', 'profile_path': 'dashboard/hooks/config/profiles/base-torrify-full.json', 'description': 'Base profile: Complete system torrification with DNS and all traffic routed through Tor. Supports both simple and full modes with parametrized firewall backend (iptables/nftables).', 'body_steps': 6, 'body_commands': 6, 'body_pauses': 0, 'top_level_includes': ('base-auth-check',), 'inline_includes': (), 'direct_include_edges': 1, 'expanded_steps': 8, 'expanded_commands': 8, 'expanded_pauses': 0, 'inherited_profiles': ('base-auth-check',), 'inherited_executions': 1, 'flags': ('auth', 'danger', 'sudo')}),
             act('Tor multi-instance', 'WF: Base Tor Multi-Instance', 'papirus/org.gnome.Boxes.svg', cat=WFL, workflow_meta={'kind': 'run', 'profile_id': 'base-tor-multiinstance-setup', 'profile_path': 'dashboard/hooks/config/profiles/base-tor-multiinstance-setup.json', 'description': 'Base profile: Tor multi-instance setup (auth check, Tor status check, start if needed, create instances, start all, list IPs). Include this for Tor load-balancing workflows. Note: Does NOT include balancing mode setup - that must be added by the including profile.', 'body_steps': 5, 'body_commands': 5, 'body_pauses': 0, 'top_level_includes': ('base-auth-check',), 'inline_includes': (), 'direct_include_edges': 1, 'expanded_steps': 7, 'expanded_commands': 7, 'expanded_pauses': 0, 'inherited_profiles': ('base-auth-check',), 'inherited_executions': 1, 'flags': ('auth', 'danger', 'sudo')}),
             act('Tor load balance', 'WF: Base Tor Load Balance', 'fluent-emoji/balance-scale.png', cat=WFL, workflow_meta={'kind': 'run', 'profile_id': 'base-tor-load-balance', 'profile_path': 'dashboard/hooks/config/profiles/base-tor-load-balance.json', 'description': 'Base profile: Load-balanced Tor torrification with parametrized firewall backend. Creates multiple Tor instances and distributes traffic using selected load balancing algorithm.', 'body_steps': 4, 'body_commands': 4, 'body_pauses': 0, 'top_level_includes': ('base-tor-multiinstance-setup',), 'inline_includes': (), 'direct_include_edges': 1, 'expanded_steps': 11, 'expanded_commands': 11, 'expanded_pauses': 0, 'inherited_profiles': ('base-auth-check', 'base-tor-multiinstance-setup'), 'inherited_executions': 2, 'flags': ('auth', 'danger', 'sudo')}),
             act('Tor guard + VPN', 'WF: Base Tor Guard VPN', 'fluent-emoji/vpn-shield.png', cat=WFL, workflow_meta={'kind': 'run', 'profile_id': 'base-tor-guard-vpn', 'profile_path': 'dashboard/hooks/config/profiles/base-tor-guard-vpn.json', 'description': 'Base profile: Tor/VPN conflict guard - prevents VPN connections while system is torrified. Include this before VPN connection attempts to avoid conflicts.', 'body_steps': 4, 'body_commands': 4, 'body_pauses': 0, 'top_level_includes': (), 'inline_includes': (), 'direct_include_edges': 0, 'expanded_steps': 4, 'expanded_commands': 4, 'expanded_pauses': 0, 'inherited_profiles': (), 'inherited_executions': 0, 'flags': ()}),
@@ -2110,8 +2187,8 @@ if __name__ == "__main__":
     # missing holds (Category, Label) TUPLES and bad_tabs holds STRINGS, so they
     # are counted together and printed apart. Merging them into one list made the
     # tuple-unpacking print above iterate a string's characters and emit
-    # "UNRESOLVED n / e", which is a real defect this file's own sabotage run
-    # surfaced: a failure report that is itself malformed hides what failed.
+    # "UNRESOLVED n / e", which is a real defect: a deliberately broken
+    # reference shows it, and a failure report that is itself malformed hides what failed.
     total_bad = len(missing) + len(bad_tabs) + len(bad_surfaces)
     print("ALL REFERENCES RESOLVE" if not total_bad else f"{total_bad} UNRESOLVED")
     sys.exit(1 if total_bad else 0)

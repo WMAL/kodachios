@@ -79,13 +79,13 @@ fi
 # `|| echo "0"` therefore appended a SECOND zero and made KEY_COUNT the two-line
 # string "0\n0", so both integer guards below died with "integer expression
 # expected" and FAILED OPEN: the "No GPG Keys" dialog the user needs was never
-# shown and the multi-key chooser never appeared. Measured on the <lab-host> live ISO
+# shown and the multi-key chooser never appeared. On the <lab-host> live ISO
 # and reproduced under bash 5.2.37.
 #
 # IT MUST BE `|| true`, NOT NOTHING. `set -e` is in force at the top of this file,
 # so a bare `grep -c` makes the assignment itself fail on a no-match and the script
 # EXITS SILENTLY right here, with no dialog at all, which is worse than the bug
-# being fixed. Measured on a test VM: rc=1, zero bytes written by zenity.
+# being fixed. On a Kodachi system: rc=1, zero bytes written by zenity.
 # `|| true` keeps grep's own "0" on stdout, drops the spurious second value, and
 # neutralises the exit status.
 KEY_COUNT=$(gpg --list-secret-keys 2>/dev/null | grep -c "^sec" || true)
@@ -130,7 +130,7 @@ if [ "$INPUT_KIND" = "directory" ]; then
     # one and chose to overwrite it, it is THEIRS and we must not delete it on a
     # later failure; if we created it, a failed signature must not leave a mystery
     # .tar sitting in the folder the user right-clicked. Same residue class as the
-    # `.cleaned` files f77fceced fixed in thunar-metadata.sh.
+    # `.cleaned` files already fixed in thunar-metadata.sh.
     ARCHIVE_PREEXISTED=0
     [ -f "$SIGN_TARGET" ] && ARCHIVE_PREEXISTED=1
     ARCHIVE_CREATED=0
@@ -174,7 +174,7 @@ else
     ERROR=$(cat "$ERROR_OUTPUT")
     rm -f "$ERROR_OUTPUT"
     zenity --error --text="Signing failed!\n\n$(esc "$ERROR")" 2>/dev/null
-    # MEASURED on the <lab-host> live ISO: a Sign on a folder left `<folder>.tar` in the
+    # A Sign on a folder used to leave `<folder>.tar` in the
     # user's directory with no signature, no message and no cleanup, because the
     # archive is built before gpg runs. Only remove what THIS run created.
     if [ "${ARCHIVE_CREATED:-0}" -eq 1 ] && [ "${ARCHIVE_PREEXISTED:-0}" -eq 0 ] && [ -f "$SIGN_TARGET" ]; then

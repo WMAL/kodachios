@@ -87,7 +87,7 @@
       "id": 102,
       "type": "command",
       "cmd": "sudo health-control boot-integrity-check",
-      "description": "Check boot chain integrity and security status",
+      "description": "Report boot security settings (UEFI, Secure Boot, MOK, lockdown, module signing)",
       "condition": {
         "type": "always"
       },
@@ -178,8 +178,8 @@
     {
       "id": 105,
       "type": "command",
-      "cmd": "echo '✓ Verification complete'",
-      "description": "Run the typed workflow command 'echo '✓ Verification complete''.",
+      "cmd": "echo 'Verification finished: each step above shows its own result'",
+      "description": "Run the typed workflow command 'echo 'Verification finished: each step above shows its own result''.",
       "condition": {
         "type": "always"
       },
@@ -199,10 +199,10 @@
         "confirm_copy": "",
         "rollback_hint": "Review the step result and restore the prior state before continuing if the command changed system state."
       },
-      "command_id": "workflow.argv.echo.86f720dca9f02125",
+      "command_id": "workflow.argv.echo.a2cc848a97a2e30b",
       "argv": [
         "echo",
-        "✓ Verification complete"
+        "Verification finished: each step above shows its own result"
       ]
     }
   ]

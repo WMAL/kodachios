@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 
 # version-check.sh
 # ===========================================================
@@ -22,7 +22,7 @@
 # Uses the conky-status gateway where applicable.
 
 set -u
-# F19: answer from the snapshot-generation memo when nothing this script reads has
+# Answer from the snapshot-generation memo when nothing this script reads has
 # changed (conky-snapshot-memo.sh explains why the output is identical). This script
 # reads through system-meta.sh, which also reads build-meta.json, so system-meta.sh
 # and every build-meta candidate it may pick are declared: a change to any of them is
@@ -43,7 +43,17 @@ if [[ -z "${CONKY_MEMO_INNER:-}" && -r "${BASH_SOURCE[0]%/*}/conky-snapshot-memo
     unset CONKY_MEMO_DEPS
 fi
 COMPONENT="${1:-any}"
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# SCRIPT_DIR with no process when the script path is absolute and already canonical (conky
+# and the lua gauges call ~/.config/kodachi/conky/scripts/<name>, expanded): that directory
+# is exactly what `cd "$(dirname ...)" && pwd` prints. Any other path takes that form.
+_kd_sd="${BASH_SOURCE[0]%/*}"
+if [[ "${BASH_SOURCE[0]}" == /*/* && "$_kd_sd" != *//* && "$_kd_sd" != */. && "$_kd_sd" != */.. \
+      && "$_kd_sd" != */./* && "$_kd_sd" != */../* && "$_kd_sd" != *$'\n'* && -d "$_kd_sd" && -x "$_kd_sd" ]]; then
+    SCRIPT_DIR="$_kd_sd"
+else
+    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+fi
+unset _kd_sd
 
 normalize_version_value() {
     local value="${1:-}"
@@ -126,7 +136,7 @@ case "$COMPONENT" in
         ;;
     any)
         # AN EDITION THIS MACHINE DOES NOT CARRY MUST NOT MAKE THE AGGREGATE UNKNOWN
-        # (2026-09-26). A desktop install has no local terminal ISO, so terminal reports N/A
+        # A desktop install has no local terminal ISO, so terminal reports N/A
         # by design. Folding that into the aggregate turned a perfectly current machine into
         # "N/A", which is the same false signal as the old stale-version "update", just
         # quieter. Skip non-applicable editions; a genuine N/A on an applicable one still

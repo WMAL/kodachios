@@ -14,7 +14,7 @@
 # Contact: warith@digi77.com
 #
 # Author: Warith Al Maawali
-# Version: <lab-host>
+# Version: the Kodachi release this file ships in (no per-file number)
 # Last updated: 2026-02-22
 #
 # Features:
@@ -77,12 +77,12 @@ set -eo pipefail
 # SC2155 ("declare and assign separately to avoid masking return values") is
 # DELIBERATELY not applied in this file, and the reason is `set -e` two lines up.
 #
-# The 2026-09-03 audit counted 47 of these across the two public installers (L08) and
-# correctly called it maintainability evidence rather than proof of 47 runtime
+# There are 47 of these across the two public installers, and
+# that is maintainability evidence rather than proof of 47 runtime
 # failures. Splitting them is not a no-op here: `local x=$(cmd)` currently takes its
 # exit status from `local`, which always succeeds, so under `set -eo pipefail` the
 # split version ABORTS THE INSTALLER wherever the command legitimately returns
-# non-zero. Two measured examples out of the 46 in this file:
+# non-zero. Two examples out of the 46 in this file:
 #
 #   local ufw_status=$(ufw status 2>/dev/null | grep -i "^Status:" | awk ...)
 #     the very next line is `if [[ "$ufw_status" == "active" ]]`, so EMPTY is the
@@ -137,6 +137,537 @@ print_verbose() {
     fi
 }
 
+# ============================================================================
+# PACKAGE MANAGER FAMILY: apt (Debian, Ubuntu, Kodachi), pacman (Arch family), dnf (Fedora)
+# ============================================================================
+# Added after a report from a user on an Arch-based distribution: the portable
+# install tab on kodachi.cloud/downloads names Fedora and Arch, but this script was
+# apt-only. On a pacman system every apt-get and dpkg call printed "command not found",
+# and the run died in initialize_iptables_alternatives (an unguarded `apt-get install`
+# under `set -eo pipefail`) before a single dependency was installed.
+#
+# THE DEBIAN PATH IS UNCHANGED BY DESIGN. apt is detected first, and every site that
+# branches on KODACHI_PKG_FAMILY keeps its original apt code verbatim in the apt arm.
+# apt-get AND dpkg are not enough on their own: Fedora ships both in its official
+# repositories (for mmdebstrap and debootstrap) and Arch has extra/dpkg plus apt in the
+# AUR, and on such a machine apt-get runs against an empty dpkg database, which is the
+# original failure all over again. So the machine must also be Debian-based
+# (/etc/debian_version, present on Debian, Ubuntu, Kodachi and every derivative, a Debian
+# box that also carries pacman or dnf included), or have neither pacman nor dnf at all.
+#
+# On pacman and dnf the same flow runs: install_packages and check_package translate
+# every Debian package name through kodachi_native_pkg_names, the GitHub-sourced tools
+# install exactly as on Debian, and the steps that only mean anything on Debian
+# (contrib/non-free, update-alternatives, apt-mark, Kicksecure, the Whonix apt
+# repository, exim4, autoremove) are skipped with a note saying so.
+#
+# EACH ASSIGNMENT IS ONE SELF-CONTAINED LINE ON PURPOSE. The setup extractor
+# copies top-level KODACHI_*= lines verbatim into kodachi-system-setup.sh, which every deb
+# postinst sources, and it emits them BEFORE any function. A `$(some_function)` here would
+# be undefined there, KODACHI_PKG_FAMILY would come out empty, and every Debian postinst
+# would take the non-apt branches.
+KODACHI_PKG_FAMILY="$(if command -v apt-get >/dev/null 2>&1 && command -v dpkg >/dev/null 2>&1 && { [ -f /etc/debian_version ] || { ! command -v pacman >/dev/null 2>&1 && ! command -v dnf >/dev/null 2>&1; }; }; then echo apt; elif command -v pacman >/dev/null 2>&1; then echo pacman; elif command -v dnf >/dev/null 2>&1; then echo dnf; else echo unknown; fi)"
+KODACHI_PKG_LABEL="$(if [ "$KODACHI_PKG_FAMILY" = pacman ]; then echo 'Arch (pacman)'; elif [ "$KODACHI_PKG_FAMILY" = dnf ]; then echo 'Fedora (dnf)'; else echo "$KODACHI_PKG_FAMILY"; fi)"
+
+# kodachi_native_pkg_names <debian-package-name>
+# Prints the native package name(s) for one Debian package name, space separated, or
+# NOTHING when that distribution does not package it; callers report an empty answer
+# as "not packaged for <distro>" and move on, never as a failure. A name not listed
+# here maps to itself. Only meaningful on pacman and dnf.
+#
+# Every non-empty name below was resolved against the live repositories inside an
+# archlinux:latest and a fedora:latest container, and every EMPTY one
+# was confirmed absent there (official repositories only: AUR, COPR and RPM Fusion
+# are not used, because this script runs as root and would have to build or trust
+# third-party code to reach them).
+kodachi_native_pkg_names() {
+    local deb="$1"
+    case "$KODACHI_PKG_FAMILY" in
+    pacman)
+        case "$deb" in
+            procps) echo procps-ng ;;
+            util-linux-extra|mount|uuid-runtime|rfkill) echo util-linux ;;
+            isc-dhcp-client) echo dhclient ;;
+            conntrack) echo conntrack-tools ;;
+            iputils-ping) echo iputils ;;
+            auditd) echo audit ;;
+            libpam-pwquality) echo libpwquality ;;
+            libcap2-bin) echo libcap ;;
+            cron) echo cronie ;;
+            apparmor-utils|apparmor-profiles) echo apparmor ;;
+            dnsutils|bind9-dnsutils) echo bind ;;
+            systemd-resolved) echo systemd ;;
+            resolvconf) echo openresolv ;;
+            build-essential) echo base-devel ;;
+            libxcb1-dev|libxcb-xkb-dev) echo libxcb ;;
+            rng-tools-debian) echo rng-tools ;;
+            lm-sensors) echo lm_sensors ;;
+            fonts-dejavu) echo ttf-dejavu ;;
+            fonts-noto-core) echo noto-fonts ;;
+            fonts-noto-color-emoji) echo noto-fonts-emoji ;;
+            fonts-liberation|fonts-liberation2) echo ttf-liberation ;;
+            conky-all) echo conky ;;
+            x11-utils) echo xorg-xdpyinfo xorg-xprop xorg-xwininfo ;;
+            pulseaudio-utils) echo libpulse ;;
+            libnotify-bin) echo libnotify ;;
+            network-manager) echo networkmanager ;;
+            xfce4-clipman) echo xfce4-clipman-plugin ;;
+            python3) echo python ;;
+            libwebkit2gtk-4.1-0) echo webkit2gtk-4.1 ;;
+            libayatana-appindicator3-1) echo libayatana-appindicator ;;
+            dbus-x11) echo dbus ;;
+            libgstreamer1.0-0) echo gstreamer ;;
+            libgstreamer-plugins-base1.0-0|libgstreamer-gl1.0-0|gstreamer1.0-gl) echo gst-plugins-base-libs ;;
+            gstreamer1.0-plugins-base) echo gst-plugins-base ;;
+            libpng-dev) echo libpng ;;
+            libsodium-dev) echo libsodium ;;
+            libevdev-dev|libevdev2) echo libevdev ;;
+            grub-common|grub2-common|grub-pc) echo grub ;;
+            dracut-core) echo dracut ;;
+            # Not in Arch's official repositories (obfs4proxy, nwipe, aide and the rest are
+            # AUR-only; tor-geoipdb is built into Arch's tor), or Debian-only:
+            obfs4proxy|snowflake-client|lyrebird|ntpsec|ntpsec-ntpdate|tor-geoipdb|apt-transport-tor|shadowsocks-libev|redsocks|\
+            cryptsetup-initramfs|cryptsetup-nuke-password|unattended-upgrades|debsums|\
+            aide|chkrootkit|secure-delete|nwipe|ccze|ttf-mscorefonts-installer|\
+            initramfs-tools|ram-wipe|kloak) ;;
+            *) echo "$deb" ;;
+        esac
+        ;;
+    dnf)
+        case "$deb" in
+            procps) echo procps-ng ;;
+            util-linux-extra|mount|uuid-runtime|rfkill) echo util-linux ;;
+            ntpsec-ntpdate) echo ntpsec ;;
+            isc-dhcp-client) echo dhcp-client ;;
+            obfs4proxy) echo obfs4 ;;
+            # Not packaged in Fedora (Fedora package index: tor and obfs4 found, snowflake and
+            # lyrebird not), so they are reported as skipped instead of failing the dnf call.
+            snowflake-client|lyrebird) ;;
+            iptables) echo iptables-nft ;;
+            conntrack) echo conntrack-tools ;;
+            # Fedora's iptables-nft provides both; the -legacy packages are the alternative.
+            arptables|ebtables) echo iptables-nft ;;
+            iproute2) echo iproute ;;
+            iputils-ping) echo iputils ;;
+            auditd) echo audit ;;
+            libpam-pwquality) echo libpwquality ;;
+            libpam-google-authenticator) echo google-authenticator ;;
+            libcap2-bin) echo libcap ;;
+            cron) echo cronie ;;
+            dnsutils|bind9-dnsutils) echo bind-utils ;;
+            resolvconf) echo openresolv ;;
+            build-essential) echo gcc gcc-c++ make ;;
+            libxcb1-dev|libxcb-xkb-dev) echo libxcb-devel ;;
+            rng-tools-debian) echo rng-tools ;;
+            lm-sensors) echo lm_sensors ;;
+            fonts-dejavu) echo dejavu-sans-fonts dejavu-sans-mono-fonts dejavu-serif-fonts ;;
+            fonts-noto-core) echo google-noto-sans-fonts ;;
+            fonts-noto-color-emoji) echo google-noto-color-emoji-fonts ;;
+            fonts-liberation|fonts-liberation2) echo liberation-fonts ;;
+            conky-all) echo conky ;;
+            x11-utils) echo xdpyinfo xprop xwininfo ;;
+            pipewire-pulse) echo pipewire-pulseaudio ;;
+            libnotify-bin) echo libnotify ;;
+            network-manager) echo NetworkManager ;;
+            xfce4-clipman) echo xfce4-clipman-plugin ;;
+            libwebkit2gtk-4.1-0) echo webkit2gtk4.1 ;;
+            libayatana-appindicator3-1) echo libayatana-appindicator-gtk3 ;;
+            libgstreamer1.0-0) echo gstreamer1 ;;
+            libgstreamer-plugins-base1.0-0|libgstreamer-gl1.0-0|gstreamer1.0-plugins-base|gstreamer1.0-gl) echo gstreamer1-plugins-base ;;
+            libpng-dev) echo libpng-devel ;;
+            libsodium-dev) echo libsodium-devel ;;
+            libevdev-dev) echo libevdev-devel ;;
+            libevdev2) echo libevdev ;;
+            pkgconf) echo pkgconf-pkg-config ;;
+            grub-common|grub2-common|grub-pc) echo grub2-tools ;;
+            dracut-core) echo dracut ;;
+            # Debian-only, or not in Fedora's official repositories:
+            xkcdpass|microsocks|\
+            tor-geoipdb|apt-transport-tor|shadowsocks-libev|apparmor|apparmor-utils|apparmor-profiles|\
+            cryptsetup-initramfs|cryptsetup-nuke-password|unattended-upgrades|debsums|secure-delete|\
+            ttf-mscorefonts-installer|shadowsocks-v2ray-plugin|v2ray|\
+            initramfs-tools|ram-wipe|kloak) ;;
+            *) echo "$deb" ;;
+        esac
+        ;;
+    *)
+        echo "$deb"
+        ;;
+    esac
+}
+
+# Installed, or satisfied by an installed provider (pacman -T and rpm --whatprovides
+# both answer the dependency question rather than the exact-name one, so iptables-nft
+# satisfies "iptables" and dhcpcd does not pretend to be dhclient).
+kodachi_native_pkg_present() {
+    case "$KODACHI_PKG_FAMILY" in
+        pacman) pacman -T "$1" >/dev/null 2>&1 ;;
+        dnf) rpm -q --whatprovides "$1" >/dev/null 2>&1 ;;
+        *) return 1 ;;
+    esac
+}
+
+# check_package for a DEBIAN name on pacman/dnf: true only when every native name it
+# translates to is present. A name the distribution does not package is never present.
+kodachi_native_debian_pkg_present() {
+    local native n
+    native="$(kodachi_native_pkg_names "$1")"
+    [[ -n "$native" ]] || return 1
+    for n in $native; do
+        kodachi_native_pkg_present "$n" || return 1
+    done
+    return 0
+}
+
+# The group the generated sudoers rules are written for. apt: always "sudo", unchanged.
+# pacman/dnf: the admin group the installing user is actually in, wheel first (the
+# default on Arch, Manjaro, EndeavourOS and Fedora), else sudo, else whichever exists.
+# kodachi-binary-install.sh carries the SAME predicate under the same name for its five
+# host-exposure rules, so the two installers never write different groups for one user.
+kodachi_sudo_admin_group() {
+    local user="${1:-}" groups_of=""
+    if [[ "$KODACHI_PKG_FAMILY" == "apt" ]]; then
+        echo sudo
+        return 0
+    fi
+    [[ -n "$user" ]] && groups_of=" $(id -nG "$user" 2>/dev/null) "
+    if [[ "$groups_of" == *" wheel "* ]]; then
+        echo wheel
+    elif [[ "$groups_of" == *" sudo "* ]]; then
+        echo sudo
+    elif getent group wheel >/dev/null 2>&1; then
+        echo wheel
+    else
+        echo sudo
+    fi
+}
+
+# kodachi_optional_component <installer function> [args]
+# The mode blocks below call the optional component installers (proxies, kloak, GRUB
+# tools, Pi-hole) as bare commands, so under `set -e` one that returns 1 ENDED THE RUN.
+# Several return 1 by design when Kodachi's signed apt package is the only verified
+# source and the unpinned upstream installer is opt-in (install_pihole: "the packaged
+# path (kodachi-pihole) failed"; install_xray: "the packaged path (kodachi-xray) and the
+# offline cache both failed"). On any machine without the Kodachi apt repository, which
+# is every machine on the portable route, that killed the installer half way.
+# With the published script in a debian:13 container the run ended with
+# rc 1 after 907 s at install_pihole, so Security, Advanced, Monitoring, GUI, every proxy
+# tool, the service cleanup, the global binary deployment and the post-install sudoers
+# pass never ran on plain Debian either; archlinux:latest died the same way at
+# install_xray once the apt calls were fixed.
+#
+# Now a failed optional component is reported, listed again in the closing summary, and
+# the run continues. Two properties are kept on purpose:
+#   1. Inside a live-build chroot (the ISO build) the call is EXACTLY the old bare call,
+#      so a component missing from the offline cache still fails the ISO build loudly.
+#   2. The component runs in a subshell with the caller's errexit setting, so `set -e`
+#      still applies INSIDE it exactly as before. A plain `"$@" || rc=$?` would switch
+#      errexit off for the whole function body, which is a different program.
+# The two summary accumulators the component may extend are handed back through a file.
+kodachi_optional_component() {
+    if [[ "$KODACHI_PKG_FAMILY" == "apt" ]] && is_chroot_environment; then
+        "$@"
+        return
+    fi
+    local rc=0 had_errexit=0 acc
+    [[ $- == *e* ]] && had_errexit=1
+    # No predictable fallback name: this runs as root, and a fixed /tmp path could be a
+    # planted symlink. Without mktemp the summary simply misses this component's additions.
+    acc="$(mktemp /tmp/kodachi-optional-XXXXXX 2>/dev/null || true)"
+    set +e
+    (
+        [[ -n "$acc" ]] && trap 'printf "%s\n%s\n" "${KODACHI_NATIVE_NOT_PACKAGED:-}" "${KODACHI_NATIVE_AUR_HINTS:-}" > "$acc"' EXIT
+        [[ $had_errexit -eq 1 ]] && set -e
+        "$@"
+    )
+    rc=$?
+    [[ $had_errexit -eq 1 ]] && set -e
+    if [[ -n "$acc" && -s "$acc" ]]; then
+        { IFS= read -r KODACHI_NATIVE_NOT_PACKAGED; IFS= read -r KODACHI_NATIVE_AUR_HINTS; } < "$acc" || true
+    fi
+    [[ -n "$acc" ]] && rm -f "$acc"
+    if [[ $rc -ne 0 ]]; then
+        # "did not complete", not "was not installed": a component can install and then fail
+        # a later step (kloak compiled and installed, then its service setup failed).
+        print_warning "${1#install_} did not complete (exit $rc); continuing without it"
+        KODACHI_SKIPPED_COMPONENTS="${KODACHI_SKIPPED_COMPONENTS:-}${KODACHI_SKIPPED_COMPONENTS:+ }${1#install_}"
+    fi
+    return 0
+}
+
+# The pacman/dnf command line a user can run by hand for a list of Debian names.
+kodachi_native_manual_command() {
+    local deb n names=""
+    for deb in $1; do
+        for n in $(kodachi_native_pkg_names "$deb"); do
+            [[ " $names " == *" $n "* ]] || names="$names $n"
+        done
+    done
+    case "$KODACHI_PKG_FAMILY" in
+        pacman) echo "sudo pacman -S --needed$names" ;;
+        dnf) echo "sudo dnf install$names" ;;
+    esac
+}
+
+# Install Debian-named packages natively; true when every one is present afterwards.
+kodachi_native_install_debian_pkgs() {
+    local p
+    install_packages_native "$*" "Fallback"
+    for p in "$@"; do
+        kodachi_native_debian_pkg_present "$p" || return 1
+    done
+    return 0
+}
+
+# Offered by a configured repository (the counterpart of apt-cache policy's Candidate).
+kodachi_native_pkg_available() {
+    case "$KODACHI_PKG_FAMILY" in
+        pacman) pacman -Si "$1" >/dev/null 2>&1 || pacman -Sp --print-format '%n' "$1" >/dev/null 2>&1 ;;
+        # Not `| grep -q .`: under pipefail grep's early exit can SIGPIPE dnf (141) and a
+        # package that exists would be reported unavailable.
+        dnf) [ -n "$(dnf -q repoquery --whatprovides "$1" 2>/dev/null)" ] ;;
+        *) return 1 ;;
+    esac
+}
+
+# One non-interactive transaction. --needed keeps pacman from reinstalling what is
+# already there. Neither manager is ever told to remove a conflicting package: a
+# conflict fails the transaction, and install_packages_native then retries one name
+# at a time so a single conflict cannot block the rest of a category.
+kodachi_native_install() {
+    case "$KODACHI_PKG_FAMILY" in
+        pacman) timeout 1200 pacman -S --needed --noconfirm "$@" < /dev/null ;;
+        dnf) timeout 1200 dnf install -y "$@" < /dev/null ;;
+        *) return 1 ;;
+    esac
+}
+
+# kodachi_native_run_logged <lines-on-success> <lines-on-failure> <command...>
+# Runs one package-manager command and shows only the end of its output, through a
+# private mktemp file. Without mktemp it shows the whole output: this runs as root, so
+# it never falls back to a predictable /tmp name a planted symlink could redirect.
+kodachi_native_run_logged() {
+    local ok_lines="$1" fail_lines="$2" log rc=0
+    shift 2
+    log="$(mktemp /tmp/kodachi-native-XXXXXX.log 2>/dev/null || true)"
+    if [[ -z "$log" ]]; then
+        "$@" || rc=$?
+        return "$rc"
+    fi
+    "$@" > "$log" 2>&1 || rc=$?
+    if [[ $rc -eq 0 ]]; then tail -n "$ok_lines" "$log"; else tail -n "$fail_lines" "$log"; fi
+    rm -f "$log"
+    return "$rc"
+}
+
+# Wait for another pacman or dnf to finish instead of failing a transaction on its lock.
+kodachi_native_wait_for_lock() {
+    local waited=0
+    case "$KODACHI_PKG_FAMILY" in
+        pacman)
+            while [[ -e /var/lib/pacman/db.lck ]] && (( waited < 300 )); do
+                if ! pgrep -x pacman >/dev/null 2>&1; then
+                    print_warning "/var/lib/pacman/db.lck exists but no pacman is running."
+                    print_info "If no package manager is open, remove it with: sudo rm /var/lib/pacman/db.lck"
+                    return 1
+                fi
+                (( waited % 10 == 0 )) && echo "Waiting for another pacman to finish..."
+                sleep 2; waited=$((waited + 2))
+            done
+            ;;
+        dnf)
+            while pgrep -x dnf >/dev/null 2>&1 || pgrep -x dnf5 >/dev/null 2>&1; do
+                (( waited >= 300 )) && break
+                (( waited % 10 == 0 )) && echo "Waiting for another dnf to finish..."
+                sleep 2; waited=$((waited + 2))
+            done
+            ;;
+    esac
+    return 0
+}
+
+# dpkg-style architecture name on a system without dpkg (GitHub release assets use them).
+kodachi_uname_deb_arch() {
+    case "$(uname -m 2>/dev/null)" in
+        x86_64|amd64) echo amd64 ;;
+        aarch64|arm64) echo arm64 ;;
+        armv7l|armv7*|armhf) echo armhf ;;
+        i?86) echo i386 ;;
+        *) echo amd64 ;;
+    esac
+}
+
+# The native counterpart of install_packages: same per-package report, same rule that a
+# package the repositories do not offer is skipped with a warning rather than failing
+# the category, and the same final "Failed to install" list.
+install_packages_native() {
+    local packages="$1"
+    local category="$2"
+    local deb native n missing
+    local to_install="" unavailable="" failed_list=""
+
+    print_step "Installing $category packages with $KODACHI_PKG_LABEL..."
+    kodachi_native_wait_for_lock || true
+
+    for deb in $packages; do
+        if [[ "$deb" == "dnsutils" || "$deb" == "bind9-dnsutils" ]] && check_dns_tools; then
+            echo -e "  ${GREEN}✓${NC} $deb - already installed (DNS tools available)"
+            continue
+        fi
+        native="$(kodachi_native_pkg_names "$deb")"
+        if [[ -z "$native" ]]; then
+            case "$deb" in
+                tor-geoipdb|apt-transport-tor|cryptsetup-initramfs|cryptsetup-nuke-password|\
+                unattended-upgrades|debsums|initramfs-tools|ttf-mscorefonts-installer)
+                    echo -e "  ${BLUE}-${NC} $deb - Debian-only, not needed on $KODACHI_PKG_LABEL (skipped)" ;;
+                *)
+                    # AUR names checked against aur.archlinux.org/rpc. This
+                    # script never builds from the AUR itself: that would run third-party
+                    # PKGBUILDs as root. The user can, with their own AUR helper.
+                    local aur=""
+                    if [[ "$KODACHI_PKG_FAMILY" == "pacman" ]]; then
+                        case "$deb" in
+                            obfs4proxy|redsocks|aide|chkrootkit|nwipe|ccze) aur="$deb" ;;
+                            snowflake-client) aur="snowflake-pt-client" ;;
+                            lyrebird) aur="lyrebird-proxy" ;;
+                            ntpsec|ntpsec-ntpdate) aur="ntpsec" ;;
+                            kloak) aur="kloak-git" ;;
+                        esac
+                    fi
+                    if [[ -n "$aur" ]]; then
+                        echo -e "  ${BLUE}-${NC} $deb - not in Arch's official repositories (skipped; AUR package: $aur)"
+                        KODACHI_NATIVE_AUR_HINTS="${KODACHI_NATIVE_AUR_HINTS:-}${KODACHI_NATIVE_AUR_HINTS:+ }$aur"
+                    else
+                        echo -e "  ${BLUE}-${NC} $deb - not in the $KODACHI_PKG_LABEL repositories (skipped)"
+                    fi
+                    # Collected for the closing summary, which the downloads page promises.
+                    KODACHI_NATIVE_NOT_PACKAGED="${KODACHI_NATIVE_NOT_PACKAGED:-}${KODACHI_NATIVE_NOT_PACKAGED:+ }$deb"
+                    ;;
+            esac
+            continue
+        fi
+        missing=""
+        for n in $native; do
+            kodachi_native_pkg_present "$n" || missing="$missing $n"
+        done
+        if [[ -z "$missing" ]]; then
+            echo -e "  ${GREEN}✓${NC} $deb - already installed ($native)"
+            continue
+        fi
+        for n in $missing; do
+            if kodachi_native_pkg_available "$n"; then
+                [[ " $to_install " == *" $n "* ]] || to_install="$to_install $n"
+                echo -e "  ${YELLOW}→${NC} $deb - will install $n"
+            else
+                unavailable="$unavailable $n"
+                echo -e "  ${YELLOW}⚠${NC} $deb - $n is not in the configured repositories (skipped)"
+                KODACHI_NATIVE_NOT_PACKAGED="${KODACHI_NATIVE_NOT_PACKAGED:-}${KODACHI_NATIVE_NOT_PACKAGED:+ }$n"
+            fi
+        done
+    done
+
+    if [[ -n "$unavailable" ]]; then
+        print_warning "Unavailable packages skipped:$unavailable"
+    fi
+    if [[ -z "$to_install" ]]; then
+        print_success "All available $category packages are already installed"
+        echo ""
+        return 0
+    fi
+
+    echo "Installing missing packages..."
+    print_verbose "Native packages to install:$to_install"
+    local log rc=0
+    # No predictable fallback name (this runs as root): without mktemp the package
+    # manager's output is shown directly instead of being trimmed.
+    log="$(mktemp /tmp/kodachi-native-install-XXXXXX.log 2>/dev/null || true)"
+    # shellcheck disable=SC2086
+    if [[ -z "$log" ]]; then
+        if kodachi_native_install $to_install; then rc=0; else rc=$?; fi
+    elif kodachi_native_install $to_install > "$log" 2>&1; then
+        rc=0
+    else
+        rc=$?
+    fi
+    if [[ -n "$log" ]]; then
+        if [[ "$VERBOSE_MODE" == "true" ]]; then cat "$log"; else tail -10 "$log"; fi
+    fi
+
+    if [[ $rc -ne 0 ]]; then
+        print_warning "The $category transaction failed (exit $rc); installing one package at a time"
+        for n in $to_install; do
+            kodachi_native_pkg_present "$n" && continue
+            if [[ -z "$log" ]]; then
+                kodachi_native_install "$n" && echo -e "  ${GREEN}✓${NC} $n - installed"
+            elif kodachi_native_install "$n" > "$log" 2>&1; then
+                echo -e "  ${GREEN}✓${NC} $n - installed"
+            else
+                tail -3 "$log"
+            fi
+        done
+    fi
+    [[ -n "$log" ]] && rm -f "$log"
+
+    for n in $to_install; do
+        if kodachi_native_pkg_present "$n"; then
+            echo -e "  ${GREEN}✓${NC} $n - installed successfully"
+        else
+            echo -e "  ${RED}✗${NC} $n - failed to install"
+            failed_list="$failed_list $n"
+        fi
+    done
+    if [[ -n "$failed_list" ]]; then
+        print_warning "Failed to install:$failed_list"
+    fi
+    echo ""
+    return 0
+}
+
+# A shared world-writable directory (/tmp, /var/tmp, /dev/shm, anything under
+# them, or any other o+w directory) is never a home or a project root: root runs
+# binaries from "<base>/dashboard/hooks/" and writes user units under
+# "<base>/.config/", so any local user could plant those files first. With a
+# second argument (the account the directory is for), a directory owned by
+# neither root nor that account is refused too: /tmp/x, another user's 755
+# directory, passed the older check as a project root.
+is_shared_world_writable_dir() {
+    local dir="${1:-}"
+    local owner_for="${2:-}"
+    local mode=""
+    local real=""
+    local uid=""
+    local want=""
+
+    [[ -n "$dir" ]] || return 1
+    # Trailing slashes name the same directory.
+    while [[ "$dir" == */ ]] && [[ "$dir" != "/" ]]; do
+        dir="${dir%/}"
+    done
+    case "$dir" in
+        /tmp|/var/tmp|/dev/shm|/tmp/*|/var/tmp/*|/dev/shm/*) return 0 ;;
+    esac
+    # The same through a symlink or "..": judge where the path really leads.
+    real="$(readlink -f -- "$dir" 2>/dev/null || true)"
+    case "$real" in
+        /tmp|/var/tmp|/dev/shm|/tmp/*|/var/tmp/*|/dev/shm/*) return 0 ;;
+    esac
+    # Any other world-writable directory, or a symlink to one, is just as shared.
+    if [[ -d "$dir" ]]; then
+        mode="$(stat -Lc '%a' -- "$dir" 2>/dev/null || true)"
+        if [[ "$mode" =~ ^[0-7]+$ ]] && (( (8#$mode & 2) != 0 )); then
+            return 0
+        fi
+        if [[ -n "$owner_for" ]]; then
+            uid="$(stat -Lc '%u' -- "$dir" 2>/dev/null || true)"
+            want="$(id -u -- "$owner_for" 2>/dev/null || true)"
+            if [[ "$uid" != "0" ]] && { [[ -z "$want" ]] || [[ "$uid" != "$want" ]]; }; then
+                return 0
+            fi
+        fi
+    fi
+    return 1
+}
+
 # Script/runtime path helpers (avoid hardcoded user-home assumptions)
 SCRIPT_SOURCE="${BASH_SOURCE[0]:-}"
 if [[ -n "$SCRIPT_SOURCE" ]] && [[ -e "$SCRIPT_SOURCE" ]]; then
@@ -145,6 +676,11 @@ else
     SCRIPT_DIR="$(pwd)"
 fi
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." 2>/dev/null && pwd || true)"
+# A copy saved as /tmp/<dir>/kodachi-deps-install.sh would make /tmp the project
+# root, and root runs "$PROJECT_ROOT/dashboard/hooks/dns-switch". Drop it.
+if [[ -n "$PROJECT_ROOT" ]] && is_shared_world_writable_dir "$PROJECT_ROOT" "${SUDO_USER:-$(id -un 2>/dev/null)}"; then
+    PROJECT_ROOT=""
+fi
 
 resolve_kodachi_public_version() {
     local helper=""
@@ -178,18 +714,24 @@ resolve_user_home() {
         home="${HOME:-}"
     fi
 
-    if [[ -z "$home" ]] || [[ ! -d "$home" ]]; then
+    if [[ -z "$home" ]] || [[ ! -d "$home" ]] || is_shared_world_writable_dir "$home" "$user"; then
         local base=""
         for base in /home /Users /var/home; do
-            if [[ -n "$user" ]] && [[ -d "$base/$user" ]]; then
+            if [[ -n "$user" ]] && [[ -d "$base/$user" ]] \
+               && ! is_shared_world_writable_dir "$base/$user" "$user"; then
                 home="$base/$user"
                 break
             fi
         done
     fi
 
-    if [[ -z "$home" ]]; then
-        home="/tmp"
+    # No real home: answer an empty string, never /tmp. A /tmp answer let any
+    # local user plant /tmp/dashboard/hooks/dns-switch for root to run, and
+    # callers wrote .config/systemd/user and .config/autostart under it. Every
+    # caller skips its per-user step on an empty answer. Status stays 0 so a
+    # "home=$(resolve_user_home u)" assignment cannot trip set -e.
+    if [[ -n "$home" ]] && is_shared_world_writable_dir "$home" "$user"; then
+        home=""
     fi
 
     echo "$home"
@@ -278,8 +820,11 @@ XML
 }
 
 list_system_user_homes() {
-    getent passwd | awk -F: '{print $6}' | while IFS= read -r home; do
+    getent passwd | awk -F: '{print $1 ":" $6}' | while IFS=: read -r account home; do
         [[ -n "$home" && -d "$home" ]] || continue
+        # An account whose home is /tmp (or any o+w dir, or a dir that account
+        # does not own) is not a place root may search for hooks to run.
+        is_shared_world_writable_dir "$home" "$account" && continue
         printf '%s\n' "$home"
     done
 }
@@ -458,7 +1003,7 @@ dns_build_chroot_environment() {
 }
 
 # Returns 0 (true) if systemd-resolved is masked (kodachi DNSCrypt-only arch),
-# 1 (false) otherwise. audit 2026-05-05: Kodachi installs ship with
+# 1 (false) otherwise. Kodachi installs ship with
 # systemd-resolved masked via the install hook, so any function that writes
 # /etc/systemd/resolved.conf or restarts the service should short-circuit
 # and use DNSCrypt directly via /etc/resolv.conf -> 127.0.0.1.
@@ -473,7 +1018,7 @@ systemd_resolved_is_masked() {
 # Used as the DNSCrypt-only-architecture replacement for the legacy
 # systemd-resolved stub-resolv.conf symlink path.
 point_resolv_conf_to_dnscrypt() {
-    # Round 11i (Hunter, 2026-10-04): a resolv.conf that dns-switch wrote is the user's DNS choice (it carries
+    # A resolv.conf that dns-switch wrote is the user's DNS choice (it carries
     # dns-switch's own header and, usually, its immutable lock). Every upgrade used to run this rewrite through
     # kodachi-system-setup.sh, which removed the lock, replaced the file, and left dns-switch reporting Kodachi's
     # own DNS as "Non-Kodachi". Leave such a file, and its lock, exactly as dns-switch left it.
@@ -550,7 +1095,7 @@ write_kodachi_resolved_profile() {
     local profile="${1:-primary}"
     local dns_owner="${2:-systemd-resolved}"
 
-    # audit 2026-05-05 (Weyland-Yutani installed bundle): on Kodachi proper,
+    # On Kodachi proper,
     # systemd-resolved is masked. Writing /etc/systemd/resolved.conf is a
     # no-op (the service can't read it) and leaves stale config that
     # confuses dns-switch status output. Skip the write entirely and let
@@ -622,7 +1167,7 @@ run_dns_switch_command() {
     # BOUND THE CALL. This runs from the kodachi-hooks-core postinst, where
     # systemd-resolved is often still starting, so dns-switch probes resolvers
     # that cannot answer yet and logs "none of the test domains resolved via
-    # resolvectl". Measured 2026-07-30 on a fresh Debian 13 apt install: the
+    # resolvectl". On a fresh Debian 13 apt install the
     # unbounded call sat for ~4 minutes and was the single largest contributor
     # to install wall-clock. There was no timeout at all before this.
     #
@@ -630,14 +1175,6 @@ run_dns_switch_command() {
     # (or the built-in list), and AutoShield/boot re-applies encrypted DNS later.
     # So capping it trades a slow best-effort attempt for a fast one, and the
     # timeout is only reached when DNS is not yet answering anyway.
-    #
-    # PROVENANCE, 2026-09-04: this block existed ONLY in the GENERATED
-    # kodachi-system-setup.sh and never in this file, i.e. somebody hand-edited the
-    # generated library, which its own header forbids. `dns_switch_timeout` was
-    # present 2x there and 0x here. The next person to follow that header's own
-    # instruction and re-run installers/extract-system-setup.py would have silently
-    # DELETED this hardening. Moving it to the real source is what makes the
-    # generator's "parity by construction" claim true again.
     local dns_switch_timeout="${KODACHI_DNS_SWITCH_TIMEOUT:-45}"
     local timeout_bin=""
     command -v timeout >/dev/null 2>&1 && timeout_bin="timeout ${dns_switch_timeout}"
@@ -667,7 +1204,7 @@ run_dns_switch_command() {
 apply_fallback_dns() {
     print_step "Applying FALLBACK DNS fix..."
 
-    # audit 2026-05-05: on Kodachi (DNSCrypt-only, systemd-resolved masked),
+    # On Kodachi (DNSCrypt-only, systemd-resolved masked),
     # there's nothing to restart and the resolved runtime files don't apply.
     # Point /etc/resolv.conf directly at DNSCrypt-proxy and we're done.
     if systemd_resolved_is_masked; then
@@ -742,14 +1279,31 @@ find_dns_switch_binary() {
         real_user_home="$HOME"
     fi
 
-    possible_locations=(
-        "$PROJECT_ROOT/dashboard/hooks/dns-switch"
-        "$real_user_home/dashboard/hooks/dns-switch"
-        "$real_user_home/Desktop/dashboard/hooks/dns-switch"
-        "$real_user_home/k900/dashboard/hooks/dns-switch"
-        "$HOME/dashboard/hooks/dns-switch"
-        "$HOME/Desktop/dashboard/hooks/dns-switch"
-        "$HOME/k900/dashboard/hooks/dns-switch"
+    # Root runs whatever this finds, so a missing or shared (/tmp) home adds no
+    # candidates at all, never "/dashboard/..." or "/tmp/dashboard/...". The
+    # note goes to stderr: callers capture stdout as the binary path.
+    local home_root=""
+    local home_roots=()
+    for home_root in "$real_user_home" "${HOME:-}"; do
+        if [[ -z "$home_root" ]] || is_shared_world_writable_dir "$home_root"; then
+            print_warning "No usable home directory, skipping home-relative dns-switch locations" >&2
+            continue
+        fi
+        home_roots+=("$home_root")
+    done
+
+    possible_locations=()
+    if [[ -n "${PROJECT_ROOT:-}" ]]; then
+        possible_locations+=("$PROJECT_ROOT/dashboard/hooks/dns-switch")
+    fi
+    for home_root in "${home_roots[@]}"; do
+        possible_locations+=(
+            "$home_root/dashboard/hooks/dns-switch"
+            "$home_root/Desktop/dashboard/hooks/dns-switch"
+            "$home_root/k900/dashboard/hooks/dns-switch"
+        )
+    done
+    possible_locations+=(
         "/opt/kodachi/dashboard/hooks/dns-switch"
         "/usr/local/bin/dns-switch"
         "/usr/bin/dns-switch"
@@ -867,14 +1421,14 @@ recover_dns_with_fallback_then_random() {
 is_chroot_environment() {
     # Check for live-build indicator files.
     #
-    # CORRECTED 2026-09-07, MEASURED: two of these three signals are DEAD, and the
-    # comment that used to sit here was wrong about why they were included.
+    # Two of these three signals are DEAD. Why each one
+    # is still listed:
     #   /.debian-live-build   NO CREATOR anywhere in this tree. Every occurrence is a
     #                         reader. Same shape as /.live-build-stamp, also dead.
     #   LB_BASE               NOT live-build's variable, which is what the old comment
     #                         claimed. Installed live-build 1:20250505+deb13u1 has
     #                         LB_BASE in 0 of 74 files under /usr/lib/live/, against
-    #                         LB_DISTRIBUTION in 9 as a positive control. Nothing in
+    #                         LB_DISTRIBUTION in 9. Nothing in
     #                         this tree exports it either; all ~14 hits are readers.
     #   /tmp/live-build-chroot  THE ONLY WORKING SIGNAL. Created by
     #                         hooks/live/0000-noninteractive-environment.hook.chroot:53
@@ -934,6 +1488,38 @@ is_chroot_environment() {
     return 1
 }
 
+# ---- kodachi_remask_tor_default (tor-mask repair) ----
+# Kodachi keeps Debian's tor@default masked (the ISO hook 9999-zzzzz and the installer). Before
+# the fix, tor-switch deleted that mask whenever it removed its "default" instance (every torrify), so
+# an installed system that ever torrified starts tor@default beside the pool on every boot. This puts
+# the mask back, under four conditions:
+#   - only on Kodachi OS: <root>/usr/lib/os-release is a real file with ID=kodachi, the same marker
+#     the hooks-core postinst uses for the OS identity refresh. Plain Debian ships ID=debian there and
+#     no Kodachi deb installs that file, so an apt install on plain Debian is never touched;
+#   - only when <root>/etc/systemd/system/tor@default.service is ABSENT (no file, no link of any
+#     kind), so an admin's own unit file or link is never replaced;
+#   - the mask is the link alone, with no `systemctl mask --now`: it takes effect at the next boot,
+#     and nothing using 9050 is cut off in the middle of an upgrade;
+#   - one line says what was done and how to undo it.
+# $1 is a root prefix for tests ("" on a real system). Always returns 0: a repair never fails setup.
+kodachi_remask_tor_default() {
+    local root="${1:-}"
+    local osr="$root/usr/lib/os-release"
+    local unit="$root/etc/systemd/system/tor@default.service"
+    if [[ ! -f "$osr" || -L "$osr" ]] || ! grep -q '^ID=kodachi$' "$osr" 2>/dev/null; then
+        return 0
+    fi
+    if [[ -e "$unit" || -L "$unit" ]]; then
+        return 0
+    fi
+    if mkdir -p "$root/etc/systemd/system" 2>/dev/null && ln -s /dev/null "$unit" 2>/dev/null; then
+        echo "kodachi: the system Tor service (tor@default) was re-enabled by an earlier version; it is switched off again from the next start. Undo: systemctl unmask tor@default"
+    else
+        echo "kodachi: WARNING could not switch the system Tor service (tor@default) off again" >&2
+    fi
+    return 0
+}
+
 ensure_dns_stable_after_change() {
     local operation="${1:-DNS change}"
 
@@ -942,7 +1528,7 @@ ensure_dns_stable_after_change() {
     # live-build gives the chroot a deliberately STATIC /etc/resolv.conf and this
     # same installer announces it: "Chroot environment detected - keeping static
     # resolv.conf for build". Running the recovery chain there produced five
-    # Kodachi-owned lines in the 2026-09-06 final-release log, including a bare
+    # Kodachi-owned lines in the image build log, including a bare
     # `Error:` from dns-switch, which was RIGHT to refuse: rewriting resolv.conf
     # while the build depends on it is exactly what its guard exists to prevent.
     #
@@ -1154,6 +1740,33 @@ PORTSCAN_HELPER_EOF
 }
 
 # Function to configure sudoers for Kodachi binaries (NOPASSWD access)
+# PURE. Whether the sudo that printed this first line of `sudo -V` reads a ^regex$ in a rule, which sudo gained in
+# 1.9.10. sudo-rs, an empty line and anything else unknown answer no: a rule it cannot read must never reach it.
+sudo_version_reads_regex() {
+    local first_line="$1" version major minor patch
+    [[ "$first_line" == "Sudo version "* ]] || return 1
+    version="${first_line#Sudo version }"
+    version="${version%%[!0-9.]*}"
+    IFS=. read -r major minor patch <<< "$version"
+    [[ "$major" =~ ^[0-9]+$ && "$minor" =~ ^[0-9]+$ ]] || return 1
+    [[ "${patch:-0}" =~ ^[0-9]+$ ]] || return 1
+    patch="${patch:-0}"
+    (( major > 1 )) && return 0
+    (( major == 1 && minor > 9 )) && return 0
+    (( major == 1 && minor == 9 && patch >= 10 )) && return 0
+    return 1
+}
+
+# Leave out every rule whose arguments are a ^regex$. The tool then asks for a password, which is safe, while a
+# rule the local sudo reads wrongly is not. Prints how many went.
+leave_out_regex_sudoers_rows() {
+    local file="$1" before after
+    before=$(grep -c . "$file")
+    sed -i '/NOPASSWD: [^ ]* ^.*\$$/d' "$file"
+    after=$(grep -c . "$file")
+    echo $(( before - after ))
+}
+
 configure_kodachi_sudoers() {
     print_step "Configuring sudoers for Kodachi binaries..."
 
@@ -1178,9 +1791,15 @@ configure_kodachi_sudoers() {
     if [[ -z "$real_user_home" ]]; then
         real_user_home=$(resolve_user_home "$actual_user")
     fi
+    # Hooks found under the home get NOPASSWD grants, so a missing or shared
+    # (/tmp) home is no home at all: search only the system-wide locations.
+    if [[ -z "$real_user_home" ]] || is_shared_world_writable_dir "$real_user_home"; then
+        print_warning "No usable home directory for $actual_user, skipping home-relative dashboard hooks"
+        real_user_home=""
+    fi
 
     print_info "User: $actual_user"
-    print_info "Home: $real_user_home"
+    print_info "Home: ${real_user_home:-none}"
 
     # Find dashboard location (system-wide first, then user-relative)
     local dashboard_dir=""
@@ -1204,21 +1823,35 @@ configure_kodachi_sudoers() {
     # ALSO populated by DISCOVERY: the find loop under this comment adds every
     # executable ELF in the hooks directory. So a binary excluded from the
     # static list is silently re-added the moment it exists on disk, which on a
-    # real installation is always. Commit 9eb6b417 removed kodachi-soc from the
+    # real installation is always. An earlier change removed kodachi-soc from the
     # static list and emitted exact-argv rules, and that hardening never took
     # effect on any machine that actually had kodachi-soc installed: the
     # discovery loop re-granted the blanket rule on the very next line.
     #
-    # Measured on a virgin Debian 13 box, 2026-08-05: with /opt/kodachi absent
+    # On a fresh Debian 13 system with /opt/kodachi absent
     # the generated file had ZERO blanket kodachi-soc grants and the hardening
     # looked correct. After installing the published kodachi-hooks-core deb so
     # that /opt/kodachi/dashboard/hooks/kodachi-soc existed, regenerating with
     # the SAME script produced the blanket grants again at lines 65-66, and
     # `sudo -n kodachi-soc --version` was passwordless root. The bug is only
-    # visible when the binary is present, which is why a fixture or an empty
-    # box cannot catch it.
+    # visible when the binary is present, which is why a sample file or an empty
+    # system cannot catch it.
+    #
+    # oniux and tun2socks: each one runs a program it is told to, oniux as its argument and
+    # tun2socks through its TUN setup options, so a grant on either is passwordless root. Nothing starts them with
+    # sudo: oniux uses unprivileged user namespaces, and routing-switch already runs tun2socks as root.
+    # kodachi-dashboard: a root GUI hands its user a file dialog and a terminal, and nothing starts it through sudo.
+    # conky-status, kodachi-session-helper, kodachi-soc-notifier: nothing shipped starts them through sudo, and the
+    # discovery loop below would grant any of them with any argument on an install. The ISO's own file has never held them.
     local blanket_grant_denied=(
         "kodachi-soc"
+        "kodachi-dashboard"
+        "conky-status"
+        "kodachi-session-helper"
+        "kodachi-soc-notifier"
+        "oniux"
+        "tun2socks-linux-amd64"
+        "tun2socks-linux-arm64"
     )
 
     # Get list of all executable binaries in hooks folder
@@ -1258,20 +1891,11 @@ configure_kodachi_sudoers() {
         "permission-guard"
         "logs-hook"
         "deps-checker"
-        "conky-status"
-        "oniux"
-        "kodachi-dashboard"
         # [AUTOSHIELD-RETIRED 2026-06-01] standalone GUI app merged into dashboard tab, no longer shipped
         # "kodachi-autoshield"
         "global-launcher"
         "workflow-manager"
         "online-info-switch"
-        # tun2socks carries its architecture in its file name, so list the one
-        # this machine installs. The literal here was the amd64 name, which on an
-        # arm64 system is a NOPASSWD grant on a path that does not exist, while
-        # the binary it actually installs has no rule at all. On amd64 the
-        # substitution yields exactly the former literal.
-        "tun2socks-linux-$(dpkg --print-architecture 2>/dev/null || echo amd64)"
         # AI system binaries
         "ai-cmd"
         "ai-trainer"
@@ -1281,7 +1905,7 @@ configure_kodachi_sudoers() {
         "ai-scheduler"
         "ai-discovery"
         "ai-gateway"
-        # [CLAW-ARCHIVED 2026-05-18] autonomous AI assistants retired (moved to dashboard/hooks/rust-archive)
+        # [CLAW-ARCHIVED 2026-05-18] autonomous AI assistants retired (archived)
         # "kodachi-claw"
         # "zeroclaw"
         # "zeroclaw-desktop"
@@ -1297,10 +1921,10 @@ configure_kodachi_sudoers() {
         # /etc/sudoers.d/kodachi-host-exposure rules exist to withhold. Those narrow
         # rules bought nothing while this line stood.
         #
-        # WHY THIS IS SAFE, stated accurately. An earlier version of this comment
-        # claimed kodachi-soc "is not reachable through the generic command
-        # dispatcher by design" and cited commandsLibrary.ts. Do not restore that
-        # wording: the codebase itself records it as false. commands_services.rs
+        # WHY THIS IS SAFE. kodachi-soc IS reachable through the generic command
+        # dispatcher, so the safety does not come from the dashboard frontend.
+        # The dashboard source records this directly:
+        # commands_services.rs
         # has a live `"kodachi-soc" =>` dispatcher arm that forwards arbitrary
         # full_args, needs_sudo and output_format, and the comment directly above
         # it says the arm "did expose it, with no check at all. The frontend claim
@@ -1314,17 +1938,15 @@ configure_kodachi_sudoers() {
         #      privileged call is soc_snapshot -> `kodachi-soc snapshot [--json*]`
         #      in commands_soc.rs, and islands/soc/index.ts pins outputFormat.
         #   3. commandsLibrary.ts blocks kodachi-soc in the command-library UI, so
-        #      the operator cannot hand-run it from there either.
+        #      the user cannot hand-run it from there either.
         # Point 2 is the load-bearing one and it is a statement about SHIPPED
-        # CALLERS, not about the dispatcher being incapable. If a future lane adds
+        # CALLERS, not about the dispatcher being incapable. If a future change adds
         # a kodachi-soc caller with a new subcommand, it needs its own exact-argv
         # line below or it will fail with "a password is required".
         #
         # `kodachi-soc refresh` needs no rule: snapshot.rs spawns it via
         # `flock --nonblock <lock> [nice ionice] <current_exe> refresh` as a CHILD
         # of the already-root snapshot process, with no sudo of its own.
-        # Session helper
-        "kodachi-session-helper"
     )
 
     # Merge and deduplicate
@@ -1349,7 +1971,7 @@ configure_kodachi_sudoers() {
     done
 
     # Remove duplicates and sort.
-    # mapfile, not IFS + unquoted $(...) (audit 2026-09-03, L08 / SC2207). Setting
+    # mapfile, not IFS + unquoted $(...) (SC2207). Setting
     # IFS to a newline stops WORD splitting but does nothing about GLOB expansion, so a
     # binary whose name contained *, ? or [ would be expanded against the filesystem
     # before it ever reached the sudoers list. No shipped binary name has those
@@ -1363,23 +1985,23 @@ configure_kodachi_sudoers() {
     # Create sudoers.d directory if it doesn't exist
     mkdir -p /etc/sudoers.d
 
-    # AUDIT 2026-05-24: keep only ONE backup of the previous sudoers file
+    # Keep only ONE backup of the previous sudoers file
     # instead of one-per-install (a freshly built live ISO accumulated
     # kodachi-binaries.backup.1779625167 + .1779625248 within minutes).
     # /etc/sudoers.d is sourced by every sudo invocation, so cruft there
     # is mildly security-sensitive and worth pruning.
     #
-    # AUDIT 2026-05-27: during live-build chroot the previous sudoers file
+    # During live-build chroot the previous sudoers file
     # has no value (it is the just-shipped baseline), and the backup file
     # ends up shipped INSIDE the ISO at /etc/sudoers.d/kodachi-binaries.backup.<epoch>
     # which is dead weight in the image. Skip the backup
     # when running inside the build chroot (detected via env vars set by
     # live-build / offline-package shim hook OR absence of a real package
     # manager state file). Always prune stale backups regardless.
-    # CORRECTION, measured 2026-08-05 on Debian 13. An earlier version of the
-    # comment above claimed "sudo loads every file in that dir regardless of
-    # name", and used that to argue the backup doubles the ruleset. That is
-    # FALSE and the reasoning should not be reused. sudo's #includedir SKIPS any
+    # ON DEBIAN 13 THE BACKUP IS NOT PARSED. sudo does NOT load every file in
+    # that dir regardless of name, so the backup does not double the
+    # ruleset.
+    # sudo's #includedir SKIPS any
     # filename containing a dot or ending in '~', exactly like run-parts, so
     # kodachi-binaries.backup.<epoch> is never parsed. Proven two ways on a live
     # box: `visudo -c` listed only the 5 undotted files and not the backup, and
@@ -1389,7 +2011,7 @@ configure_kodachi_sudoers() {
     # keep the image clean, but it is NOT a privilege fix, and a backup left
     # behind is not a live grant.
     local sudoers_file="/etc/sudoers.d/kodachi-binaries"
-    # AUDIT 2026-09-17 (NA-Central-Hub bundle, L19): the backup itself was still
+    # The backup itself was still
     # written INTO /etc/sudoers.d, so every installed system that ran this once
     # carried /etc/sudoers.d/kodachi-binaries.backup.<epoch>. sudo skips dotted
     # names (see the correction above), but a stale grant file sitting in the
@@ -1411,14 +2033,14 @@ configure_kodachi_sudoers() {
         # consults /tmp/live-build-chroot which 0000-noninteractive-environment.hook
         # creates, so it is right in the case where bare ischroot returns 2.
         # Worth stating explicitly because a /proc-based detector has already lied in
-        # this exact chroot before (a 2026-09-01 ledger row records is_chroot_environment
-        # reading not-a-chroot because /proc was the host bind-mount). ischroot is safe
+        # this exact chroot before (is_chroot_environment once read
+        # not-a-chroot because /proc was the host bind-mount). ischroot is safe
         # here for a reason that is not obvious: it reads /proc/1/ROOT, not
         # /proc/1/cmdline, and under that bind-mount the root comparison is what makes
         # it CORRECT rather than what breaks it. Verified in a real chroot: rc=0 inside,
         # rc=1 on the host.
-        # MEASURED 2026-09-07 on the <lab-host> build 11 medium, reported by
-        # a reviewer: it shipped kodachi-binaries.backup.1788758859 anyway,
+        # A <lab-host> image still
+        # shipped a kodachi-binaries.backup.<epoch> file anyway,
         # and a fresh one regenerated on every build.
         #
         # All four signals above are set by the CALLER, and a release ISO no longer
@@ -1436,7 +2058,7 @@ configure_kodachi_sudoers() {
         # tell. Only an explicit 0 counts, because treating "cannot tell" as a chroot
         # would skip the backup on a real user's machine, which is the failure that
         # actually costs something. Same instrument and same reasoning as the chroot
-        # guard in kodachi-apt-presnapshot (e89b4d29a).
+        # guard in kodachi-apt-presnapshot.
         _in_build_chroot=1
     fi
     if [[ -f "$sudoers_file" && "$_in_build_chroot" -eq 0 ]]; then
@@ -1456,6 +2078,13 @@ configure_kodachi_sudoers() {
     # Create the kodachi-binaries sudoers file with ALL binaries for BOTH paths
     # Uses %sudo group instead of specific username so any sudoer gets access
     # (works for both live kodachi user and Calamares-created users after install)
+    # Everything below is written to a staged copy, and only a copy visudo accepts becomes the live file. It used
+    # to be written over the live file and checked afterwards, so one bad line broke sudo for the whole machine until the check.
+    local sudoers_target="$sudoers_file"
+    sudoers_file="$(mktemp "${TMPDIR:-/tmp}/kodachi-sudoers.XXXXXX")" || {
+        print_error "Could not create a staged sudoers file, nothing was changed"
+        return 1
+    }
     cat > "$sudoers_file" << 'HEADER'
 # Kodachi System Binaries - Passwordless Sudo Access
 # This file grants NOPASSWD sudo access to all members of the sudo group
@@ -1567,31 +2196,43 @@ HEADER
 # ============================================================
 # System Power Management (menu options)
 # ============================================================
-%sudo ALL=(ALL) NOPASSWD: /usr/sbin/reboot
-%sudo ALL=(ALL) NOPASSWD: /usr/sbin/shutdown
-%sudo ALL=(ALL) NOPASSWD: /usr/sbin/poweroff
+%sudo ALL=(ALL) NOPASSWD: /usr/sbin/reboot ""
+%sudo ALL=(ALL) NOPASSWD: /usr/sbin/shutdown -h now
+%sudo ALL=(ALL) NOPASSWD: /usr/sbin/shutdown now
 
 # ============================================================
 # Time Synchronization (welcome script)
 # ============================================================
-%sudo ALL=(ALL) NOPASSWD: /usr/bin/ntpdig
-%sudo ALL=(ALL) NOPASSWD: /usr/sbin/ntpdig
-%sudo ALL=(ALL) NOPASSWD: /usr/sbin/ntpdate
-%sudo ALL=(ALL) NOPASSWD: /usr/sbin/ntpd
-%sudo ALL=(ALL) NOPASSWD: /usr/bin/timedatectl
+%sudo ALL=(ALL) NOPASSWD: /usr/bin/ntpdig -S time.cloudflare.com
+%sudo ALL=(ALL) NOPASSWD: /usr/bin/ntpdig -S pool.ntp.org
+%sudo ALL=(ALL) NOPASSWD: /usr/bin/ntpdig -S time.nist.gov
+%sudo ALL=(ALL) NOPASSWD: /usr/sbin/ntpdate pool.ntp.org
+%sudo ALL=(ALL) NOPASSWD: /usr/sbin/ntpdate time.nist.gov
+%sudo ALL=(ALL) NOPASSWD: /usr/sbin/ntpd -gq
+%sudo ALL=(ALL) NOPASSWD: /usr/bin/timedatectl set-ntp true
+%sudo ALL=(ALL) NOPASSWD: /usr/bin/timedatectl ^set-timezone [A-Za-z0-9_+/-]+$
 
 # ============================================================
 # Session Bootstrap Helpers
 # ============================================================
-%sudo ALL=(ALL) NOPASSWD: /usr/local/bin/kodachi-apply-grub-theme
+%sudo ALL=(ALL) NOPASSWD: /usr/local/bin/kodachi-apply-grub-theme ""
+%sudo ALL=(ALL) NOPASSWD: /usr/sbin/iftop ""
+%sudo ALL=(ALL) NOPASSWD: /usr/sbin/nethogs ""
+%sudo ALL=(ALL) NOPASSWD: /usr/bin/du ^-sb /[^ ]*( +[^- ][^ ]*)*$
+%sudo ALL=(ALL) NOPASSWD: /usr/bin/du -h --max-depth\=1 / --exclude\=/proc --exclude\=/sys --exclude\=/dev --exclude\=/run --exclude\=/snap --exclude\=/mnt --exclude\=/media
 %sudo ALL=(ALL) NOPASSWD: /usr/bin/mkdir -p /run/kodachi
 %sudo ALL=(ALL) NOPASSWD: /bin/mkdir -p /run/kodachi
 
 # ============================================================
-# GUI Root Actions (Thunar and Mousepad)
+# GUI Root Actions (Thunar and Mousepad): NO PASSWORDLESS RULE
 # ============================================================
-%sudo ALL=(ALL) NOPASSWD: /usr/bin/thunar
-%sudo ALL=(ALL) NOPASSWD: /usr/bin/mousepad
+# A root Thunar or Mousepad opens a root terminal or rewrites any file in one
+# click, so a NOPASSWD rule for either one was a root shell with no password.
+# Since 2026-11-01 an installed system asks for the password through polkit:
+# thunar-root.sh tries sudo -n first and then pkexec, which uses the
+# org.xfce.thunar and org.xfce.mousepad actions the Debian packages ship. The
+# live session still opens them with no prompt through live-config's own
+# blanket sudo rule, which an installed system does not have.
 
 # ============================================================
 # Oniux Launcher - Kernel Namespace Configuration
@@ -1618,47 +2259,59 @@ HEADER
 # Firewall & Network Status (read-only monitoring)
 # ============================================================
 %sudo ALL=(ALL) NOPASSWD: /usr/sbin/ufw status
-%sudo ALL=(ALL) NOPASSWD: /usr/sbin/ufw status *
+# NO `*` IN THE ARGUMENTS OF ANY RULE BELOW (2026-11-19). sudo matches a rule's
+# arguments as ONE string and `*` matches across spaces, so a rule that read as one
+# fixed command also took further arguments and options the caller never needed,
+# which is more than these read-only and fixed-value rules are meant to allow.
+# A finite argument set is spelled out LITERALLY. An open one (a chain, a table, a
+# port, a host) is a ^regex$ that admits only that shape; sudo reads those from 1.9.10.
+# On an older sudo or on sudo-rs every ^regex$ rule is left out, so those calls ask for
+# a password, and the literal rules beside each pattern keep the calls the product
+# makes today working there.
+%sudo ALL=(ALL) NOPASSWD: /usr/sbin/ufw status verbose
+%sudo ALL=(ALL) NOPASSWD: /usr/sbin/ufw status numbered
+%sudo ALL=(ALL) NOPASSWD: /usr/sbin/ufw status numbered verbose
 %sudo ALL=(ALL) NOPASSWD: /usr/sbin/nft list ruleset
-%sudo ALL=(ALL) NOPASSWD: /usr/sbin/nft list table *
-%sudo ALL=(ALL) NOPASSWD: /usr/sbin/iptables -L *
+%sudo ALL=(ALL) NOPASSWD: /usr/sbin/nft ^list table (ip|ip6|inet|arp|bridge|netdev) [A-Za-z0-9_-]+$
+%sudo ALL=(ALL) NOPASSWD: /usr/sbin/nft list table inet tor
+# iptables and ip6tables READS: one pattern per tool admits only listing tokens (-t
+# with one of the five tables, -L, -S, -n, -v, -x, -w with optional seconds,
+# --line-numbers, and a chain name that cannot start with a dash). No write command
+# (-A -D -F -Z ...) and no option that names a program to run can match it. The literal reads below it are
+# the argv each caller passes today (tor-switch, health-control, dns-switch,
+# ip-fetch, routing-switch, the rofi network menu, the dashboard).
+%sudo ALL=(ALL) NOPASSWD: /usr/sbin/iptables ^(-t (filter|nat|mangle|raw|security)|-[LS]|-[nvx]+|-w( [0-9]+)?|--line-numbers|[A-Za-z_][A-Za-z0-9_.-]*)( (-t (filter|nat|mangle|raw|security)|-[LS]|-[nvx]+|-w( [0-9]+)?|--line-numbers|[A-Za-z_][A-Za-z0-9_.-]*))*$
+%sudo ALL=(ALL) NOPASSWD: /usr/sbin/iptables -L -n -w
+%sudo ALL=(ALL) NOPASSWD: /usr/sbin/iptables -L -n -v -w
+%sudo ALL=(ALL) NOPASSWD: /usr/sbin/iptables -L -n -v
+%sudo ALL=(ALL) NOPASSWD: /usr/sbin/iptables -L -n --line-numbers
+%sudo ALL=(ALL) NOPASSWD: /usr/sbin/iptables -S torrify -t nat -w
+%sudo ALL=(ALL) NOPASSWD: /usr/sbin/iptables -S -t nat -w
+%sudo ALL=(ALL) NOPASSWD: /usr/sbin/iptables -t nat -S -w
+%sudo ALL=(ALL) NOPASSWD: /usr/sbin/iptables -t nat -S POSTROUTING -w
+%sudo ALL=(ALL) NOPASSWD: /usr/sbin/iptables -t nat -L OUTPUT -n
+%sudo ALL=(ALL) NOPASSWD: /usr/sbin/iptables -t nat -L -n -v -w 5
+%sudo ALL=(ALL) NOPASSWD: /usr/sbin/iptables -t nat -L torrify -n -w 5
+%sudo ALL=(ALL) NOPASSWD: /usr/sbin/iptables -t nat -L torrify -n -v -w 5
+%sudo ALL=(ALL) NOPASSWD: /usr/sbin/iptables -t nat -L tor_dns -n -w 5
+%sudo ALL=(ALL) NOPASSWD: /usr/sbin/iptables -t nat -L tor_dns -n -v -w 5
 %sudo ALL=(ALL) NOPASSWD: /usr/sbin/iptables -S
-%sudo ALL=(ALL) NOPASSWD: /usr/sbin/iptables -S *
-# A wildcard in a NON-trailing argument ("-t * -S") is a hard syntax error under
-# sudo-rs, so the table name is enumerated over the only 5 tables iptables has.
-# Trailing wildcards (the final "*") are accepted by both sudo and sudo-rs.
 %sudo ALL=(ALL) NOPASSWD: /usr/sbin/iptables -t filter -S
-%sudo ALL=(ALL) NOPASSWD: /usr/sbin/iptables -t filter -S *
-%sudo ALL=(ALL) NOPASSWD: /usr/sbin/iptables -t filter -L *
 %sudo ALL=(ALL) NOPASSWD: /usr/sbin/iptables -t nat -S
-%sudo ALL=(ALL) NOPASSWD: /usr/sbin/iptables -t nat -S *
-%sudo ALL=(ALL) NOPASSWD: /usr/sbin/iptables -t nat -L *
 %sudo ALL=(ALL) NOPASSWD: /usr/sbin/iptables -t mangle -S
-%sudo ALL=(ALL) NOPASSWD: /usr/sbin/iptables -t mangle -S *
-%sudo ALL=(ALL) NOPASSWD: /usr/sbin/iptables -t mangle -L *
 %sudo ALL=(ALL) NOPASSWD: /usr/sbin/iptables -t raw -S
-%sudo ALL=(ALL) NOPASSWD: /usr/sbin/iptables -t raw -S *
-%sudo ALL=(ALL) NOPASSWD: /usr/sbin/iptables -t raw -L *
 %sudo ALL=(ALL) NOPASSWD: /usr/sbin/iptables -t security -S
-%sudo ALL=(ALL) NOPASSWD: /usr/sbin/iptables -t security -S *
-%sudo ALL=(ALL) NOPASSWD: /usr/sbin/iptables -t security -L *
-%sudo ALL=(ALL) NOPASSWD: /usr/sbin/iptables-save
-%sudo ALL=(ALL) NOPASSWD: /usr/sbin/iptables-save -t *
+%sudo ALL=(ALL) NOPASSWD: /usr/sbin/iptables-save ""
+%sudo ALL=(ALL) NOPASSWD: /usr/sbin/iptables-save ^-t (filter|nat|mangle|raw|security)$
+%sudo ALL=(ALL) NOPASSWD: /usr/sbin/ip6tables ^(-t (filter|nat|mangle|raw|security)|-[LS]|-[nvx]+|-w( [0-9]+)?|--line-numbers|[A-Za-z_][A-Za-z0-9_.-]*)( (-t (filter|nat|mangle|raw|security)|-[LS]|-[nvx]+|-w( [0-9]+)?|--line-numbers|[A-Za-z_][A-Za-z0-9_.-]*))*$
 %sudo ALL=(ALL) NOPASSWD: /usr/sbin/ip6tables -S
-%sudo ALL=(ALL) NOPASSWD: /usr/sbin/ip6tables -S *
-# sudo-rs: table name enumerated (non-trailing wildcard is rejected).
 %sudo ALL=(ALL) NOPASSWD: /usr/sbin/ip6tables -t filter -S
-%sudo ALL=(ALL) NOPASSWD: /usr/sbin/ip6tables -t filter -L *
 %sudo ALL=(ALL) NOPASSWD: /usr/sbin/ip6tables -t nat -S
-%sudo ALL=(ALL) NOPASSWD: /usr/sbin/ip6tables -t nat -L *
 %sudo ALL=(ALL) NOPASSWD: /usr/sbin/ip6tables -t mangle -S
-%sudo ALL=(ALL) NOPASSWD: /usr/sbin/ip6tables -t mangle -L *
 %sudo ALL=(ALL) NOPASSWD: /usr/sbin/ip6tables -t raw -S
-%sudo ALL=(ALL) NOPASSWD: /usr/sbin/ip6tables -t raw -L *
 %sudo ALL=(ALL) NOPASSWD: /usr/sbin/ip6tables -t security -S
-%sudo ALL=(ALL) NOPASSWD: /usr/sbin/ip6tables -t security -L *
-%sudo ALL=(ALL) NOPASSWD: /usr/sbin/ip6tables-save
-%sudo ALL=(ALL) NOPASSWD: /usr/sbin/ip6tables-save -t *
+%sudo ALL=(ALL) NOPASSWD: /usr/sbin/ip6tables-save ""
+%sudo ALL=(ALL) NOPASSWD: /usr/sbin/ip6tables-save ^-t (filter|nat|mangle|raw|security)$
 
 # ============================================================
 # WireGuard and AmneziaWG Status (read-only monitoring)
@@ -1678,8 +2331,8 @@ HEADER
 # uses `Command::new("wg")` with no sudo at all, and already falls back to
 # `ip link show type wireguard` when it is not root.
 #
-# Update 2026-09-01: commit 1442564f4 retired unified-runtime-detector.sh with
-# the other orphan conky producers, so since that date NOTHING that ships
+# unified-runtime-detector.sh has been retired with the other orphan conky
+# producers, so NOTHING that ships now
 # invokes these grants through sudo. The lines stay because they are read-only
 # exact matches; removing them is a separate decision, not taken here.
 #
@@ -1700,10 +2353,14 @@ HEADER
 %sudo ALL=(ALL) NOPASSWD: /usr/sbin/ufw --force enable
 %sudo ALL=(ALL) NOPASSWD: /usr/sbin/ufw disable
 %sudo ALL=(ALL) NOPASSWD: /usr/sbin/ufw --force disable
-%sudo ALL=(ALL) NOPASSWD: /usr/sbin/ufw --force delete *
+# delete takes the rule NUMBER the dashboard read from `ufw status numbered`, nothing else.
+%sudo ALL=(ALL) NOPASSWD: /usr/sbin/ufw ^--force delete [0-9]+$
 %sudo ALL=(ALL) NOPASSWD: /usr/sbin/ufw --force reset
-%sudo ALL=(ALL) NOPASSWD: /usr/sbin/ufw allow *
-%sudo ALL=(ALL) NOPASSWD: /usr/sbin/ufw deny *
+# allow and deny admit only the two forms the dashboard firewall panel builds:
+# `<port>[/<proto>]` (a number, a range lo:hi or a service name) and
+# `from <address> to any port <port> [proto <proto>]`. No other ufw syntax matches.
+%sudo ALL=(ALL) NOPASSWD: /usr/sbin/ufw ^allow ([0-9]+(\:[0-9]+)?(/(tcp|udp))?|[a-z][a-z0-9-]*(/(tcp|udp))?|from ([0-9A-Fa-f./]|\:)+ to any port [0-9]+(\:[0-9]+)?( proto (tcp|udp))?)$
+%sudo ALL=(ALL) NOPASSWD: /usr/sbin/ufw ^deny ([0-9]+(\:[0-9]+)?(/(tcp|udp))?|[a-z][a-z0-9-]*(/(tcp|udp))?|from ([0-9A-Fa-f./]|\:)+ to any port [0-9]+(\:[0-9]+)?( proto (tcp|udp))?)$
 # THREE FORMS health-control ACTUALLY RUNS THAT NOTHING HERE GRANTED.
 # Swept 2026-09-19 by comparing every `sudo -n ufw ...` argv in the Rust sources
 # against this file. block_with_firewall (internet_block.rs:2614, :2635) runs
@@ -1750,7 +2407,9 @@ HEADER
 %sudo ALL=(ALL) NOPASSWD: /usr/bin/ss -tlnp
 %sudo ALL=(ALL) NOPASSWD: /usr/bin/ss -tulnp
 %sudo ALL=(ALL) NOPASSWD: /usr/bin/ss -tuln
-%sudo ALL=(ALL) NOPASSWD: /usr/bin/journalctl
+# journalctl has NO rule here (2026-11-01). The bare rule allowed every argument,
+# and journalctl's pager opens a root shell. The desktop user reads the system
+# journal without sudo through the adm group; vacuuming asks for the password.
 %sudo ALL=(ALL) NOPASSWD: /usr/bin/netstat -tulnp
 %sudo ALL=(ALL) NOPASSWD: /bin/netstat -tulnp
 %sudo ALL=(ALL) NOPASSWD: /usr/sbin/netstat -tulnp
@@ -1766,22 +2425,37 @@ HEADER
 %sudo ALL=(ALL) NOPASSWD: /bin/systemctl reboot
 
 # ============================================================
-# Autostart manager (GUI enable/disable of system units)
-# SECURITY NOTE: intentionally broad (any unit name), the dashboard
-# startup manager discovers units dynamically. Members of %sudo can
-# already run the signed Kodachi root binaries passwordlessly.
+# Autostart manager (GUI enable/disable of system units): NO PASSWORDLESS RULE
 # ============================================================
-%sudo ALL=(ALL) NOPASSWD: /usr/bin/systemctl enable *
-%sudo ALL=(ALL) NOPASSWD: /usr/bin/systemctl disable *
-%sudo ALL=(ALL) NOPASSWD: /bin/systemctl enable *
-%sudo ALL=(ALL) NOPASSWD: /bin/systemctl disable *
+# systemctl enable accepts a unit FILE PATH, so the old enable and disable rules
+# for any argument let a member of %sudo link and enable a unit that runs
+# anything as root, with no password. Since 2026-11-01 the dashboard autostart
+# manager and the rofi service menu run systemctl WITHOUT sudo when sudo -n is
+# refused, and systemd asks for the password through polkit (lxpolkit is the
+# session's agent). The narrow ufw and portmaster rules in this file stay.
 
 # ============================================================
 # Binary (re)install drain, terminate root-owned holders
-# (kodachi-binary-install.sh; lsof already whitelisted above).
+# (kodachi-binary-install.sh), the dashboard's WatchGuard and process-group
+# stops, the dock's group stop and the routing/tor daemons' stops.
+# kill stays without a password (it sends a signal and runs no code), but
+# ONLY in the shape those callers pass: an optional signal (-NAME or -N), an
+# optional --, then one or more pids or negative group ids. Before 2026-11-20
+# the rule had no argument list, which sudo reads as ANY arguments: that took
+# `kill -9 -1` (every process) and `kill 1`. The regex refuses pid 0, 1 and
+# -1. sudoers cannot narrow it to particular processes, so any other pid stays
+# reachable, as before. lsof likewise takes only the two shapes Kodachi runs:
+# `-i -P -n` (dashboard local ports) and `-t -- /path...` (the install drain).
+# On sudo older than 1.9.10 (no regex) these rows are left out. Of the supported
+# systems only Ubuntu 22.04 (sudo 1.9.9) has one, and it runs hooks-core without
+# the dashboard or the dock, so the only caller there is the install drain: a
+# refused `sudo -n kill` leaves the holder running, the drain warns that it may
+# need a restart and the atomic binary replacement goes on (run as root, the
+# drain needs no rule at all).
 # ============================================================
-%sudo ALL=(ALL) NOPASSWD: /usr/bin/kill
-%sudo ALL=(ALL) NOPASSWD: /bin/kill
+%sudo ALL=(ALL) NOPASSWD: /usr/bin/kill ^(-([A-Z][A-Z0-9]*|[0-9]|[1-9][0-9]) )?(-- )?-?([2-9]|[1-9][0-9]+)( -?([2-9]|[1-9][0-9]+))*$
+%sudo ALL=(ALL) NOPASSWD: /bin/kill ^(-([A-Z][A-Z0-9]*|[0-9]|[1-9][0-9]) )?(-- )?-?([2-9]|[1-9][0-9]+)( -?([2-9]|[1-9][0-9]+))*$
+%sudo ALL=(ALL) NOPASSWD: /usr/bin/lsof ^(-i -P -n|-t -- /[^ ]+( /[^ ]+)*)$
 
 # ============================================================
 # Port scans (rofi Network menu), via a fixed-argv helper, never bare nmap.
@@ -1805,38 +2479,41 @@ HEADER
 # wildcard was not: it validates every argument and builds nmap's argv from
 # constants, so no caller-supplied flag ever reaches nmap.
 # ============================================================
-%sudo ALL=(ALL) NOPASSWD: /usr/local/libexec/kodachi/kodachi-portscan *
+# The helper still validates every argument itself; the rule now admits only its three
+# verbs with a host that cannot start with a dash and a numeric port.
+%sudo ALL=(ALL) NOPASSWD: /usr/local/libexec/kodachi/kodachi-portscan ^(fast|full) [A-Za-z0-9]([A-Za-z0-9._-]|\:)*$
+%sudo ALL=(ALL) NOPASSWD: /usr/local/libexec/kodachi/kodachi-portscan ^port [A-Za-z0-9]([A-Za-z0-9._-]|\:)* [0-9]+$
 
-# traceroute keeps its trailing wildcard, deliberately and after review, not by
-# oversight. It is the same SHAPE as the nmap rules above but not the same risk:
-# Debian traceroute has no script engine and no option that writes an arbitrary
-# file, so extra argv buys a caller nothing beyond a traceroute. Revisit if the
-# menu ever needs a traceroute variant that takes a file or command argument.
-%sudo ALL=(ALL) NOPASSWD: /usr/bin/traceroute -m 20 *
-%sudo ALL=(ALL) NOPASSWD: /usr/sbin/traceroute -m 20 *
-%sudo ALL=(ALL) NOPASSWD: /usr/bin/traceroute.db -m 20 *
+# traceroute: the trailing `*` is gone: the menu passes exactly one host after -m 20, so the
+# pattern admits one host token that cannot start with a dash, and no further options.
+%sudo ALL=(ALL) NOPASSWD: /usr/bin/traceroute ^-m 20 [A-Za-z0-9]([A-Za-z0-9._-]|\:)*$
+%sudo ALL=(ALL) NOPASSWD: /usr/sbin/traceroute ^-m 20 [A-Za-z0-9]([A-Za-z0-9._-]|\:)*$
+%sudo ALL=(ALL) NOPASSWD: /usr/bin/traceroute.db ^-m 20 [A-Za-z0-9]([A-Za-z0-9._-]|\:)*$
 
 # ============================================================
 # Docker read-only inspection (rofi Utilities, optional package)
 # ============================================================
 %sudo ALL=(ALL) NOPASSWD: /usr/bin/docker ps
-%sudo ALL=(ALL) NOPASSWD: /usr/bin/docker ps *
+# Only the argv the rofi Utilities menu passes (menu-utilities.sh), literally.
+%sudo ALL=(ALL) NOPASSWD: /usr/bin/docker ps -a
+%sudo ALL=(ALL) NOPASSWD: /usr/bin/docker ps --format {{.Names}}
+%sudo ALL=(ALL) NOPASSWD: /usr/bin/docker ps -a --filter status\=exited --format {{.Names}}
 %sudo ALL=(ALL) NOPASSWD: /usr/bin/docker images
-%sudo ALL=(ALL) NOPASSWD: /usr/bin/docker images *
 
 # ============================================================
 # Panic/Nuke fallback paths (commands_protection.rs / nuke_sequence.rs)
 # ============================================================
 %sudo ALL=(ALL) NOPASSWD: /usr/bin/health-control
-%sudo ALL=(ALL) NOPASSWD: /usr/local/bin/kodachi-nuke-helper
-%sudo ALL=(ALL) NOPASSWD: /opt/kodachi/dashboard/hooks/kodachi-nuke-helper
 
 # End of Kodachi NOPASSWD rules
 EOF
 
     # Dashboard TUI Terminal Tools (System Monitor tab)
     # Only add entries for tools that exist and aren't already in the file
-    local tui_tools=("iftop" "nethogs" "lsof" "du")
+    # iftop, nethogs and du are in the list above, each with the only arguments the dashboard gives it.
+    # lsof joined them on 2026-11-20 (its two argument shapes sit beside the kill rule above); this
+    # loop wrote it with NO argument list, which sudo reads as any arguments, so it adds nothing now.
+    local tui_tools=()
     local tui_added=0
     for tui_bin in "${tui_tools[@]}"; do
         # Find the actual path of the binary
@@ -1855,16 +2532,16 @@ EOF
         print_info "Added NOPASSWD rules for Dashboard TUI tools"
     fi
 
-    # Round 11 B14 (2026-10-03): the dashboard polls Kodachi's status commands through sudo
+    # The dashboard polls Kodachi's status commands through sudo
     # every few seconds, and every call wrote THREE journal lines: the COMMAND audit line plus
     # pam_unix "session opened" and "session closed". In a real user's debug bundle that was
     # 3489 of 9371 journal lines (37%). `!pam_session` for exactly these commands drops the two
-    # session lines and KEEPS the COMMAND line, so every root command stays on record. Measured
-    # on a test VM with sudo 1.9.16p2: an aliased command logged 0 session lines and its
+    # session lines and KEEPS the COMMAND line, so every root command stays on record. With
+    # sudo 1.9.16p2 an aliased command logged 0 session lines and its
     # COMMAND line, an unaliased one still 2. Classic sudo only, like the mail Defaults above:
     # sudo-rs rejects a setting it does not know, and that would fail visudo.
     if ! sudo --version 2>/dev/null | grep -qi 'sudo-rs'; then
-        # READ-ONLY STATUS POLLS ONLY (Hunter review, round 11). The first version aliased every
+        # READ-ONLY STATUS POLLS ONLY. The first version aliased every
         # hook binary, so every privileged Kodachi action (torrify, connect, ...) also skipped its
         # PAM session, pam_limits included. Only the polled status subcommands are listed, at both
         # install paths, bare and with arguments; ip-fetch is read-only throughout.
@@ -1897,14 +2574,36 @@ EOF
         } >> "$sudoers_file"
     fi
 
+    # Every rule above is written for %sudo, the Debian and Ubuntu admin group. Arch and
+    # Fedora have no such group by default: their administrators are in wheel, so on those
+    # systems all ~180 rules matched nobody and the dashboard's passwordless sudo silently
+    # did not exist (in an archlinux container: 179 %sudo rules, 0
+    # %wheel, and the wheel user granted none of them). apt systems keep %sudo unchanged.
+    local sudoers_group
+    sudoers_group="$(kodachi_sudo_admin_group "$actual_user")"
+    if [[ "$sudoers_group" != "sudo" ]]; then
+        sed -i "s/^%sudo /%${sudoers_group} /" "$sudoers_file"
+    fi
+
     # Set correct permissions (0440 = read-only, root:root)
     chmod 0440 "$sudoers_file"
     chown root:root "$sudoers_file"
 
-    # Validate sudoers file syntax
-    if visudo -c -f "$sudoers_file" >/dev/null 2>&1; then
+    # A sudo older than 1.9.10, or sudo-rs, gets no regex rule: those tools ask for a password instead.
+    if ! sudo_version_reads_regex "$(sudo -V 2>/dev/null | head -n 1)"; then
+        local regex_rows_left_out
+        regex_rows_left_out="$(leave_out_regex_sudoers_rows "$sudoers_file")"
+        print_warning "This sudo cannot read pattern rules, so $regex_rows_left_out rule(s) were left out: du, timedatectl set-timezone, the firewall save tools and the other pattern rules will ask for a password"
+    fi
+
+    # Validate the staged file, and install it only when it is good. The live file is untouched until then.
+    if visudo -c -f "$sudoers_file" >/dev/null 2>&1 \
+        && install -m 0440 -o root -g root "$sudoers_file" "${sudoers_target}.staged" \
+        && mv -f "${sudoers_target}.staged" "$sudoers_target"; then
+        rm -f "$sudoers_file"
+        sudoers_file="$sudoers_target"
         local entry_count=$(grep -c "NOPASSWD" "$sudoers_file")
-        print_success "Sudoers configured for group: sudo (includes user: $actual_user)"
+        print_success "Sudoers configured for group: $sudoers_group (includes user: $actual_user)"
         print_info "Total NOPASSWD entries: $entry_count"
         print_info "Binaries configured: ${#binaries[@]}"
         if [[ -n "$dashboard_dir" ]]; then
@@ -1915,21 +2614,9 @@ EOF
         print_info "File: $sudoers_file"
         print_success "Kodachi binaries can now run with sudo without password (terminal and GUI)"
     else
-        print_error "Sudoers file syntax validation failed!"
-        print_warning "Removing invalid sudoers file for safety..."
-        rm -f "$sudoers_file"
-        # Restore backup if exists
-        if compgen -G "${sudoers_backup_dir}/kodachi-binaries.backup.*" > /dev/null; then
-            local latest_backup
-            latest_backup=$(find "$sudoers_backup_dir" -maxdepth 1 -type f -name "kodachi-binaries.backup.*" -printf '%T@ %p\n' \
-                | sort -nr \
-                | head -1 \
-                | cut -d' ' -f2-)
-            if [[ -n "$latest_backup" ]]; then
-                cp "$latest_backup" "$sudoers_file"
-                print_info "Restored previous backup: $latest_backup"
-            fi
-        fi
+        print_error "Sudoers file syntax validation failed, so it was not installed"
+        print_warning "The sudoers file already on this system stays in place"
+        rm -f "$sudoers_file" "${sudoers_target}.staged"
         return 1
     fi
 }
@@ -1948,7 +2635,7 @@ configure_emergency_shortcut_input_access() {
         # In a build chroot the desktop account does not exist yet: live-config
         # creates it at first boot. So "no desktop user" is the EXPECTED state
         # there and not a warning, exactly like the Pi-hole skip-versus-failure
-        # distinction fixed on 2026-09-04. On a real system it stays a warning,
+        # distinction. On a real system it stays a warning,
         # because there it means something actually went wrong.
         if is_chroot_environment; then
             print_info "Chroot build: no desktop user yet (live-config creates it at first boot); input groups are applied then"
@@ -1980,12 +2667,12 @@ configure_emergency_shortcut_input_access() {
 # Dev layout:  <hooks>/rust/kodachi-ai/models    (binaries run from target/release)
 # Prod layout: <hooks>/models                     (binaries deployed flat to /opt/kodachi)
 #
-# Audited 2026-05-20: ai-engine::resolve_models_dir candidates do NOT include
+# ai-engine::resolve_models_dir candidates do NOT include
 # rust/kodachi-ai/models, production binaries at /opt/kodachi/dashboard/hooks/
 # resolve <hooks>/models directly via base_dir.join("models"). Creating the
 # compat symlink in /opt/kodachi/ ADDS the rust/kodachi-ai/ tree to the live
 # ISO for no functional reason. So /opt/kodachi/dashboard/hooks is intentionally
-# EXCLUDED from this loop. Dev-tree paths (~/k900, ~/Desktop, ~/dashboard) keep
+# EXCLUDED from this loop. Source-checkout paths (under the home, ~/Desktop, ~/dashboard) keep
 # the symlink because binaries run from target/release/ walk parent dirs and
 # benefit from the hardlinked rust/kodachi-ai/models sibling.
 ensure_ai_model_path_compatibility() {
@@ -2013,8 +2700,8 @@ ensure_ai_model_path_compatibility() {
         # `|| true` ate it, and the `[[ -e ]]` confirmation was still false. The
         # function did nothing, said nothing, and `fixed_count` stayed 0, so the
         # summary reported "already compatible" for the one location that was
-        # broken. Measured with a control in the same run,
-        # 2026-08-20: clean run prints "Model path linked" and fixed_count=1;
+        # broken. Compared in the same run:
+        # a clean run prints "Model path linked" and fixed_count=1;
         # dangling link prints NOTHING and fixed_count=0.
         #
         # AN ERROR SUPPRESSOR DOES NOT REMOVE A DEFECT, IT REMOVES THE EVIDENCE OF
@@ -2195,6 +2882,12 @@ install_kodachi_conky_for_user() {
     if [[ -z "$real_user_home" ]]; then
         real_user_home=$(resolve_user_home "$actual_user")
     fi
+    # Conky configs and the watchdog unit are written under the home: never
+    # under "/" or a shared /tmp.
+    if [[ -z "$real_user_home" ]] || is_shared_world_writable_dir "$real_user_home"; then
+        print_warning "No usable home directory for $actual_user. Skipping Conky user setup."
+        return 0
+    fi
 
     # Smart-skip: if kodachi-binary-install.sh (or a previous deps run)
     # already deployed conky configs AND the per-user systemd watchdog
@@ -2304,7 +2997,7 @@ install_kodachi_conky_for_user() {
             # Fallback heredoc, only used if $snapshot_service_source is missing.
             # Kept in sync with the canonical
             # /usr/share/kodachi/conky/systemd/conky-snapshot-refresh.service
-            # (audit 2026-05-08: Requisite= refuses activation if graphical-
+            # (Requisite= refuses activation if graphical-
             # session.target is not active, required to prevent the service
             # firing during the xfce4-session bring-up window).
             #
@@ -2360,7 +3053,7 @@ EOF
             # Fallback heredoc, only used if $snapshot_timer_source is missing.
             # Kept in sync with the canonical
             # /usr/share/kodachi/conky/systemd/conky-snapshot-refresh.timer
-            # (audit 2026-05-08, macOS-Ventura bundle: raised OnActiveSec from
+            # (OnActiveSec raised from
             # 120 -> 240 because the legacy 120 s value fired DURING the
             # xfce4-session bring-up window on installed systems with a 134 s
             # login).
@@ -2593,6 +3286,12 @@ setup_session_helper_service() {
     if [[ -z "$real_user_home" ]]; then
         real_user_home=$(resolve_user_home "$actual_user")
     fi
+    # The user unit lands in <home>/.config/systemd/user: never under "/" or
+    # a shared /tmp.
+    if [[ -z "$real_user_home" ]] || is_shared_world_writable_dir "$real_user_home"; then
+        print_warning "No usable home directory for $actual_user. Skipping session-helper service setup."
+        return 0
+    fi
 
     local helper_bin=""
     helper_bin=$(find_session_helper_binary_for_home "$real_user_home" 2>/dev/null || true)
@@ -2713,6 +3412,12 @@ setup_dashboard_autostart() {
     if [[ -z "$real_user_home" ]]; then
         real_user_home=$(resolve_user_home "$actual_user")
     fi
+    # The autostart entry lands in <home>/.config/autostart: never under "/"
+    # or a shared /tmp.
+    if [[ -z "$real_user_home" ]] || is_shared_world_writable_dir "$real_user_home"; then
+        print_warning "No usable home directory for $actual_user. Skipping Dashboard autostart."
+        return 0
+    fi
 
     local autostart_dir="$real_user_home/.config/autostart"
     local autostart_file="$autostart_dir/kodachi-dashboard.desktop"
@@ -2767,7 +3472,7 @@ setup_dashboard_autostart() {
     # Refresh marker is GPU_NEEDS_FALLBACK, older launchers used the
     # narrower NVIDIA_PROPRIETARY token and get rewritten on next install.
     local launcher_script="/usr/local/bin/kodachi-dashboard-launcher"
-    if [[ ! -f "$launcher_script" ]] || ! grep -q 'GPU_NEEDS_FALLBACK' "$launcher_script" 2>/dev/null || ! grep -q 'DASHBOARD_BIN=' "$launcher_script" 2>/dev/null || ! grep -q 'ALLOW_MULTI' "$launcher_script" 2>/dev/null || ! grep -qF '_exe=${_exe% (deleted)}' "$launcher_script" 2>/dev/null; then
+    if [[ ! -f "$launcher_script" ]] || ! grep -q 'GPU_NEEDS_FALLBACK' "$launcher_script" 2>/dev/null || ! grep -q 'DASHBOARD_BIN=' "$launcher_script" 2>/dev/null || ! grep -q 'ALLOW_MULTI' "$launcher_script" 2>/dev/null || ! grep -qF '_exe=${_exe% (deleted)}' "$launcher_script" 2>/dev/null || ! grep -q 'kodachi-dashboard-show' "$launcher_script" 2>/dev/null; then
         print_info "Installing/refreshing dashboard launcher script..."
         cat > "$launcher_script" << 'LAUNCHER_EOF'
 #!/bin/bash
@@ -2907,8 +3612,8 @@ fi
 # ==========================================
 #
 # Alt+F4 HIDES the dashboard to the tray, it does not exit. Clicking the desktop
-# icon again used to start a SECOND full instance: measured on 2026-08-31 across
-# three VMs, one process and one window became two processes and two windows,
+# icon again used to start a SECOND full instance:
+# one process and one window became two processes and two windows,
 # each with its own tray registration, its own permission-guard auto-start and
 # its own polling loop. On a four-core box that is a second copy of every hook
 # poll for no benefit, and the user has no way to tell which window is which.
@@ -2931,10 +3636,10 @@ if [ "${KODACHI_DASHBOARD_ALLOW_MULTI:-0}" != "1" ]; then
     for _pid in $(pgrep -u "$(id -u)" -f 'kodachi-dashboard' 2>/dev/null); do
         [ "$_pid" = "$$" ] && continue
         _exe=$(readlink "/proc/$_pid/exe" 2>/dev/null) || continue
-        # INST-1: a deploy that overwrites the binary while the old dashboard is
+        # A deploy that overwrites the binary while the old dashboard is
         # still running makes the kernel append ' (deleted)' to this readlink, so
         # the bare basename stops matching and the guard misses exactly the
-        # instance it exists to find. That is the moment the operator clicks the
+        # instance it exists to find. That is the moment the user clicks the
         # icon again and gets a second full instance, two trays and two poll loops.
         _exe=${_exe% (deleted)}
         [ "${_exe##*/}" = "kodachi-dashboard" ] || continue
@@ -2942,39 +3647,67 @@ if [ "${KODACHI_DASHBOARD_ALLOW_MULTI:-0}" != "1" ]; then
         break
     done
     if [ -n "$_existing" ]; then
-        # Whether we ACTUALLY raised the window. The success message used to sit
-        # outside every guard below, so it printed "raised the existing window"
-        # even when there was no DISPLAY, no xdotool, no matching window, or a
-        # failed map/activate. That is a false-success path: it reports the very
-        # outcome it failed to achieve, and it reproduces the silent no-op this
-        # guard exists to prevent, only with a reassuring message on top.
-        _raised=0
-        if [ -n "${DISPLAY:-}" ] && command -v xdotool >/dev/null 2>&1; then
-            # --class matches the SECOND WM_CLASS value, which is the
-            # capitalised "Kodachi-dashboard", and xdotool matches it
-            # case-sensitively, so `--class 'kodachi-dashboard'` returns NOTHING.
-            # Measured read-only on .192 against the live
-            # dashboard: xprop reports WM_CLASS = "kodachi-dashboard",
-            # "Kodachi-dashboard"; --class with the lowercase value returned 0
-            # ids while --classname returned the real window. Getting this wrong
-            # is worse than the bug being fixed: the guard would suppress the
-            # second process, fail to raise the first, and exit 0, so clicking
-            # the icon would do NOTHING AT ALL. --classname matches the instance
-            # name, which is the stable lowercase value.
-            _win=$(xdotool search --classname 'kodachi-dashboard' 2>/dev/null | tail -1)
-            if [ -n "$_win" ]; then
-                if xdotool windowmap "$_win" >/dev/null 2>&1 &&
-                   xdotool windowactivate "$_win" >/dev/null 2>&1; then
-                    _raised=1
+        # "raised" is printed only after the window is SEEN on screen. It used to come from
+        # xdotool's exit codes, and xdotool exits 0 on a window that stays hidden: seen on an
+        # installed system, windowmap returned 0 on a dashboard hidden to the tray, the window manager
+        # mapped it, and it was unmapped again at once, so the launcher printed "raised" over a
+        # hidden window, 3 of 3. No X call can show that window, so the running dashboard is asked
+        # to show itself through a pipe in the user's private runtime folder (show_request.rs).
+        _show_pipe="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/kodachi-dashboard-show"
+        _asked=0
+        if [ -p "$_show_pipe" ] &&
+           timeout 2 sh -c 'printf "show\n" > "$1"' _ "$_show_pipe" 2>/dev/null; then
+            _asked=1
+        fi
+
+        # The dashboard's own window, by its title, never by position: the class also matches a
+        # 10x10 leader and any open tooltip, so the old `tail -1` depended on window order. This
+        # is one id at a time because `search --all --classname X --name Y` returned nothing on
+        # xdotool 3.20160805. --classname, not --class: --class matches the capitalised second
+        # WM_CLASS value and returns nothing for the lowercase name.
+        _visible_dashboard_window() {
+            for _id in $(xdotool search --onlyvisible --classname 'kodachi-dashboard' 2>/dev/null); do
+                if [ "$(xdotool getwindowname "$_id" 2>/dev/null)" = "Kodachi Dashboard" ]; then
+                    printf '%s\n' "$_id"
+                    return 0
                 fi
+            done
+            return 1
+        }
+
+        _have_display=0
+        [ -n "${DISPLAY:-}" ] && _have_display=1
+        _have_xdotool=0
+        command -v xdotool >/dev/null 2>&1 && _have_xdotool=1
+
+        _raised=0
+        if [ "$_have_display" = "1" ] && [ "$_have_xdotool" = "1" ]; then
+            _tries=1
+            [ "$_asked" = "1" ] && _tries=25
+            while [ "$_tries" -gt 0 ]; do
+                _win=$(_visible_dashboard_window) && break
+                _win=""
+                _tries=$((_tries - 1))
+                [ "$_tries" -gt 0 ] && sleep 0.2
+            done
+            if [ -n "$_win" ]; then
+                _raised=1
+                xdotool windowactivate "$_win" >/dev/null 2>&1 || true
             fi
         fi
+
         if [ "$_raised" = "1" ]; then
-            echo "kodachi-dashboard-launcher: already running (pid $_existing); raised the existing window instead of starting a second instance." >&2
-        else
-            echo "kodachi-dashboard-launcher: already running (pid $_existing), and the existing window could NOT be raised (no DISPLAY, xdotool unavailable, or no matching window). Not starting a second instance; use the tray icon, or set KODACHI_DASHBOARD_ALLOW_MULTI=1 to force one." >&2
+            echo "kodachi-dashboard-launcher: already running (pid $_existing); raised the existing window instead of starting a second instance."
+            exit 0
         fi
-        exit 0
+        if [ "$_have_display" = "0" ]; then
+            echo "kodachi-dashboard-launcher: already running (pid $_existing). This shell has no display, so no window can be checked. Run this from your desktop session, or use the tray icon." >&2
+        elif [ "$_have_xdotool" = "0" ] && [ "$_asked" = "1" ]; then
+            echo "kodachi-dashboard-launcher: already running (pid $_existing). Asked it to show its window; xdotool is not installed, so this could not be confirmed." >&2
+        else
+            echo "kodachi-dashboard-launcher: already running (pid $_existing), and its window could not be shown. Use the tray icon, or end pid $_existing and start the dashboard again." >&2
+        fi
+        exit 1
     fi
 fi
 
@@ -3084,6 +3817,11 @@ create_welcome_desktop_shortcut() {
     real_user_home=$(getent passwd "$actual_user" | cut -d: -f6)
     if [[ -z "$real_user_home" ]]; then
         real_user_home=$(resolve_user_home "$actual_user")
+    fi
+    # The shortcut lands in <home>/Desktop: never under "/" or a shared /tmp.
+    if [[ -z "$real_user_home" ]] || is_shared_world_writable_dir "$real_user_home"; then
+        print_warning "No usable home directory for $actual_user. Skipping Welcome desktop shortcut."
+        return 0
     fi
 
     # Detect desktop directory (multilingual)
@@ -3224,21 +3962,37 @@ retry_download() {
     return 1
 }
 
-# Kodachi-first download (design D7): try a path-preserving mirror of the upstream URL on
+# Kodachi-first download: try a path-preserving mirror of the upstream URL on
 # kodachi.cloud, then fall back to the EXACT upstream URL. Behavior is unchanged when the
 # mirror is absent (a mirror miss falls straight through to upstream), so this never breaks
 # an install; it only prefers Kodachi's signed mirror when reachable. Kill-switch: set
 # KODACHI_NO_MIRROR=1 to force upstream-only.
+#
+# Optional third argument: the pinned sha256 the caller will verify. A mirror file that
+# does not match it is discarded and upstream is fetched instead, so a corrupt or stale
+# mirror copy never turns into a hard install error for a caller that refuses a mismatch.
 kodachi_download_first() {
-    local upstream="$1" dest="$2"
+    local upstream="$1" dest="$2" want_sha="${3:-}"
     if [ -z "${KODACHI_NO_MIRROR:-}" ]; then
         case "$upstream" in
           https://github.com/*)
             local mirror="https://kodachi.cloud/tools/mirror/${upstream#https://github.com/}"
-            if retry_download "$mirror" "$dest" 2>/dev/null; then
-                print_verbose "fetched from Kodachi mirror: $mirror"
-                return 0
+            # ONE attempt, never retry_download: a mirror miss (a 404 for a version the
+            # mirror does not carry yet) cost 4 curl rounds plus the wget phase before
+            # the upstream fallback ran, on every distro.
+            if curl -fsSL --retry 0 --connect-timeout 10 --max-time 300 -o "$dest" "$mirror" 2>/dev/null \
+                && [[ -s "$dest" ]]; then
+                local mirror_sha=""
+                if [[ -n "$want_sha" ]]; then
+                    mirror_sha="$(sha256sum "$dest" 2>/dev/null | cut -d' ' -f1)"
+                fi
+                if [[ -z "$want_sha" || "$mirror_sha" == "$want_sha" ]]; then
+                    print_verbose "fetched from Kodachi mirror: $mirror"
+                    return 0
+                fi
+                print_warning "Kodachi mirror copy of ${upstream##*/} does not match its pinned sha256 (got ${mirror_sha:-none}); using upstream"
             fi
+            rm -f "$dest" 2>/dev/null || true
             print_verbose "Kodachi mirror miss, falling back to upstream: $upstream"
             ;;
         esac
@@ -3261,9 +4015,14 @@ setup_logging() {
     fi
 
     LOG_FILE="$LOG_DIR/kodachi-deps-install-$ts.log"
-    if ! touch "$LOG_FILE" 2>/dev/null; then
-        LOG_FILE="/tmp/kodachi-deps-install-$ts.log"
-        touch "$LOG_FILE" 2>/dev/null || true
+    # The /tmp fallback is a mktemp name, never /tmp/kodachi-deps-install-<ts>.log: root
+    # appends to it through tee, and a timestamp is predictable enough to pre-plant.
+    if [[ "$LOG_DIR" == "/tmp" ]] || ! touch "$LOG_FILE" 2>/dev/null; then
+        LOG_FILE="$(mktemp "/tmp/kodachi-deps-install-$ts-XXXXXX.log" 2>/dev/null || true)"
+    fi
+    if [[ -z "$LOG_FILE" ]]; then
+        print_warning "Could not create a private log file; logging to the console only"
+        return 0
     fi
     chmod 600 "$LOG_FILE" 2>/dev/null || true
 
@@ -3286,6 +4045,11 @@ V2RAY_PLUGIN_VERSION="1.3.2"
 DNSCRYPT_VERSION="2.1.18"
 QRENCODE_VERSION="4.1.1"
 KLOAK_VERSION="0.2"
+# 2026-11-23: the tag is only a name, so the source is checked before it is built as root: the sha256 of
+# `sha256sum Makefile src/eventcap.c src/keycodes.c src/keycodes.h src/main.c` (the five files `make all` reads),
+# measured on the v0.2 archive (tag commit 49ca7208f15b976b51df23666667f14c63a631d7). A moved tag or other bytes stop the
+# install. health-control pins the same kloak commit (KLOAK_COMMIT), and the two must agree.
+KLOAK_SOURCE_SHA256="986d35a8494f32acbe5ecd126964b4a266a909fb563651bf8a1b752ca982ef74"
 
 extract_version_token_from_text() {
     local text="${1:-}"
@@ -3424,12 +4188,17 @@ resolve_dnscrypt_release_metadata() {
     local release_json=""
     local asset_url=""
     local resolved_version="$fallback_version"
+    # "github" only when the version came from the release lookup; "fallback" when it is the
+    # built-in default (offline, rate-limited, no matching asset): callers must not present a
+    # fallback version as the current release.
+    local source="fallback"
 
     release_json="$(mktemp /tmp/kodachi-dnscrypt-XXXXXX.json 2>/dev/null || true)"
     if [[ -n "$release_json" ]] && github_fetch_release_json "DNSCrypt/dnscrypt-proxy" "$release_json"; then
         asset_url="$(github_release_asset_url_from_file "$release_json" "^https://github\\.com/.*/dnscrypt-proxy-linux_${dnscrypt_arch}-[0-9][0-9A-Za-z.+:-]*\\.tar\\.gz$")"
         if [[ -n "$asset_url" ]]; then
             resolved_version="$(extract_version_token_from_text "$(basename "$asset_url")")"
+            [[ -n "$resolved_version" ]] && source="github"
         fi
     fi
 
@@ -3443,7 +4212,7 @@ resolve_dnscrypt_release_metadata() {
         resolved_version="$fallback_version"
     fi
 
-    printf '%s|%s\n' "$resolved_version" "$asset_url"
+    printf '%s|%s|%s\n' "$resolved_version" "$asset_url" "$source"
 }
 
 resolve_v2ray_plugin_release_metadata() {
@@ -3599,7 +4368,7 @@ needs_upgrade() {
 ESSENTIAL_PACKAGES="curl wget openssl ca-certificates coreutils findutils grep procps psmisc systemd sudo dmidecode lsof acl util-linux util-linux-extra mount uuid-runtime inotify-tools ntpsec ntpsec-ntpdate isc-dhcp-client pass pwgen xkcdpass"
 
 # Networking - Network and VPN tools
-NETWORK_PACKAGES="tor tor-geoipdb torsocks obfs4proxy openvpn wireguard-tools iptables nftables conntrack arptables ebtables iproute2 iputils-ping net-tools nyx apt-transport-tor shadowsocks-libev redsocks microsocks haproxy"
+NETWORK_PACKAGES="tor tor-geoipdb torsocks obfs4proxy snowflake-client lyrebird openvpn wireguard-tools iptables nftables conntrack arptables ebtables iproute2 iputils-ping net-tools nyx apt-transport-tor shadowsocks-libev redsocks microsocks haproxy i2pd"
 
 # Security - Protection and hardening tools
 SECURITY_PACKAGES="ufw macchanger firejail apparmor apparmor-utils apparmor-profiles aide lynis rkhunter chkrootkit usbguard ecryptfs-utils cryptsetup cryptsetup-initramfs cryptsetup-nuke-password fail2ban unattended-upgrades auditd libpam-pwquality libpam-google-authenticator secure-delete wipe nwipe libcap2-bin debsums cron"
@@ -3608,7 +4377,7 @@ SECURITY_PACKAGES="ufw macchanger firejail apparmor apparmor-utils apparmor-prof
 PRIVACY_PACKAGES="dnsutils bind9-dnsutils systemd-resolved"
 
 # Advanced - Specialized tools and utilities (non-GUI)
-# fwupd added 2026-09-02: it is the producer behind the Firmware & Platform panel in the
+# fwupd: it is the producer behind the Firmware & Platform panel in the
 # Cairo Dock Status window and the dashboard's Vitals island. `health-control
 # firmware-security-check` shells out to `fwupdtool security` for the Host Security Interface
 # checks, so without this package both surfaces render "unreadable" with a correct reason and
@@ -3627,9 +4396,9 @@ MONITORING_PACKAGES="btop iftop nethogs ncdu nload iperf3 speedtest-cli"
 # apt dependency edge to the /opt binary, so naming them here installs + manual-marks
 # them; without this they survive only transitively and `apt autoremove` can reap
 # libgstreamer-plugins-base1.0-0, breaking the dashboard with
-# "error while loading shared libraries: libgstvideo-1.0.so.0" (field report 2026-06-15).
+# "error while loading shared libraries: libgstvideo-1.0.so.0" (reported by users).
 # dbus-x11 provides `dbus-launch`, GLib's session-bus fallback; without it a minimal
-# desktop gave the dashboard "Unable to get the session bus" (field report 2026-09-28).
+# desktop gave the dashboard "Unable to get the session bus" (reported by a user).
 GUI_PACKAGES="bleachbit kitty fontconfig fonts-dejavu fonts-noto-core fonts-noto-color-emoji fonts-liberation fonts-liberation2 ttf-mscorefonts-installer conky-all x11-utils alsa-utils pipewire pipewire-pulse pipewire-alsa wireplumber pulseaudio-utils libnotify-bin xclip xsel mpv xterm network-manager rofi xfce4-screenshooter xdotool xfce4-clipman xfce4-clipman-plugin copyq qalculate-gtk maim translate-shell python3 bc iproute2 iputils-ping traceroute speedtest-cli libwebkit2gtk-4.1-0 libayatana-appindicator3-1 xdg-utils dbus-x11 libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 libgstreamer-gl1.0-0 gstreamer1.0-plugins-base gstreamer1.0-gl"
 
 # Packages that require contrib/non-free repositories
@@ -3780,8 +4549,33 @@ detect_gui_environment() {
         fi
     done
 
+    # The same question on pacman/dnf, with the desktops' Arch and Fedora package names.
+    if [[ "$KODACHI_PKG_FAMILY" != "apt" ]]; then
+        for de in xfce4-session gnome-shell plasma-workspace plasma-desktop lxqt-session lxde-common \
+                  mate-session-manager cinnamon budgie-desktop i3-wm i3 openbox; do
+            if kodachi_native_pkg_present "$de"; then
+                return 0  # Desktop environment installed
+            fi
+        done
+    fi
+
     return 1  # No GUI detected
 }
+
+# A clear stop instead of a cascade of "command not found" on a package manager this
+# script cannot drive (openSUSE zypper, Alpine apk, Void xbps, Gentoo emerge, NixOS).
+# It sits HERE, above the first top-level call that writes anything (the dashboard
+# autostart, the session helper unit and the welcome shortcut just below), so that
+# "stops before changing anything", which the downloads page says, is true.
+if [[ "$KODACHI_PKG_FAMILY" == "unknown" ]]; then
+    print_error "No supported package manager found (looked for apt-get with dpkg, pacman and dnf)."
+    print_info "This installer supports Debian, Ubuntu and Kodachi (apt), Arch Linux and Arch-based"
+    print_info "distributions (pacman), and Fedora (dnf)."
+    print_info "Anywhere else, install the dependency list shown at"
+    print_info "https://www.kodachi.cloud/downloads/#binaries with your own package manager;"
+    print_info "the Kodachi binaries themselves do not need a package manager."
+    exit 2
+fi
 
 # Now that detect_gui_environment() is defined, invoke the dashboard setup functions.
 setup_dashboard_autostart
@@ -3795,7 +4589,7 @@ get_gui_packages_for_install() {
 
     if ! detect_gui_environment; then
         # x11-utils rides with conky: its xdpyinfo is how the conky watchdog tells a display this
-        # session can draw on from the login greeter's (round 11i).
+        # session can draw on from the login greeter's.
         packages=$(echo " $packages " | sed 's/ conky-all / /g; s/ x11-utils / /g' | xargs)
     fi
 
@@ -3851,7 +4645,13 @@ install_resolvconf_safe() {
         else
             # LEGACY MODE: Safe to install openresolv
             print_step "Installing openresolv as resolvconf alternative..."
-            if (set -o pipefail; apt-get install -y openresolv 2>&1 | tail -5); then
+            if [[ "$KODACHI_PKG_FAMILY" != "apt" ]]; then
+                install_packages_native "openresolv" "resolvconf"
+                if command -v resolvconf &>/dev/null; then
+                    print_success "openresolv installed successfully - provides resolvconf command"
+                    return 0
+                fi
+            elif (set -o pipefail; apt-get install -y openresolv 2>&1 | tail -5); then
                 if command -v resolvconf &>/dev/null; then
                     print_success "openresolv installed successfully - provides resolvconf command"
                     return 0
@@ -3861,7 +4661,15 @@ install_resolvconf_safe() {
 
         # Option 2: Create a stub resolvconf script for WireGuard
         print_step "Creating resolvconf stub for WireGuard/OpenVPN..."
-        cat > /tmp/resolvconf-stub << 'EOF'
+        # A private directory, never /tmp/resolvconf-stub: root moves this file into
+        # /usr/local/bin, so a pre-planted file under the fixed name became a root command.
+        local stub_dir=""
+        stub_dir="$(mktemp -d /tmp/kodachi-resolvconf-stub.XXXXXX 2>/dev/null)" || stub_dir=""
+        if [[ -z "$stub_dir" || ! -d "$stub_dir" ]]; then
+            print_warning "Could not create a private temporary directory; resolvconf stub not created"
+            return 0
+        fi
+        cat > "$stub_dir/resolvconf" << 'EOF'
 #!/bin/bash
 # Stub resolvconf for WireGuard/OpenVPN
 # This prevents errors when VPNs try to update DNS
@@ -3879,13 +4687,15 @@ case "$1" in
 esac
 EOF
 
-        if [[ -f /tmp/resolvconf-stub ]]; then
-            chmod +x /tmp/resolvconf-stub
-            mv /tmp/resolvconf-stub /usr/local/bin/resolvconf
+        if [[ -f "$stub_dir/resolvconf" ]]; then
+            chmod +x "$stub_dir/resolvconf"
+            mv "$stub_dir/resolvconf" /usr/local/bin/resolvconf
+            rm -rf "$stub_dir" 2>/dev/null || true
             print_success "Created resolvconf stub for VPN compatibility"
             print_info "Note: DNS updates from VPNs will be ignored - managed by dnscrypt-proxy/Pi-hole"
             return 0
         fi
+        rm -rf "$stub_dir" 2>/dev/null || true
     fi
 
     # If no VPN tools or alternatives worked, that's fine
@@ -3931,7 +4741,10 @@ install_privacy_packages_safe() {
             print_success "$pkg is already installed"
         else
             print_step "Installing $pkg..."
-            if (set -o pipefail; timeout 600 apt-get install -y -o DPkg::Use-Pty=0 -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" < /dev/null "$pkg" 2>&1 | tail -10); then
+            if [[ "$KODACHI_PKG_FAMILY" != "apt" ]]; then
+                # Reports its own per-package result, including "not packaged".
+                install_packages_native "$pkg" "Privacy"
+            elif (set -o pipefail; timeout 600 apt-get install -y -o DPkg::Use-Pty=0 -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" < /dev/null "$pkg" 2>&1 | tail -10); then
                 print_success "$pkg installed successfully"
             else
                 print_error "Failed to install $pkg"
@@ -3952,7 +4765,7 @@ install_privacy_packages_safe() {
 configure_systemd_resolved() {
     print_step "Configuring DNS..."
 
-    # audit 2026-05-05: on Kodachi (DNSCrypt-only, systemd-resolved masked),
+    # On Kodachi (DNSCrypt-only, systemd-resolved masked),
     # we don't configure resolved at all. /etc/resolv.conf -> 127.0.0.1 is
     # the entire DNS path. Verify dnscrypt-proxy is up; if so, point
     # resolv.conf and bail. If not, fall through to the legacy resolved
@@ -4051,6 +4864,13 @@ configure_systemd_resolved() {
 
 # Function to initialize iptables alternatives properly
 initialize_iptables_alternatives() {
+    # update-alternatives is Debian's. Arch ships one iptables backend per package and
+    # Fedora's iptables-nft already carries arptables-nft and ebtables-nft, so there is
+    # nothing to register or align; the companions were offered by the Network category.
+    if [[ "$KODACHI_PKG_FAMILY" != "apt" ]]; then
+        print_info "iptables alternatives are Debian-only; $KODACHI_PKG_LABEL needs no alignment"
+        return 0
+    fi
     print_step "Initializing iptables alternatives..."
 
     # Install arptables and ebtables if missing
@@ -4106,6 +4926,10 @@ check_contrib_nonfree() {
     local has_contrib=false
     local has_nonfree=false
 
+    # No apt sources on pacman/dnf: "not enabled", which also keeps install_v2ray from
+    # reaching its apt last resort there.
+    [[ "$KODACHI_PKG_FAMILY" == "apt" ]] || return 1
+
     if grep -q "contrib" /etc/apt/sources.list /etc/apt/sources.list.d/*.list 2>/dev/null; then
         has_contrib=true
     fi
@@ -4123,6 +4947,7 @@ check_contrib_nonfree() {
 
 # Function to automatically enable contrib and non-free repositories
 enable_contrib_nonfree() {
+    [[ "$KODACHI_PKG_FAMILY" == "apt" ]] || return 1
     print_step "Enabling contrib and non-free repositories..."
 
     # Backup sources.list
@@ -4152,7 +4977,7 @@ install_dnscrypt_github() {
     local arch=""
     local resolved_dnscrypt_version=""
     local resolved_dnscrypt_url=""
-    local temp_dir="/tmp/dnscrypt-proxy-install"
+    local temp_dir=""
     local install_dir="/etc/dnscrypt-proxy"
 
     case $(uname -m) in
@@ -4165,9 +4990,12 @@ install_dnscrypt_github() {
             ;;
     esac
 
-    IFS='|' read -r resolved_dnscrypt_version resolved_dnscrypt_url <<< "$(resolve_dnscrypt_release_metadata "$arch")"
+    IFS='|' read -r resolved_dnscrypt_version resolved_dnscrypt_url resolved_dnscrypt_source <<< "$(resolve_dnscrypt_release_metadata "$arch")"
     if [[ -n "$resolved_dnscrypt_version" ]]; then
         DNSCRYPT_VERSION="$resolved_dnscrypt_version"
+        # The closing check compares against this only when the release lookup answered; a
+        # fallback version is the built-in default, not the current release.
+        [[ "$resolved_dnscrypt_source" == "github" ]] && DNSCRYPT_VERSION_RESOLVED=1
     fi
 
     # Check if upgrade is needed
@@ -4203,7 +5031,9 @@ install_dnscrypt_github() {
     fi
 
     echo "Downloading DNSCrypt Proxy v${DNSCRYPT_VERSION}..."
-    mkdir -p "$temp_dir"
+    # A private directory, never a fixed /tmp name: this runs as root, and a directory another
+    # user pre-created under the fixed name let them swap the files root then installs.
+    temp_dir="$(mktemp -d /tmp/dnscrypt-proxy-install.XXXXXX 2>/dev/null)" || { print_error "Could not create a private temporary directory"; return 1; }
 
     if kodachi_download_first "$resolved_dnscrypt_url" "$temp_dir/dnscrypt-proxy.tar.gz"; then
         echo "Extracting DNSCrypt Proxy..."
@@ -4258,7 +5088,7 @@ install_qrencode_github() {
     local resolved_qrencode_version=""
     local installed_after_apt=""
     local url=""
-    local temp_dir="/tmp/qrencode-install-$$"
+    local temp_dir=""
 
     resolved_qrencode_version="$(resolve_latest_github_tag_version "fukuchi/libqrencode" "$QRENCODE_VERSION" 's/^v//')"
     if [[ -n "$resolved_qrencode_version" ]]; then
@@ -4291,9 +5121,19 @@ install_qrencode_github() {
     
     local install_success=false
 
+    # pacman/dnf: the distribution's own qrencode is the pre-compiled path. Arch tracks
+    # upstream closely, so a repository build is accepted as-is rather than recompiled.
+    if [[ "$KODACHI_PKG_FAMILY" != "apt" ]]; then
+        install_packages_native "qrencode" "QRencode"
+        if command -v qrencode &>/dev/null; then
+            print_success "QRencode installed from the $KODACHI_PKG_LABEL repositories"
+            return 0
+        fi
+    fi
+
     # Try APT installation first (preferred method)
     print_info "Attempting APT installation first (faster, pre-compiled)..."
-    if timeout 60 apt-get install -y -o DPkg::Use-Pty=0 -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" < /dev/null qrencode 2>/dev/null; then
+    if [[ "$KODACHI_PKG_FAMILY" == "apt" ]] && timeout 60 apt-get install -y -o DPkg::Use-Pty=0 -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" < /dev/null qrencode 2>/dev/null; then
         installed_after_apt="$(get_installed_version "qrencode" "--version")"
         if [[ -n "$installed_after_apt" ]] && command -v qrencode &>/dev/null; then
             local version_cmp=0
@@ -4312,11 +5152,16 @@ install_qrencode_github() {
 
     echo "Installing build dependencies for compilation..."
     # Install build dependencies (cmake for build, libpng-dev for PNG QR output)
+    if [[ "$KODACHI_PKG_FAMILY" != "apt" ]]; then
+        install_packages_native "build-essential cmake libpng-dev" "QRencode build"
+    else
     apt-get update 2>/dev/null || true
     apt-get install -y build-essential cmake libpng-dev 2>&1 | tail -5
+    fi
 
     echo "Downloading QRencode v${QRENCODE_VERSION} source..."
-    mkdir -p "$temp_dir"
+    # Private directory (see install_dnscrypt_github): root compiles and installs from here.
+    temp_dir="$(mktemp -d /tmp/qrencode-install-XXXXXX 2>/dev/null)" || { print_error "Could not create a private temporary directory"; return 1; }
     cd "$temp_dir" || return 1
 
     # Download source from GitHub (using fixed archive URL)
@@ -4398,10 +5243,11 @@ install_v2ray_plugin_github() {
     else
         print_step "Installing v2ray-plugin v$V2RAY_PLUGIN_VERSION..."
     fi
-    local temp_dir="/tmp/v2ray-plugin-install"
+    local temp_dir=""
 
     echo "Downloading v2ray-plugin v${V2RAY_PLUGIN_VERSION}..."
-    mkdir -p "$temp_dir"
+    # Private directory (see install_dnscrypt_github): root mv's a file from here into /usr/local/bin.
+    temp_dir="$(mktemp -d /tmp/v2ray-plugin-install.XXXXXX 2>/dev/null)" || { print_error "Could not create a private temporary directory"; return 1; }
 
     if kodachi_download_first "$resolved_v2ray_plugin_url" "$temp_dir/v2ray-plugin.tar.gz"; then
         echo "Extracting v2ray-plugin..."
@@ -4456,8 +5302,8 @@ check_sudoers_status() {
         echo "  1. Switch to root user:"
         echo -e "     ${BOLD}su -${NC}"
         echo ""
-        echo "  2. Add your user to sudo group:"
-        echo -e "     ${BOLD}usermod -aG sudo $current_user${NC}"
+        echo "  2. Add your user to $(kodachi_sudo_admin_group) group:"
+        echo -e "     ${BOLD}usermod -aG $(kodachi_sudo_admin_group) $current_user${NC}"
         echo ""
         echo "  3. Exit root session:"
         echo -e "     ${BOLD}exit${NC}"
@@ -4479,6 +5325,16 @@ if [[ $EUID -ne 0 ]]; then
     exit 1
 fi
 
+if [[ "$KODACHI_PKG_FAMILY" != "apt" ]]; then
+    print_highlight "Package manager: $KODACHI_PKG_LABEL"
+    print_info "Debian package names are translated to $KODACHI_PKG_LABEL names; a package your"
+    print_info "distribution does not ship in its official repositories is listed as skipped."
+    print_info "Steps that only exist on Debian (contrib/non-free, apt-mark, Kicksecure, Whonix"
+    print_info "repository, exim4 removal, autoremove) are skipped."
+    echo ""
+fi
+
+if [[ "$KODACHI_PKG_FAMILY" == "apt" ]]; then
 # ============================================================================
 # SYSTEM UPDATE - Upgrade all packages before installing dependencies
 # ============================================================================
@@ -4498,7 +5354,7 @@ fi
 # is auto-installed and gets reaped, which leaves the system unable to remove
 # the immutable flag from /etc/resolv.conf. The DNS-leak lock then can't be
 # lifted, so third-party VPN GUIs (Mullvad/ProtonVPN) fail with "internet
-# blocked" until the user reinstalls e2fsprogs by hand (field report 2026-06-01).
+# blocked" until the user reinstalls e2fsprogs by hand (reported by users).
 # `apt-mark manual` writes to /var/lib/apt/extended_states (persistent), so this
 # single call protects every autoremove run below.
 print_step "Protecting Kodachi runtime-critical packages from autoremove..."
@@ -4523,10 +5379,10 @@ fi
 # Tauri/WebKitGTK binary under /opt with no apt dependency edge, so these libs are
 # normally only transitive/auto-installed. autoremove reaping libgstreamer-plugins-
 # base1.0-0 breaks the dashboard at startup ("cannot open shared object file:
-# libgstvideo-1.0.so.0") even though everything else works (field report 2026-06-15).
+# libgstvideo-1.0.so.0") even though everything else works (reported by users).
 KODACHI_PROTECT_PKGS="
     iproute2 iptables nftables openresolv resolvconf dnscrypt-proxy ca-certificates
-    tor obfs4proxy macchanger tirdad-dkms wireguard-tools openvpn proxychains4
+    tor obfs4proxy snowflake-client lyrebird macchanger tirdad-dkms wireguard-tools openvpn proxychains4
     apparmor apparmor-utils secure-delete network-manager rfkill gnupg dnsutils
     curl wget
     libwebkit2gtk-4.1-0 libgstreamer1.0-0 libgstreamer-plugins-base1.0-0
@@ -4550,6 +5406,35 @@ else
     print_warning "apt-get upgrade had issues, continuing anyway..."
 fi
 
+else
+    # pacman and dnf. A full upgrade before installing is not optional on Arch: installing
+    # new packages against a refreshed database without upgrading the rest (`pacman -Sy pkg`)
+    # is a partial upgrade, which Arch does not support and which can leave libraries
+    # mismatched. dnf gets the same treatment so both families start from a current system.
+    print_step "Updating system packages..."
+    kodachi_native_wait_for_lock || true
+    if [[ "$KODACHI_PKG_FAMILY" == "pacman" ]]; then
+        print_info "Running pacman -Syu to refresh the package databases and upgrade the system..."
+        if kodachi_native_run_logged 5 15 timeout 1800 pacman -Syu --noconfirm < /dev/null; then
+            print_success "System packages upgraded successfully"
+        else
+            print_warning "pacman -Syu had issues, continuing anyway..."
+            print_info "An outdated keyring is the usual cause on an old install: sudo pacman -Sy archlinux-keyring && sudo pacman -Su"
+        fi
+    else
+        print_info "Running dnf upgrade --refresh to refresh the repositories and upgrade the system..."
+        if kodachi_native_run_logged 5 15 timeout 1800 dnf -y upgrade --refresh < /dev/null; then
+            print_success "System packages upgraded successfully"
+        else
+            print_warning "dnf upgrade had issues, continuing anyway..."
+        fi
+    fi
+    # The tools the rest of this script calls directly before any category installs them:
+    # chattr/lsattr for the DNS-leak lock (e2fsprogs, the reason for the apt-mark block above),
+    # unzip and tar for the GitHub release archives, and pgrep/killall.
+    install_packages_native "e2fsprogs unzip tar gzip procps psmisc" "Prerequisite"
+fi
+
 echo ""
 
 # ============================================================================
@@ -4566,6 +5451,12 @@ if [[ -n "$SUDO_USER" ]]; then
     fi
 else
     REAL_USER_HOME="$HOME"
+fi
+# Root counts binaries under this home and links models there: a missing or
+# shared (/tmp) home is treated as no home, never as "/" or "/tmp".
+if [[ -z "$REAL_USER_HOME" ]] || is_shared_world_writable_dir "$REAL_USER_HOME"; then
+    print_warning "No usable home directory found, skipping home-relative binary locations"
+    REAL_USER_HOME=""
 fi
 
 # BEGIN KODACHI_AUTH_TRUST_OWNERSHIP
@@ -4719,7 +5610,7 @@ mkdir -p /opt/kodachi/dashboard/hooks/others
 # Pre-create runtime data tree so first-boot tools (conky-status → ip-fetch,
 # health-control, etc.) don't race the ownership normalization below. ip-fetch in particular
 # was caught failing with "Failed to create cache directory" / "Failed to
-# create IPs cache directory" on early-boot debug-collector runs because
+# create IPs cache directory" in early-boot debug bundles because
 # its create_dir_all call landed before /opt/kodachi/dashboard/hooks was
 # writable by the desktop user. Creating these here lets the runtime allowlist
 # cover them in one pass.
@@ -4731,9 +5622,8 @@ mkdir -p /opt/kodachi/dashboard/hooks/others
 #
 # Permissions tighten to 0700 at runtime through an O_NOFOLLOW descriptor
 # (fchmod, not the old path-based set_permissions, which followed symlinks as
-# root): see dashboard/hooks/rust/ip-fetch/src/cache/mod.rs chmod_dir_no_follow
-# and dashboard/hooks/rust/health-control/src/single_flight_cache.rs
-# narrow_to_owner_only.
+# root): ip-fetch and health-control narrow their cache folders to owner-only
+# the same way.
 mkdir -p /opt/kodachi/dashboard/hooks/cache/ip-fetch/ips
 mkdir -p /opt/kodachi/dashboard/hooks/logs
 mkdir -p /opt/kodachi/dashboard/hooks/results
@@ -4756,12 +5646,18 @@ BINARIES_LOCATION=""
 # Possible binary locations
 BINARY_LOCATIONS=(
     "/opt/kodachi/dashboard/hooks"
-    "$PROJECT_ROOT/dashboard/hooks"
-    "$REAL_USER_HOME/dashboard/hooks"
-    "$REAL_USER_HOME/Desktop/dashboard/hooks"
-    "$REAL_USER_HOME/k900/dashboard/hooks"
-    "/usr/local/bin"
 )
+if [[ -n "$PROJECT_ROOT" ]]; then
+    BINARY_LOCATIONS+=("$PROJECT_ROOT/dashboard/hooks")
+fi
+if [[ -n "$REAL_USER_HOME" ]]; then
+    BINARY_LOCATIONS+=(
+        "$REAL_USER_HOME/dashboard/hooks"
+        "$REAL_USER_HOME/Desktop/dashboard/hooks"
+        "$REAL_USER_HOME/k900/dashboard/hooks"
+    )
+fi
+BINARY_LOCATIONS+=("/usr/local/bin")
 
 # Core binaries that must exist
 REQUIRED_BINARIES=("health-control" "tor-switch" "dns-switch" "kodachi-dashboard")
@@ -4826,7 +5722,12 @@ fi
 echo ""
 
 print_step "Ensuring AI model path compatibility..."
-ensure_ai_model_path_compatibility "$REAL_USER_HOME"
+# An empty argument would fall back to $HOME inside the function: skip instead.
+if [[ -n "$REAL_USER_HOME" ]]; then
+    ensure_ai_model_path_compatibility "$REAL_USER_HOME"
+else
+    print_warning "No usable home directory, skipping AI model path compatibility"
+fi
 echo ""
 
 # ============================================================================
@@ -4926,25 +5827,66 @@ sleep 2
 print_success "Time sync enabled"
 echo ""
 
-# Kill any stuck apt/dpkg processes
+# kodachi_dpkg_lock_held: rc 0 while another process holds the dpkg frontend or database lock. apt and dpkg take
+# fcntl locks, which the kernel releases the moment the holder exits, so a lock FILE left behind is harmless and is
+# never the reason apt cannot run; only a live holder is. Asked with fcntl F_GETLK (python3), which takes nothing, so a
+# running upgrade is never disturbed; without python3, fuser; without either, a running dpkg or apt-get process.
+kodachi_dpkg_lock_held() {
+    # KODACHI_DPKG_LOCK_PATHS exists for the installer's own test (a sandbox lock file); default: dpkg's two locks
+    local locks="${KODACHI_DPKG_LOCK_PATHS:-/var/lib/dpkg/lock-frontend /var/lib/dpkg/lock}"
+    if command -v python3 >/dev/null 2>&1; then
+        # shellcheck disable=SC2086  # space-separated absolute paths
+        python3 -I - $locks <<'PY'
+import fcntl, os, struct, sys
+held = False
+for p in sys.argv[1:]:
+    try:
+        fd = os.open(p, os.O_RDWR)
+    except OSError:
+        continue
+    try:
+        q = struct.pack("hhqqi4x", fcntl.F_WRLCK, os.SEEK_SET, 0, 0, 0)
+        if struct.unpack("hhqqi4x", fcntl.fcntl(fd, fcntl.F_GETLK, q))[0] != fcntl.F_UNLCK:
+            held = True
+    finally:
+        os.close(fd)
+sys.exit(0 if held else 1)
+PY
+        return $?
+    fi
+    if command -v fuser >/dev/null 2>&1; then
+        local l
+        for l in $locks; do fuser "$l" >/dev/null 2>&1 && return 0; done
+        return 1
+    fi
+    pgrep -x dpkg >/dev/null 2>&1 || pgrep -x apt-get >/dev/null 2>&1
+}
+
+# kodachi_wait_for_dpkg_lock [max seconds, default 900]: wait for a running package manager (an automatic update,
+# another installer, the software centre) to finish. Never kills it and never deletes its locks: killing dpkg in the
+# middle of an unpack, or removing a lock a live apt holds, is what corrupts the package database.
+kodachi_wait_for_dpkg_lock() {
+    local max="${1:-900}" waited=0
+    while kodachi_dpkg_lock_held; do
+        if (( waited >= max )); then
+            print_error "Another package manager still holds the dpkg lock after ${max} s."
+            print_info "Let it finish (or close the software updater), then run this installer again."
+            return 1
+        fi
+        (( waited % 30 == 0 )) && echo "Waiting for another package manager to finish (an automatic update may be running)..."
+        sleep 5; waited=$((waited + 5))
+    done
+    return 0
+}
+
+# Prepare apt: wait for any running package manager, then finish interrupted installations
 cleanup_apt() {
-    if pgrep -x apt-get > /dev/null; then
-        print_warning "Killing stuck apt-get processes..."
-        killall -9 apt-get 2>/dev/null || true
-        sleep 2
+    # pacman and dnf: nothing of dpkg's to repair; only wait for a running manager.
+    if [[ "$KODACHI_PKG_FAMILY" != "apt" ]]; then
+        kodachi_native_wait_for_lock || true
+        return 0
     fi
-
-    if pgrep -x dpkg > /dev/null; then
-        print_warning "Killing stuck dpkg processes..."
-        killall -9 dpkg 2>/dev/null || true
-        sleep 2
-    fi
-
-    # Clean up locks
-    rm -f /var/lib/dpkg/lock-frontend 2>/dev/null || true
-    rm -f /var/lib/dpkg/lock 2>/dev/null || true
-    rm -f /var/cache/apt/archives/lock 2>/dev/null || true
-    rm -f /var/lib/apt/lists/lock 2>/dev/null || true
+    kodachi_wait_for_dpkg_lock 900 || return 1
 
     # Reconfigure dpkg if needed - more aggressive
     print_info "Running dpkg --configure -a to fix any interrupted installations..."
@@ -4957,36 +5899,28 @@ cleanup_apt() {
 
 # Function to wait for apt/dpkg to finish
 wait_for_apt() {
-    while fuser /var/lib/dpkg/lock >/dev/null 2>&1 || fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1; do
-        echo "Waiting for other package managers to finish..."
-        sleep 2
-    done
+    if [[ "$KODACHI_PKG_FAMILY" != "apt" ]]; then
+        kodachi_native_wait_for_lock || true
+        return 0
+    fi
+    # A holder that never leaves is stopped by cleanup_apt and ensure_dpkg_healthy, which return 1 after 900 s; here the
+    # wait is only a bound for a late one, and if it is still there the next apt-get's own "Could not get lock" ends the run.
+    kodachi_wait_for_dpkg_lock 1800 || true
 }
 
 # Function to ensure dpkg is in a healthy state
 ensure_dpkg_healthy() {
+    # pacman and dnf have no half-configured package state to finish.
+    if [[ "$KODACHI_PKG_FAMILY" != "apt" ]]; then
+        kodachi_native_wait_for_lock || true
+        return 0
+    fi
     local retry_count=0
     local max_retries=3
 
     while [[ $retry_count -lt $max_retries ]]; do
-        # Kill stuck processes
-        if pgrep -x apt-get > /dev/null; then
-            print_warning "Killing stuck apt-get processes..."
-            killall -9 apt-get 2>/dev/null || true
-            sleep 2
-        fi
-
-        if pgrep -x dpkg > /dev/null; then
-            print_warning "Killing stuck dpkg processes..."
-            killall -9 dpkg 2>/dev/null || true
-            sleep 2
-        fi
-
-        # Remove locks
-        rm -f /var/lib/dpkg/lock-frontend 2>/dev/null || true
-        rm -f /var/lib/dpkg/lock 2>/dev/null || true
-        rm -f /var/cache/apt/archives/lock 2>/dev/null || true
-        rm -f /var/lib/apt/lists/lock 2>/dev/null || true
+        # Wait for a running package manager; never kill it or delete its locks
+        kodachi_wait_for_dpkg_lock 900 || return 1
 
         # Configure any pending packages
         print_info "Configuring pending packages..."
@@ -5022,6 +5956,13 @@ cleanup_apt
 remove_kicksecure_ramwipe_and_restore_initramfs() {
     # Skip if user explicitly wants Kicksecure RAM wipe
     if [[ "$INSTALL_KICKSECURE_RAMWIPE" == "true" ]]; then
+        return 0
+    fi
+
+    # Kicksecure's ram-wipe and the initramfs-tools restore are Debian packages; there is
+    # nothing of theirs on pacman or dnf to remove, and dracut is the NATIVE initramfs
+    # generator on Fedora (and an ordinary choice on Arch), so it must never be removed there.
+    if [[ "$KODACHI_PKG_FAMILY" != "apt" ]]; then
         return 0
     fi
 
@@ -5133,6 +6074,10 @@ remove_kicksecure_ramwipe_and_restore_initramfs() {
 # Helper function to check if package is installed (used by removal function)
 check_package_installed() {
     local pkg="$1"
+    if [[ "$KODACHI_PKG_FAMILY" != "apt" ]]; then
+        kodachi_native_debian_pkg_present "$pkg"
+        return
+    fi
     if dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q "install ok installed"; then
         return 0
     else
@@ -5146,6 +6091,10 @@ remove_kicksecure_ramwipe_and_restore_initramfs
 # Function to check if package is installed
 check_package() {
     local pkg="$1"
+    if [[ "$KODACHI_PKG_FAMILY" != "apt" ]]; then
+        kodachi_native_debian_pkg_present "$pkg"
+        return
+    fi
     if dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q "install ok installed"; then
         return 0
     else
@@ -5228,7 +6177,12 @@ install_category_interactive() {
             echo ""
             print_highlight "To install $category packages manually:"
             echo ""
+            if [[ "$KODACHI_PKG_FAMILY" != "apt" ]]; then
+                # The prepared hints are apt command lines; give the translated one instead.
+                echo "  $(kodachi_native_manual_command "$packages")"
+            else
             echo "$manual_info"
+            fi
             echo ""
             return 1
         fi
@@ -5236,11 +6190,46 @@ install_category_interactive() {
 }
 
 # Function to install packages with status display
+# >>> kodachi_mask_i2pd_before_install (twin: this installer and the ISO's i2pd install hook,
+#     pinned byte-identical by a regression test)
+# The Debian i2pd package ENABLES AND STARTS i2pd.service on install, and that service runs on
+# clearnet as a published router. Kodachi runs its own client-only i2pd through Tor instead
+# (routing-switch i2p-enable, unit kodachi-i2p.service). So before i2pd is installed for the first
+# time, the package's unit is masked and its start is refused. When i2pd is already installed, the
+# user's own setup is left exactly as it is.
+# usage: kodachi_mask_i2pd_before_install <root>   (/ for this system, the chroot's / in an ISO hook)
+kodachi_mask_i2pd_before_install() {
+    local root="${1:-/}" status unit
+    root="${root%/}"
+    unit="$root/etc/systemd/system/i2pd.service"
+    status="$(dpkg-query --admindir="$root/var/lib/dpkg" -W -f='${db:Status-Status}' i2pd 2>/dev/null || true)"
+    if [ "$status" = "installed" ]; then
+        echo "i2pd: already installed here, so i2pd.service is left exactly as it is"
+        return 0
+    fi
+    if [ -L "$unit" ] && [ "$(readlink "$unit")" = "/dev/null" ]; then
+        echo "i2pd: i2pd.service is already masked (undo: systemctl unmask i2pd)"
+        return 0
+    fi
+    if [ -e "$unit" ] || [ -L "$unit" ]; then
+        echo "i2pd: $unit exists and is not a mask; it is left alone, check it by hand before installing i2pd" >&2
+        return 1
+    fi
+    mkdir -p "$root/etc/systemd/system" && ln -s /dev/null "$unit" || return 1
+    echo "i2pd: masked i2pd.service before installing i2pd, so the package cannot start it on clearnet (undo: systemctl unmask i2pd)"
+}
+# <<< kodachi_mask_i2pd_before_install
+
 install_packages() {
     local packages="$1"
     local category="$2"
     local to_install=""
     local failed_list=""
+
+    if [[ "$KODACHI_PKG_FAMILY" != "apt" ]]; then
+        install_packages_native "$packages" "$category"
+        return
+    fi
 
     print_step "Installing $category packages..."
     print_verbose "========== CATEGORY: $category =========="
@@ -5257,6 +6246,12 @@ install_packages() {
         echo 'ttf-mscorefonts-installer msttcorefonts/accepted-mscorefonts-eula select true' \
             | debconf-set-selections 2>/dev/null || true
     fi
+
+    # Mask the package's own clearnet i2pd.service before a first install of i2pd.
+    # No-op when i2pd is not in this install set.
+    case " $packages " in
+        *" i2pd "*) kodachi_mask_i2pd_before_install / || print_warning "i2pd: could not mask i2pd.service; i2pd is skipped" ;;
+    esac
 
     # Check and display status for each package
     for pkg in $packages; do
@@ -5423,6 +6418,20 @@ install_packages() {
 
 # Function to handle contrib/non-free packages
 install_contrib_packages() {
+    # contrib/non-free is a Debian repository component. On pacman and dnf the same two
+    # packages come from the official repositories where they exist, and v2ray-plugin
+    # falls back to its GitHub release exactly as it does on Debian.
+    if [[ "$KODACHI_PKG_FAMILY" != "apt" ]]; then
+        print_step "Checking v2ray and v2ray-plugin..."
+        install_packages_native "$CONTRIB_PACKAGES" "Proxy plugin"
+        if ! command -v v2ray-plugin &>/dev/null && ! command -v ss-v2ray-plugin &>/dev/null \
+           && ! check_package "shadowsocks-v2ray-plugin"; then
+            print_step "Installing v2ray-plugin from GitHub (not in the $KODACHI_PKG_LABEL repositories)..."
+            install_v2ray_plugin_github || print_warning "v2ray-plugin could not be installed"
+        fi
+        return 0
+    fi
+
     print_step "Checking contrib/non-free package requirements..."
 
     local v2ray_plugin_installed=false
@@ -5540,8 +6549,8 @@ install_v2ray() {
         echo -e "${BLUE}[INFO]${NC} v2ray: installing from refreshed offline cache"
         echo -e "${BLUE}[INFO]${NC}        $cache_zip ($(du -h "$cache_zip" 2>/dev/null | cut -f1))"
         local tmpd
-        tmpd="$(mktemp -d /tmp/v2ray-cache-XXXXXX)"
-        if unzip -q "$cache_zip" -d "$tmpd"; then
+        tmpd="$(mktemp -d /tmp/v2ray-cache-XXXXXX 2>/dev/null)" || tmpd=""
+        if [[ -n "$tmpd" && -d "$tmpd" ]] && unzip -q "$cache_zip" -d "$tmpd"; then
             if [ -f "$tmpd/v2ray" ]; then
                 install -d -m 0755 /usr/local/bin /usr/local/share/v2ray /etc/v2ray 2>/dev/null
                 install -m 0755 -o root -g root "$tmpd/v2ray" /usr/local/bin/v2ray 2>/dev/null || cp "$tmpd/v2ray" /usr/local/bin/v2ray
@@ -5562,19 +6571,19 @@ install_v2ray() {
     # Kodachi's own signed package first, exactly like install_xray does: it is verified by
     # the repo GPG key, so it beats every unverified upstream path below.
     #
-    # Accuracy note, corrected 2026-08-06: this comment used to say the package "tracks a
-    # vendored upstream version from a PINNED tag". It does not. `installers/
-    # vendor-thirdparty.sh:60` resolves it with `latest_tag v2fly/v2ray-core`, so the
+    # The package does NOT track a vendored upstream version from a
+    # PINNED tag. The vendoring script
+    # resolves it with `latest_tag v2fly/v2ray-core`, so the
     # package tracks whatever was latest WHEN THE PACKAGE WAS BUILT. The real guarantee
     # here is the GPG signature and a version frozen at package build time, not a pinned
-    # upstream tag, and overstating it is how the ungated path below survived review.
+    # upstream tag; treating it as pinned would hide the ungated path below.
     if kodachi_try_packaged_install "kodachi-v2ray" "v2ray"; then
         return 0
     fi
 
-    # GATE, added 2026-08-06 after an external review caught this.
+    # GATE.
     #
-    # The remediation earlier the same day gated the fhs-install-v2ray FALLBACK below and
+    # An earlier fix gated the fhs-install-v2ray FALLBACK below and
     # left THIS path open, which was the wrong one of the two: this is the path that
     # actually runs. `releases/latest` is a MOVING target fetched over the network with no
     # hash, no signature and no pinned tag, unzipped, and installed to /usr/local/bin as
@@ -5586,8 +6595,8 @@ install_v2ray() {
     # because nothing follows xray's gate, and wrong HERE: install_v2ray has 68 more lines
     # after this point, including the Debian-signed `apt-get install v2ray` near the end. A
     # bare return amputated a working, verified install path, so a default machine with no
-    # packaged install and no cache went from "installs v2ray from apt" to "exits 1". An
-    # external inspection caught it. The unverified download is skipped; the verified paths
+    # packaged install and no cache went from "installs v2ray from apt" to "exits 1".
+    # The unverified download is skipped; the verified paths
     # below still run, which is exactly what the second gate in this same function does.
     local v2ray_upstream_zip_allowed=1
     # THE ASSET NAME CARRIES THE ARCHITECTURE and this one is x86-64 only:
@@ -5615,15 +6624,16 @@ install_v2ray() {
     if [ "$v2ray_upstream_zip_allowed" -eq 1 ]; then
     print_warning "Falling back to the UNPINNED upstream v2ray release (KODACHI_ALLOW_UNPINNED_UPSTREAM=1)"
 
-    # 2026-05-26: pull v2ray-linux-64.zip from GitHub releases/latest. The older path used
-    # fhs-install-v2ray, which lags upstream badly (5.40.0 against 5.49.0 when measured),
+    # Pull v2ray-linux-64.zip from GitHub releases/latest. The older path used
+    # fhs-install-v2ray, which lags upstream badly (5.40.0 against 5.49.0 at one point),
     # and the apt path is older still. Latest-at-install-time is deliberate so a clean ISO
     # build is not months behind, and it is exactly why the gate above exists.
     echo "Installing v2ray from GitHub releases/latest..."
     local v2ray_url="https://github.com/v2fly/v2ray-core/releases/latest/download/v2ray-linux-64.zip"
     local tmpd
-    tmpd="$(mktemp -d /tmp/v2ray-install-XXXXXX)"
-    if kodachi_download_first "$v2ray_url" "$tmpd/v2ray-linux-64.zip"; then
+    tmpd="$(mktemp -d /tmp/v2ray-install-XXXXXX 2>/dev/null)" || tmpd=""
+    # An empty name would download to /v2ray-linux-64.zip and unzip into the cwd as root.
+    if [[ -n "$tmpd" && -d "$tmpd" ]] && kodachi_download_first "$v2ray_url" "$tmpd/v2ray-linux-64.zip"; then
         if unzip -q "$tmpd/v2ray-linux-64.zip" -d "$tmpd" 2>/dev/null; then
             install -d -m 0755 /usr/local/bin /usr/local/share/v2ray /etc/v2ray 2>/dev/null
             install -m 0755 -o root -g root "$tmpd/v2ray" /usr/local/bin/v2ray 2>/dev/null || cp "$tmpd/v2ray" /usr/local/bin/v2ray
@@ -5657,25 +6667,33 @@ install_v2ray() {
         print_info "To use it anyway, re-run with: KODACHI_ALLOW_UNPINNED_UPSTREAM=1"
     else
         print_warning "Falling back to the UNPINNED upstream fhs-install-v2ray script (KODACHI_ALLOW_UNPINNED_UPSTREAM=1)"
-        if retry_download "https://github.com/v2fly/fhs-install-v2ray/raw/master/install-release.sh" "/tmp/v2ray-install.sh"; then
-            # Same sanity + disclosure as install_xray: refuse anything that is
-            # not a bash script, and print the SHA256 so an admin can compare it
-            # against a known-good value in the build log.
-            if head -1 /tmp/v2ray-install.sh | grep -q "^#!.*bash"; then
-                echo -e "${BLUE}[INFO]${NC} v2ray installer script SHA256: ${CYAN}$(sha256sum /tmp/v2ray-install.sh | cut -d' ' -f1)${NC}"
-                if timeout 120 bash /tmp/v2ray-install.sh; then
-                    rm -f /tmp/v2ray-install.sh
-                    if command -v v2ray &>/dev/null; then
-                        print_success "v2ray installed from fhs-install-v2ray (unpinned upstream)"
-                        return 0
+        # A private directory, never /tmp/v2ray-install.sh: root EXECUTES this file, so a
+        # script planted or swapped under the fixed name before the run ran as root.
+        local fhs_dir="" fhs_script=""
+        fhs_dir="$(mktemp -d /tmp/kodachi-v2ray-fhs.XXXXXX 2>/dev/null)" || fhs_dir=""
+        if [[ -z "$fhs_dir" || ! -d "$fhs_dir" ]]; then
+            print_error "Could not create a private temporary directory"
+            fhs_dir=""
+        else
+            fhs_script="$fhs_dir/install-release.sh"
+            if retry_download "https://github.com/v2fly/fhs-install-v2ray/raw/master/install-release.sh" "$fhs_script"; then
+                # Same sanity + disclosure as install_xray: refuse anything that is
+                # not a bash script, and print the SHA256 so an admin can compare it
+                # against a known-good value in the build log.
+                if head -1 "$fhs_script" | grep -q "^#!.*bash"; then
+                    echo -e "${BLUE}[INFO]${NC} v2ray installer script SHA256: ${CYAN}$(sha256sum "$fhs_script" | cut -d' ' -f1)${NC}"
+                    if timeout 120 bash "$fhs_script"; then
+                        rm -rf "$fhs_dir"
+                        if command -v v2ray &>/dev/null; then
+                            print_success "v2ray installed from fhs-install-v2ray (unpinned upstream)"
+                            return 0
+                        fi
                     fi
                 else
-                    rm -f /tmp/v2ray-install.sh
+                    print_error "Downloaded v2ray installer is not a valid bash script"
                 fi
-            else
-                print_error "Downloaded v2ray installer is not a valid bash script"
-                rm -f /tmp/v2ray-install.sh
             fi
+            rm -rf "$fhs_dir" 2>/dev/null || true
         fi
     fi
 
@@ -5695,9 +6713,9 @@ install_v2ray() {
 
 # Function to install xray.
 #
-# 2026-05-26 (Bug Q): prefer the cached binary from
+# Prefer the cached binary from
 # `/opt/kodachi-offline-packages/external-proxy-binaries-cache/Xray-linux-64.zip`
-# (populated by build-iso.sh::ensure_latest_proxy_binaries_cache), that
+# (populated by the ISO build), that
 # cache is checked against upstream every refresh build, so the ISO is
 # never more than one ISO cycle out of date. Fall back to the upstream
 # curl|bash installer only when the cache is absent (network install on
@@ -5716,8 +6734,8 @@ install_xray() {
         echo -e "${BLUE}[INFO]${NC} xray: installing from offline cache"
         echo -e "${BLUE}[INFO]${NC}        $cache_zip ($(du -h "$cache_zip" 2>/dev/null | cut -f1))"
         local tmpd
-        tmpd="$(mktemp -d /tmp/xray-cache-XXXXXX)"
-        if unzip -q "$cache_zip" -d "$tmpd"; then
+        tmpd="$(mktemp -d /tmp/xray-cache-XXXXXX 2>/dev/null)" || tmpd=""
+        if [[ -n "$tmpd" && -d "$tmpd" ]] && unzip -q "$cache_zip" -d "$tmpd"; then
             install -m 0755 -o root -g root "$tmpd/xray" /usr/local/bin/xray 2>/dev/null || \
                 cp "$tmpd/xray" /usr/local/bin/xray
             chmod 0755 /usr/local/bin/xray
@@ -5752,7 +6770,15 @@ install_xray() {
     print_warning "Falling back to the UNPINNED upstream xray installer (KODACHI_ALLOW_UNPINNED_UPSTREAM=1)"
     echo "Downloading and installing xray (cache absent or stale)..."
 
-    local xray_script="/tmp/xray-install-$$.sh"
+    # A private directory, never /tmp/xray-install-$$.sh: root EXECUTES this file and $$ is
+    # predictable, so a script planted under that name before the download ran as root.
+    local xray_dir=""
+    xray_dir="$(mktemp -d /tmp/kodachi-xray-install.XXXXXX 2>/dev/null)" || xray_dir=""
+    if [[ -z "$xray_dir" || ! -d "$xray_dir" ]]; then
+        print_error "Could not create a private temporary directory"
+        return 1
+    fi
+    local xray_script="$xray_dir/install-release.sh"
     if retry_download "https://github.com/XTLS/Xray-install/raw/main/install-release.sh" "$xray_script"; then
         # Basic sanity check: verify it's a bash script
         if head -1 "$xray_script" | grep -q "^#!.*bash"; then
@@ -5761,22 +6787,23 @@ install_xray() {
             echo -e "${BLUE}[INFO]${NC} xray installer script SHA256: ${CYAN}${script_hash}${NC}"
 
             # Execute the verified script
-            if timeout 120 bash "$xray_script" install -u root; then
-                print_success "xray installed successfully"
-                rm -f "$xray_script"
+            if timeout 120 bash "$xray_script" install; then
+                systemctl disable --now xray.service >/dev/null 2>&1 || true; print_success "xray installed successfully (Kodachi starts it itself; the upstream xray.service is left disabled)"
+                rm -rf "$xray_dir"
                 return 0
             else
                 print_error "Failed to install xray"
-                rm -f "$xray_script"
+                rm -rf "$xray_dir"
                 return 1
             fi
         else
             print_error "Downloaded xray installer is not a valid bash script"
-            rm -f "$xray_script"
+            rm -rf "$xray_dir"
             return 1
         fi
     else
         print_error "Failed to download xray installer"
+        rm -rf "$xray_dir"
         return 1
     fi
 }
@@ -5790,7 +6817,7 @@ install_mieru() {
     local resolved_mieru_url=""
 
     # Check if upgrade is needed
-    arch="$(dpkg --print-architecture 2>/dev/null || echo "amd64")"
+    arch="$(dpkg --print-architecture 2>/dev/null || kodachi_uname_deb_arch)"
     case "$arch" in
         amd64|arm64|armhf) ;;
         *)
@@ -5821,7 +6848,47 @@ install_mieru() {
         print_step "Installing mieru v$MIERU_VERSION..."
     fi
 
-    local temp_file="/tmp/mieru_${MIERU_VERSION}_${arch}.deb"
+    local temp_file=""
+
+    # pacman/dnf: no dpkg, so take the same release's portable tarball, which carries the
+    # one static `mieru` binary the .deb installs (v3.39.0 ships a single file).
+    if [[ "$KODACHI_PKG_FAMILY" != "apt" ]]; then
+        local tar_url="${resolved_mieru_url%_${arch}.deb}_linux_${arch}.tar.gz"
+        # A private directory (root, so never a predictable /tmp name).
+        local tar_dir
+        tar_dir="$(mktemp -d /tmp/kodachi-mieru-XXXXXX 2>/dev/null || true)"
+        if [[ -z "$tar_dir" || ! -d "$tar_dir" ]]; then
+            print_error "Could not create a private temporary directory for mieru"
+            return 1
+        fi
+        echo "Downloading mieru client (portable tarball)..."
+        # A failure returns 1 so kodachi_optional_component lists mieru in the closing
+        # summary instead of the run ending as if it had installed.
+        local mieru_ok=1
+        if [[ "$tar_url" == *.tar.gz ]] && kodachi_download_first "$tar_url" "$tar_dir/mieru.tar.gz"; then
+            if tar -xzf "$tar_dir/mieru.tar.gz" -C "$tar_dir" mieru 2>/dev/null && [[ -f "$tar_dir/mieru" ]] \
+               && install -m 0755 "$tar_dir/mieru" /usr/local/bin/mieru; then
+                print_success "mieru client installed to /usr/local/bin/mieru"
+                mieru_ok=0
+            else
+                print_error "Failed to extract mieru from $tar_url"
+            fi
+        else
+            print_error "Failed to download mieru client"
+        fi
+        rm -rf "$tar_dir"
+        return "$mieru_ok"
+    fi
+
+    # A private directory, never /tmp/mieru_<ver>_<arch>.deb: root hands this file to
+    # dpkg -i, and the version-and-arch name was predictable, so a planted .deb ran its maintainer scripts as root.
+    local deb_dir=""
+    deb_dir="$(mktemp -d /tmp/kodachi-mieru-deb.XXXXXX 2>/dev/null)" || deb_dir=""
+    if [[ -z "$deb_dir" || ! -d "$deb_dir" ]]; then
+        print_error "Could not create a private temporary directory for mieru"
+        return 1
+    fi
+    temp_file="$deb_dir/mieru_${MIERU_VERSION}_${arch}.deb"
 
     echo "Downloading mieru client..."
     if kodachi_download_first "$resolved_mieru_url" "$temp_file"; then
@@ -5835,12 +6902,12 @@ install_mieru() {
 
         # Install with dpkg then fix dependencies
         if dpkg -i "$temp_file"; then
-            rm -f "$temp_file"
+            rm -rf "$deb_dir"
             print_success "mieru client installed successfully"
         else
             echo "Fixing dependencies..."
             apt-get install -f -y
-            rm -f "$temp_file"
+            rm -rf "$deb_dir"
 
             if command -v mieru &>/dev/null; then
                 print_success "mieru client installed with dependency fixes"
@@ -5849,6 +6916,7 @@ install_mieru() {
             fi
         fi
     else
+        rm -rf "$deb_dir"
         print_error "Failed to download mieru client"
     fi
 }
@@ -5896,15 +6964,24 @@ install_hysteria2() {
     local version="$HYSTERIA2_VERSION"
     local url="https://github.com/apernet/hysteria/releases/download/app/v${version}/hysteria-linux-${arch}"
 
+    # A private directory, never /tmp/hysteria: root moves this file into /usr/local/bin,
+    # so a binary planted or swapped under the fixed name became a root-installed command.
+    local hy_dir=""
+    hy_dir="$(mktemp -d /tmp/kodachi-hysteria.XXXXXX 2>/dev/null)" || hy_dir=""
+    if [[ -z "$hy_dir" || ! -d "$hy_dir" ]]; then
+        print_error "Could not create a private temporary directory"
+        return 1
+    fi
+
     echo "Downloading hysteria2..."
-    if kodachi_download_first "$url" "/tmp/hysteria"; then
-        mv /tmp/hysteria /usr/local/bin/hysteria
+    if kodachi_download_first "$url" "$hy_dir/hysteria"; then
+        mv "$hy_dir/hysteria" /usr/local/bin/hysteria
         chmod 755 /usr/local/bin/hysteria
         print_success "hysteria2 installed successfully"
     else
         print_error "Failed to download hysteria2"
-        rm -f /tmp/hysteria 2>/dev/null || true
     fi
+    rm -rf "$hy_dir" 2>/dev/null || true
 }
 
 # Function to install ck-client (Cloak transport client for OpenVPN-over-Cloak).
@@ -5928,8 +7005,8 @@ install_cloak_client() {
     #
     # kodachi-cloak-CLIENT, not kodachi-cloak. The published kodachi-cloak deb ships
     # ck-SERVER, which is the VPS half: installing it on a desktop yields no ck-client and
-    # openvpn-cloak still cannot start. The client package is new as of 2026-08-25
-    # (installers/vendor-thirdparty.sh), pinned to the same Cloak release as the server.
+    # openvpn-cloak still cannot start. The client package is
+    # pinned to the same Cloak release as the server.
     if kodachi_try_packaged_install "kodachi-cloak-client" "ck-client"; then
         return 0
     fi
@@ -5957,10 +7034,14 @@ install_cloak_client() {
     # mktemp, not /tmp/<name>-$$: this runs as root and $$ is predictable, so a
     # world-writable /tmp gives a window between the sha256 check and the mv.
     local tmp=""
-    tmp="$(mktemp -t ck-client.dl.XXXXXX)"
+    tmp="$(mktemp -t ck-client.dl.XXXXXX 2>/dev/null)" || tmp=""
+    if [[ -z "$tmp" || ! -f "$tmp" ]]; then
+        print_error "Could not create a private temporary file for ck-client"
+        return 1
+    fi
 
     echo "Downloading ck-client v${version}..."
-    if kodachi_download_first "$url" "$tmp"; then
+    if kodachi_download_first "$url" "$tmp" "$want_sha"; then
         local got_sha=""
         got_sha="$(sha256sum "$tmp" | cut -d' ' -f1)"
         if [[ "$got_sha" == "$want_sha" ]]; then
@@ -6030,11 +7111,11 @@ install_amneziawg_tools() {
     # KODACHI_ALLOW_UNPINNED_UPSTREAM=1 and is therefore OFF by default, correctly, because
     # it clones a moving branch and runs `make install` as root. The consequence nobody had
     # written down is that a default bash install produced NO awg at all, while the
-    # dashboard went on offering AmneziaWG as a protocol. Measured 2026-08-25 on a clean
+    # dashboard went on offering AmneziaWG as a protocol. On a clean
     # Debian 13 box installed from the channel: awg, awg-quick and ck-client all absent.
     #
     # The packaged path has none of the properties that gate exists to refuse: the two debs
-    # are built from COMMIT-PINNED sources by installers/build-amneziawg-debs.sh, and apt
+    # are built from COMMIT-PINNED sources by the AmneziaWG deb build, and apt
     # verifies the repo GPG signature before unpacking anything. So it runs unconditionally
     # and the gate below stays exactly as strict as it was for the source fallback.
     install_amneziawg_module
@@ -6048,8 +7129,8 @@ install_amneziawg_tools() {
     # no commit pin, no hash and no signature, then runs `make install` AS ROOT after
     # silently apt-installing build-essential. That is precisely the class
     # kodachi_upstream_unpinned_allowed() was written for (see its comment above), and it
-    # was the only unpinned path in this file with no gate in front of it. It reached the
-    # public download copy on 2026-08-19 when the five shipping copies were union-merged,
+    # was the only unpinned path in this file with no gate in front of it, and it
+    # ships in the public download copy,
     # so the gate goes in before anyone runs it from there.
     #
     # SKIP-AND-CONTINUE with return 0, not `return 1`: awg/awg-quick are optional userland
@@ -6064,7 +7145,11 @@ install_amneziawg_tools() {
     fi
 
     if ! command -v make >/dev/null 2>&1 || ! command -v gcc >/dev/null 2>&1; then
+        if [[ "$KODACHI_PKG_FAMILY" != "apt" ]]; then
+            install_packages_native "build-essential" "amneziawg-tools build" >/dev/null 2>&1 || true
+        else
         apt-get install -y -qq --no-install-recommends build-essential >/dev/null 2>&1 || true
+        fi
     fi
 
     local tmp=""
@@ -6086,11 +7171,11 @@ install_amneziawg_tools() {
 install_kloak() {
     print_step "Checking kloak installation..."
 
-    local resolved_kloak_version=""
-    resolved_kloak_version="$(resolve_latest_github_tag_version "vmonaco/kloak" "$KLOAK_VERSION" 's/^v//')"
-    if [[ -n "$resolved_kloak_version" ]]; then
-        KLOAK_VERSION="$resolved_kloak_version"
-    fi
+    # kloak is built at KLOAK_VERSION exactly, never at the newest upstream tag: its start helper, its unit
+    # options and the touchpad entry (90-kodachi-kloak.quirks matches kloak's virtual keyboard by its name,
+    # "kloak") were all measured on 0.2, and a newer kloak can rename its device or change its options.
+    # Moving to a new kloak means measuring those again and moving KLOAK_VERSION
+    # and KLOAK_SOURCE_SHA256 together.
 
     # Special handling for kloak - it doesn't support version reporting
     # kloak v0.2 has no --version flag, so we just check if binary exists
@@ -6104,18 +7189,23 @@ install_kloak() {
 
     # Try compilation first (preferred method for control)
     print_info "Attempting to compile kloak from source..."
-    if install_kloak_from_source; then
+    local from_source_rc=0
+    install_kloak_from_source || from_source_rc=$?
+    if [[ "$from_source_rc" -eq 0 ]]; then
         setup_kloak_service "compiled"
         return 0
+    elif [[ "$from_source_rc" -eq 2 ]]; then
+        # the downloaded source is not the checked release: no other kloak is installed in its place
+        print_error "kloak was not installed: the downloaded source is not the release Kodachi checked"
+        return 1
     else
-        print_warning "Compilation failed, trying Whonix repository as fallback..."
-        if install_kloak_from_repository; then
-            setup_kloak_service "repository"
-            return 0
-        else
-            print_error "Failed to install kloak via both compilation and repository"
-            return 1
-        fi
+        # 2026-11-23: no fallback. install_kloak_from_repository (kept below, no longer called) added the
+        # deb.whonix.org repository and its key, which remove_iso_whonix_repository takes away from installed
+        # machines, and installed a kloak whose version, unit and device name were never measured here (its own
+        # kloak.service also kept Kodachi's unit and touchpad entry from being written).
+        print_error "Hide Typing Rhythm (kloak) could not be built from source, so it was not installed"
+        print_info "Install the kloak build tools (a C compiler, make, pkg-config, and the libsodium and libevdev development files), then run this installer again"
+        return 1
     fi
 }
 
@@ -6123,19 +7213,28 @@ install_kloak() {
 install_kloak_from_source() {
     print_step "Compiling kloak from source..."
     
-    local temp_dir="/tmp/kloak-install-$$"
+    local temp_dir=""
     
     # Install build dependencies
     print_info "Installing build dependencies..."
+    if [[ "$KODACHI_PKG_FAMILY" != "apt" ]]; then
+        install_packages_native "make pkgconf libsodium-dev libevdev-dev libevdev2 build-essential" "kloak build"
+        if ! command -v make >/dev/null 2>&1 || ! command -v gcc >/dev/null 2>&1; then
+            print_error "Failed to install build dependencies for kloak"
+            return 1
+        fi
+    else
     apt-get update 2>/dev/null || true
     if ! apt-get install -y make pkgconf libsodium-dev libevdev-dev libevdev2 build-essential 2>&1 | tail -5; then
         print_error "Failed to install build dependencies for kloak"
         return 1
     fi
+    fi
     
     # Download source
     print_info "Downloading kloak v${KLOAK_VERSION} source..."
-    mkdir -p "$temp_dir"
+    # Private directory (see install_dnscrypt_github): root compiles and installs from here.
+    temp_dir="$(mktemp -d /tmp/kloak-install-XXXXXX 2>/dev/null)" || { print_error "Could not create a private temporary directory"; return 1; }
     cd "$temp_dir" || return 1
     
     if retry_download "https://github.com/vmonaco/kloak/archive/v${KLOAK_VERSION}.tar.gz" "kloak.tar.gz"; then
@@ -6144,6 +7243,14 @@ install_kloak_from_source() {
         # Extract and compile
         if tar xf kloak.tar.gz 2>/dev/null; then
             cd "kloak-${KLOAK_VERSION}" || return 1
+
+            local kloak_source_sum=""
+            kloak_source_sum="$(sha256sum Makefile src/eventcap.c src/keycodes.c src/keycodes.h src/main.c 2>/dev/null | sha256sum | cut -d' ' -f1)"
+            if [[ "$kloak_source_sum" != "$KLOAK_SOURCE_SHA256" ]]; then
+                print_error "kloak v${KLOAK_VERSION} source is not the release Kodachi checked (${kloak_source_sum:-unreadable}); it is not built"
+                cd / && rm -rf "$temp_dir"
+                return 2
+            fi
             
             print_info "Compiling kloak..."
             if make all >/dev/null 2>&1; then
@@ -6174,6 +7281,11 @@ install_kloak_from_source() {
 
 # Function to install kloak from Whonix repository
 install_kloak_from_repository() {
+    # The Whonix repository is an apt repository; there is no pacman or dnf equivalent.
+    if [[ "$KODACHI_PKG_FAMILY" != "apt" ]]; then
+        print_warning "kloak has no $KODACHI_PKG_LABEL package and the Whonix repository is apt-only"
+        return 1
+    fi
     print_step "Installing kloak from Whonix repository..."
     
     # Check if Whonix repository is already configured
@@ -6196,7 +7308,7 @@ install_kloak_from_repository() {
         
         # Add repository
         print_info "Adding Whonix repository..."
-        # Suite follows this system's Debian release (audit 2026-09-17, L24): the
+        # Suite follows this system's Debian release: the
         # hardcoded bullseye suite pointed a trixie system at a two-releases-old
         # repository. deb.whonix.org publishes bookworm and trixie; anything else
         # falls back to trixie, the release Kodachi 10.x targets.
@@ -6255,75 +7367,43 @@ setup_kloak_service() {
 
 # Function to create kloak systemd service file
 create_kloak_service_file() {
-    # THIS UNIT MUST MATCH health-control's TEMPLATE (kloak_integration.rs,
-    # install_kloak_service). It previously did not, and the divergence was
-    # reachable: this installer writes /etc/systemd/system/kloak.service and
-    # then prints "use 'systemctl start kloak' to activate", so a user who
-    # follows that instruction gets THIS unit, never health-control's. Before
-    # this change that meant an unhardened kloak with no input device.
+    # THIS UNIT IS health-control's TEMPLATE (kloak_integration.rs, kloak_unit_content) and
+    # the kodachi-kloak package's unit, word for word. It is written only when no kloak unit
+    # exists (setup_kloak_service checks), for a kloak compiled from source.
     #
-    # Two things were wrong and both are fixed here:
-    #
-    # 1. ExecStart had NO ARGUMENTS, so kloak auto-detected a keyboard, failed
-    #    with "Unable to find a keyboard. Specify which input device to use with
-    #    the -r parameter" on machines that plainly have one, and looped under
-    #    Restart=on-failure. The device is machine-specific, so the installer
-    #    cannot hardcode it: it now detects the same way health-control does,
-    #    a device whose Handlers carry BOTH kbd and leds, which excludes Power
-    #    Button and PC Speaker.
-    #
-    # 2. The hardening set was WEAKER than health-control's: it had no
-    #    DevicePolicy, and no ProtectKernelLogs, ProtectClock, ProtectHostname,
-    #    RestrictSUIDSGID, RestrictNamespaces, LockPersonality,
-    #    MemoryDenyWriteExecute or SystemCallArchitectures. Starting kloak
-    #    outside the dashboard therefore ran it with less isolation than the
-    #    dashboard applies, silently.
+    # 2026-11-23: no input event number. This function used to detect a keyboard here and
+    # write `-r /dev/input/eventN` into /etc/systemd/system/kloak.service. Event numbers
+    # follow probe order, so after a reboot kloak could read another device, and this /etc
+    # unit outranked the packaged one. Now ExecStartPre runs `health-control kloak-prestart`
+    # (the packaged path, /opt/kodachi/dashboard/hooks), which picks the keyboard at every
+    # start and waits until no key is held on it. Until health-control is installed the unit
+    # does not start (ConditionPathExists: skipped, not failed).
     #
     # DeviceAllow=char-input, NOT /dev/input/*. systemd does not glob there: it
     # takes a device node path or a char-/block- group, so the glob would match
-    # nothing and grant no input device at all, failing at runtime with EPERM
-    # while the same command by hand succeeds. Measured 2026-08-18.
-    local kloak_device
-    kloak_device="$(awk '
-        /^N: Name=/ { name = $0 }
-        /^H: Handlers=/ {
-            if ($0 ~ /kbd/ && $0 ~ /leds/ &&
-                name !~ /Power Button|Sleep Button|PC Speaker|Video Bus|Mouse/) {
-                # Strip the directive prefix first: the event node can be the FIRST
-                # handler, and it is then glued to "Handlers=" and matches nothing.
-                handlers = $0; sub(/^H: Handlers=/, "", handlers);
-                n = split(handlers, hf, " ");
-                for (i = 1; i <= n; i++) if (hf[i] ~ /^event[0-9]+$/) { print "/dev/input/" hf[i]; exit }
-            }
-        }
-    ' /proc/bus/input/devices 2>/dev/null)"
-
-    local kloak_exec="/usr/local/bin/kloak"
-    if [ -n "$kloak_device" ] && [ -e "$kloak_device" ]; then
-        kloak_exec="/usr/local/bin/kloak -r $kloak_device"
-        print_info "kloak will read from $kloak_device"
-    else
-        print_warning "No keyboard found for kloak; the service will not start until one is set with 'health-control kloak-configure --device /dev/input/eventN'"
-    fi
-
-    cat > /etc/systemd/system/kloak.service << EOF
+    # nothing and grant no input device at all, failing at runtime with EPERM.
+    cat > /etc/systemd/system/kloak.service << 'KLOAKUNIT'
 [Unit]
 Description=Kloak - Keystroke Anonymization
 Documentation=https://github.com/vmonaco/kloak
 After=multi-user.target
+StartLimitIntervalSec=120
+StartLimitBurst=5
+ConditionPathExists=/opt/kodachi/dashboard/hooks/health-control
 
 [Service]
 Type=simple
-ExecStart=$kloak_exec
+TimeoutStartSec=30
+RuntimeDirectory=kloak
+RuntimeDirectoryMode=0700
+EnvironmentFile=-/run/kloak/device.env
+ExecCondition=/bin/sh -c 'for p; do [ ! -L "$$p" ] && [ -O "$$p" ] && [ -z "$$(find "$$p" -maxdepth 0 -perm /022)" ] || exit 1; done' kloak-helper-check "/opt/kodachi/dashboard/hooks/health-control" "/opt/kodachi/dashboard/hooks" "/opt/kodachi/dashboard" "/opt/kodachi"
+ExecStartPre=+"/opt/kodachi/dashboard/hooks/health-control" kloak-prestart
+ExecStart="/usr/local/bin/kloak" -r ${KLOAK_DEVICE}
 Restart=on-failure
 RestartSec=5
 User=root
-Group=root
 UMask=0077
-
-# Security settings. Kept in step with health-control's template on purpose:
-# starting kloak outside the dashboard must not be less protected than starting
-# it from the dashboard.
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
@@ -6345,11 +7425,25 @@ DeviceAllow=/dev/uinput rw
 
 [Install]
 WantedBy=multi-user.target
-EOF
-    
+KLOAKUNIT
+
+    # 2026-11-23: kloak passes every key on through its own virtual keyboard, named "kloak". libinput
+    # pauses a touchpad while you type only for keyboards it takes as built in, so typing through kloak
+    # never paused it. This entry marks that device built in, and keeps it typing in tablet mode
+    # (ModelTabletModeNoSuspend). The same five lines are written by every kloak installer path.
+    mkdir -p /usr/share/libinput
+    cat > /usr/share/libinput/90-kodachi-kloak.quirks << 'KLOAKQUIRK'
+[Kodachi kloak keyboard]
+MatchUdevType=keyboard
+MatchName=kloak
+AttrKeyboardIntegration=internal
+ModelTabletModeNoSuspend=1
+KLOAKQUIRK
+    chmod 0644 /usr/share/libinput/90-kodachi-kloak.quirks
+
     # Reload systemd to recognize new service
     systemctl daemon-reload
-    print_success "kloak service file created"
+    print_success "kloak service file created (the keyboard is picked at every start)"
 }
 
 # Function to setup DNSCrypt Proxy configuration file
@@ -6565,7 +7659,7 @@ resolve_dnscrypt_binary_path() {
     echo "/usr/local/bin/dnscrypt-proxy"
 }
 
-# Round 11 (A4 class): exit 0 when dns-switch reports that Tor owns system DNS. This is
+# Exit 0 when dns-switch reports that Tor owns system DNS. This is
 # dns-switch's own predicate (status --json, data.system_torrified: the live ruleset first,
 # the tor-switch marker only as a fallback), so there is no second copy of the rule here.
 # No dns-switch, a timeout or unreadable output means "not known to be torrified" (exit 1),
@@ -6602,12 +7696,12 @@ setup_dnscrypt_service() {
     # Enable the DNSCrypt auto-recovery monitor so installed systems also climb back to
     # encrypted DNS automatically after any temporary plaintext fallback (privacy). Matches
     # the live-build 0006 hook; harmless if the units already exist.
-    # Round 11 (B14): quiet in steady state. The 15 s timer wrote 17.5% of a user's boot
+    # Quiet in steady state. The 15 s timer wrote 17.5% of a user's boot
     # journal (PID 1 Starting/Finished lines plus the JSON on stdout); the result is in
     # dns-switch's own log, and a failed run still logs at warning. Same text as
     # dns-switch dnscrypt_monitor_service_unit().
     #
-    # Round 11 (B14 on existing installs): on a PACKAGE UPGRADE the kodachi-hooks-core
+    # On existing installs: on a PACKAGE UPGRADE the kodachi-hooks-core
     # postinst exports KODACHI_CONFIGURE_FROM (the version it replaces). The monitor is then
     # the user's choice, not a fresh setup: `dns-switch disable-dnscrypt-monitor` removes
     # both unit files, and this block used to write them back and enable the timer on every
@@ -6617,10 +7711,9 @@ setup_dnscrypt_service() {
     # KODACHI_CONFIGURE_FROM) keep writing and enabling it. dns-switch's own writer
     # (enable-dnscrypt-monitor) is NOT called here: it also sends a desktop notification,
     # starts a check at once and rewrites the stored DNSCrypt desired state, none of which an
-    # upgrade should do. This text is pinned to its template by
-    # livebuilds/kodachi-terminal-build/tests/test-dnscrypt-units-route-wait-and-quiet-monitor.sh.
+    # upgrade should do. This text matches its template exactly.
     local monitor_unit_dir="${KODACHI_SYSTEMD_UNIT_DIR:-/etc/systemd/system}"
-    # Round 3p (2026-10-24): every start of the timer runs the monitor once. kodachi-hooks-core ships the same file in
+    # Every start of the timer runs the monitor once. kodachi-hooks-core ships the same file in
     # /usr/lib/systemd/system/dnscrypt-monitor.timer.d/; this road may have no hooks-core. Without it an installed
     # system whose disk passphrase holds the boot past 30 s never runs the monitor: Persistent=true drops the boot
     # trigger that has passed, and OnUnitActiveSec has no first run to count from. Written on EVERY run, before the
@@ -6673,15 +7766,34 @@ MONTMR
     fi
     fi
 
-    # Round 11 (A4 class, the upgrade road): an upgrade on a TORRIFIED machine used to stop
+    # The upgrade road: an upgrade on a TORRIFIED machine used to stop
     # and restart dnscrypt-proxy below, so it ran behind Tor's DNS redirect, the state
-    # dns-switch now refuses to create (switch and dnscrypt-set, r11 A4). On an upgrade, ask
+    # dns-switch now refuses to create (switch and dnscrypt-set). On an upgrade, ask
     # dns-switch's own predicate first and leave the service stopped while Tor owns DNS;
     # tor-switch restores DNSCrypt on detorrify. The unit and config above are refreshed
     # either way. A first install cannot be torrified yet, so only upgrades ask.
     if [[ -n "${KODACHI_CONFIGURE_FROM:-}" ]] && dnscrypt_start_blocked_by_tor; then
         print_info "Tor owns system DNS: dnscrypt-proxy stays stopped (detorrify restores it)"
         return 0
+    fi
+
+    # The restart below is this setup's own, so the DNSCrypt monitor must not report it as an outage. Measured on
+    # a test VM upgrade (2026-11-20): the timer, already active again, ran its check one second after the stop
+    # below and sent the user a critical "DNSCrypt is down" card for a restart the package itself made. The timer
+    # is held for those seconds (and any check already running is let finish first), then started again only if
+    # it was running before; a disabled or removed monitor stays as the user left it.
+    local dnscrypt_monitor_held=0
+    if systemctl is-active --quiet dnscrypt-monitor.timer 2>/dev/null; then
+        dnscrypt_monitor_held=1
+        systemctl stop dnscrypt-monitor.timer 2>/dev/null || true
+        # A check in flight is a oneshot in "activating" (is-active says no for it): wait on the state itself.
+        local monitor_wait=0 monitor_state=""
+        while [[ $monitor_wait -lt 30 ]]; do
+            monitor_state="$(systemctl show -p ActiveState --value dnscrypt-monitor.service 2>/dev/null || true)"
+            [[ "$monitor_state" == activating || "$monitor_state" == deactivating ]] || break
+            sleep 1
+            monitor_wait=$((monitor_wait + 1))
+        done
     fi
 
     # Safety: clear stuck systemd jobs before starting (boot race protection)
@@ -6693,6 +7805,8 @@ MONTMR
     print_info "Starting DNSCrypt Proxy service..."
     if ! timeout 75 systemctl start dnscrypt-proxy 2>/dev/null; then
         print_warning "Failed to start DNSCrypt Proxy (will start on next boot)"
+        # the monitor comes back on a failed start too: recovering the proxy is its job
+        if [[ $dnscrypt_monitor_held -eq 1 ]]; then systemctl start dnscrypt-monitor.timer 2>/dev/null || true; fi
         return 0
     fi
 
@@ -6701,6 +7815,9 @@ MONTMR
         print_success "DNSCrypt Proxy service is running"
     else
         print_warning "DNSCrypt Proxy started but not yet active"
+    fi
+    if [[ $dnscrypt_monitor_held -eq 1 ]]; then
+        systemctl start dnscrypt-monitor.timer 2>/dev/null || true
     fi
 }
 
@@ -6728,7 +7845,7 @@ StartLimitBurst=10
 
 [Service]
 Type=simple
-# Round 11 (B6): wait for a ROUTE, not an ICMP reply. Torrify, the kill switch and
+# Wait for a ROUTE, not an ICMP reply. Torrify, the kill switch and
 # health-control block-ping drop ICMP by design, so a ping wait burned its whole
 # budget on every start (15 s per restart on a torrified user's machine) and sent
 # ICMP to Quad9 each time; ip route get is a local lookup that sends nothing.
@@ -6839,8 +7956,7 @@ generate_pihole_setupvars() {
     # person who downloaded the ISO shared a single Pi-hole admin password. BOTH
     # halves shipped: the double-hash in setupVars.conf and the PLAINTEXT in
     # /etc/pihole/.webpassword_initial. Random is not unique when the randomness
-    # happens once, upstream of everybody. Found on the <lab-host> medium by
-    # a reviewer.
+    # happens once, upstream of everybody.
     #
     # In a chroot it ships UNSET. An empty WEBPASSWORD is Pi-hole's own "no
     # password configured" state, so the first real activation sets one normally.
@@ -6923,7 +8039,7 @@ configure_pihole_port() {
             chattr -i "$pihole_config" 2>/dev/null || true
         fi
 
-        # FIX (audit 2026-05-01, Battlestar-Galactica build): idempotent
+        # FIX: idempotent
         # port=5353 enforcement in [dns] section. Combined with the install
         # hook 0012-install-pihole.hook.chroot the previous logic produced 3
         # duplicate `port = 5353` lines under [dns], making pihole-FTL emit
@@ -6951,7 +8067,7 @@ configure_pihole_port() {
         # NOT `|| echo 0`: grep -c PRINTS "0" AND EXITS 1 on no match, so the fallback appends a
         # SECOND "0" and the variable becomes "0\n0". Harmless at this one site because the test
         # below is `= "1"`, which both forms fail identically, but the idiom is a live defect
-        # wherever the value is used as a number (measured 2026-09-24 in build-repo.sh, where it
+        # wherever the value is used as a number (in a build script, where it
         # silently froze a running total). Fixed here so the shape does not get copied again.
         has_canonical=$(grep -cE '^  port = 5353$' "$pihole_config" 2>/dev/null) || has_canonical=0
         has_canonical=${has_canonical//[^0-9]/}; has_canonical=${has_canonical:-0}
@@ -6979,7 +8095,7 @@ configure_pihole_port() {
                 }
             ' "$pihole_config" > "${pihole_config}.tmp" && mv "${pihole_config}.tmp" "$pihole_config"
             # Restore pihole:pihole ownership + 644 perms after the awk-tmp-mv
-            # rewrite (audit 2026-05-01 inspector follow-up): the rewrite path
+            # rewrite: the rewrite path
             # leaves the new file as root:root, which causes pihole-FTL (running
             # as the pihole user) to fail config reads/writes silently. Mirrors
             # the install-hook (0012-install-pihole.hook.chroot) cleanup.
@@ -7105,13 +8221,13 @@ check_dns_services() {
     return 0
 }
 
-# Round 3k (2026-10-22, runbook row 13 on the live test VM): dpkg runs every maintainer script with
-# PATH=/usr/sbin:/usr/bin:/sbin:/bin (measured inside kodachi-pihole's postinst), and the pihole CLI
+# dpkg runs every maintainer script with
+# PATH=/usr/sbin:/usr/bin:/sbin:/bin (as kodachi-pihole's postinst sees it), and the pihole CLI
 # is /usr/local/bin/pihole, so a bare `command -v pihole` failed in EVERY package configure:
 # pihole_runtime_installed read "not installed", run_optional_pihole_setup counted its no-op install
 # as "installed now" and forced a user's running Pi-hole off at each upgrade. Every Pi-hole lookup
 # goes through this finder: PATH first, then the standard system directories (which
-# KODACHI_PIHOLE_SYSTEM_BIN_DIRS replaces, for the installer regression test). Prints the path.
+# KODACHI_PIHOLE_SYSTEM_BIN_DIRS replaces). Prints the path.
 pihole_find_executable() {
     local name="$1" found="" dir=""
     found="$(command -v "$name" 2>/dev/null)" || found=""
@@ -7136,7 +8252,7 @@ pihole_runtime_installed() {
 
 # Shared nonfatal optional-component runner used by the package dispatch. A failed
 # first attempt remains retryable because residue is never treated as installed.
-# Round 3j (2026-10-22, re-inspection 23 R8): is Pi-hole switched on by the user? pihole-FTL
+# Is Pi-hole switched on by the user? pihole-FTL
 # active, or its unit enabled (the literal "enabled": `systemctl is-enabled` also exits 0 for
 # static and generated units). Every earlier run of run_optional_pihole_setup disabled it after
 # installing it, so an enabled or running FTL on a system where Pi-hole was already installed is
@@ -7172,7 +8288,7 @@ run_optional_pihole_setup() {
         fi
     fi
 
-    # Round 3j (2026-10-22, re-inspection 23 R8): kodachi-pihole's postinst runs this on EVERY
+    # kodachi-pihole's postinst runs this on EVERY
     # configure, upgrades included, and the forced disable below stopped FTL and removed every
     # dns-switch Pi-hole rule, so a user who had switched Pi-hole on lost it at each package upgrade.
     # "Disabled by default" is for a Pi-hole this run installed (its upstream installer can leave FTL
@@ -7210,7 +8326,19 @@ install_pihole() {
         return 0
     fi
 
-    # Per live-ISO log audit 2026-09-06 (<lab-host> build 8): this line was
+    # pacman/dnf: the signed kodachi-pihole package is a Debian package, so the only
+    # route left is the unpinned upstream installer, which is opt-in everywhere. Pi-hole
+    # is optional and off by default, so its absence is a note here, not a failure that
+    # ends the run (under `set -e` a bare `install_pihole` returning 1 stopped the whole
+    # installer on Arch, before Security, Advanced, GUI and proxies).
+    if [[ "$KODACHI_PKG_FAMILY" != "apt" ]] && ! kodachi_upstream_unpinned_allowed; then
+        print_info "Pi-hole is optional and off by default. Kodachi's signed kodachi-pihole package is"
+        print_info "Debian-only, and the upstream installer (install.pi-hole.net) is never run unpinned."
+        print_info "To use upstream anyway: KODACHI_ALLOW_UNPINNED_UPSTREAM=1 (Pi-hole supports Fedora, not Arch)"
+        return 0
+    fi
+
+    # This line was
     # unconditional, so /var/log/kodachi-pihole-install.log on the shipped ISO
     # opened with "Pi-hole is not installed. Installing now..." and then closed
     # with "there is nothing further to try here", having installed nothing. The
@@ -7236,7 +8364,7 @@ install_pihole() {
     # below, and it reported "the packaged path (kodachi-pihole) failed" for a path
     # that was never attempted, then returned 1.
     #
-    # MEASURED 2026-09-04 on the <lab-host> beta live ISO (a test VM):
+    # On the <lab-host> beta live ISO:
     # Pi-hole was fully installed and working (kodachi-pihole <lab-host>-6 from the beta
     # channel, /usr/bin/pihole-FTL 28703537 bytes, /etc/pihole/ populated, all of it
     # placed by the offline-cache path in live-build hook 0012), and yet
@@ -7289,6 +8417,24 @@ install_pihole() {
 
     print_warning "Falling back to the UNPINNED upstream Pi-hole installer (KODACHI_ALLOW_UNPINNED_UPSTREAM=1)"
 
+    # A private directory for the script AND its error log, never /tmp/pihole-install-$$.sh
+    # or /tmp/pihole-install.err: root EXECUTES the script and $$ is predictable, so a file
+    # planted under that name before the download ran as root.
+    local pihole_dir=""
+    pihole_dir="$(mktemp -d /tmp/kodachi-pihole-install.XXXXXX 2>/dev/null)" || pihole_dir=""
+    if [[ -z "$pihole_dir" || ! -d "$pihole_dir" ]]; then
+        print_error "Could not create a private temporary directory"
+        return 1
+    fi
+    local pihole_err="$pihole_dir/pihole-install.err"
+    _kodachi_pihole_tmp_done() {
+        if [[ -s "$pihole_err" ]]; then
+            print_info "Last lines of the Pi-hole installer error output:"
+            tail -n 20 "$pihole_err" 2>/dev/null || true
+        fi
+        rm -rf "$pihole_dir" 2>/dev/null || true
+    }
+
     if [[ "$AUTO_YES" == "true" ]]; then
         print_info "Auto mode: Installing Pi-hole with default settings (Quad9 Unfiltered DNS)..."
 
@@ -7297,8 +8443,8 @@ install_pihole() {
             # NOTE: the SHA256 printed below is DISCLOSURE, not verification -
             # nothing compares it, so it cannot refuse to run. Real protection
             # is the packaged path above; this branch is opt-in only.
-            local pihole_script="/tmp/pihole-install-$$.sh"
-            if curl -sSL -o "$pihole_script" https://install.pi-hole.net 2>/tmp/pihole-install.err; then
+            local pihole_script="$pihole_dir/pihole-install.sh"
+            if curl -sSL -o "$pihole_script" https://install.pi-hole.net 2>"$pihole_err"; then
                 # Basic sanity check: verify it's a bash script
                 if head -1 "$pihole_script" | grep -q "^#!.*bash"; then
                     # Display script hash for verification
@@ -7306,7 +8452,7 @@ install_pihole() {
                     echo -e "${BLUE}[INFO]${NC} Pi-hole installer script SHA256: ${CYAN}${script_hash}${NC}"
 
                     # Run Pi-hole installer in unattended mode
-                    if bash "$pihole_script" --unattended 2>>/tmp/pihole-install.err; then
+                    if bash "$pihole_script" --unattended 2>>"$pihole_err"; then
                         print_success "Pi-hole installed successfully in unattended mode"
 
                         # Display saved password if available
@@ -7315,23 +8461,25 @@ install_pihole() {
                             print_info "Pi-hole Web Interface Password: $saved_password"
                             print_warning "Password saved to: /etc/pihole/.webpassword_initial"
                         fi
-                        rm -f "$pihole_script"
+                        rm -rf "$pihole_dir"
                     else
                         print_error "Pi-hole unattended installation failed"
-                        rm -f "$pihole_script"
+                        _kodachi_pihole_tmp_done
                         return 1
                     fi
                 else
                     print_error "Downloaded Pi-hole installer is not a valid bash script"
-                    rm -f "$pihole_script"
+                    _kodachi_pihole_tmp_done
                     return 1
                 fi
             else
                 print_error "Failed to download Pi-hole installer"
+                _kodachi_pihole_tmp_done
                 return 1
             fi
         else
             print_error "Failed to generate Pi-hole configuration"
+            _kodachi_pihole_tmp_done
             return 1
         fi
     else
@@ -7340,20 +8488,21 @@ install_pihole() {
         echo ""
 
         # SECURITY FIX: Download and verify Pi-hole installer before interactive execution
-        local pihole_script="/tmp/pihole-install-interactive-$$.sh"
-        if curl -sSL -o "$pihole_script" https://install.pi-hole.net 2>/tmp/pihole-install.err; then
+        local pihole_script="$pihole_dir/pihole-install-interactive.sh"
+        if curl -sSL -o "$pihole_script" https://install.pi-hole.net 2>"$pihole_err"; then
             if head -1 "$pihole_script" | grep -q "^#!.*bash"; then
                 local script_hash=$(sha256sum "$pihole_script" | cut -d' ' -f1)
                 echo -e "${BLUE}[INFO]${NC} Pi-hole installer script SHA256: ${CYAN}${script_hash}${NC}"
-                bash "$pihole_script" 2>>/tmp/pihole-install.err
-                rm -f "$pihole_script"
+                bash "$pihole_script" 2>>"$pihole_err"
+                _kodachi_pihole_tmp_done
             else
                 print_error "Downloaded Pi-hole installer is not a valid bash script"
-                rm -f "$pihole_script"
+                _kodachi_pihole_tmp_done
                 return 1
             fi
         else
             print_error "Failed to download Pi-hole installer"
+            _kodachi_pihole_tmp_done
             return 1
         fi
     fi
@@ -7411,6 +8560,11 @@ install_pihole() {
 # Function to install Kicksecure RAM wipe (dracut + ram-wipe)
 # Only called when --force-kicksecure-ramwipe is specified
 install_kicksecure_ram_wipe() {
+    if [[ "$KODACHI_PKG_FAMILY" != "apt" ]]; then
+        print_warning "--force-kicksecure-ramwipe needs Kicksecure's apt repository and Debian's initramfs layout;"
+        print_info "it is skipped on $KODACHI_PKG_LABEL. Kodachi's own RAM wipe works there: health-control memory-wipe"
+        return 0
+    fi
     print_step "Kicksecure RAM Wipe Installation"
     echo ""
     print_warning "Installing Kicksecure RAM wipe components:"
@@ -7455,8 +8609,17 @@ install_kicksecure_ram_wipe() {
             # Normalize sources.list to use correct key path if needed
             if ! grep -q "signed-by=/usr/share/keyrings/kicksecure.gpg" /etc/apt/sources.list.d/kicksecure.list; then
                 print_info "Normalizing repository configuration to use correct key path..."
-                sed 's|signed-by=/usr/share/keyrings/[^]]*|signed-by=/usr/share/keyrings/kicksecure.gpg|g' /etc/apt/sources.list.d/kicksecure.list > /tmp/kicksecure.list.fixed
-                cat /tmp/kicksecure.list.fixed | tee /etc/apt/sources.list.d/kicksecure.list > /dev/null
+                # A private directory, never /tmp/kicksecure.list.fixed: root copies this file
+                # into sources.list.d, so a file swapped under the fixed name became an apt source.
+                local ks_dir=""
+                ks_dir="$(mktemp -d /tmp/kodachi-kicksecure-list.XXXXXX 2>/dev/null)" || ks_dir=""
+                if [[ -z "$ks_dir" || ! -d "$ks_dir" ]]; then
+                    print_error "Could not create a private temporary directory"
+                    return 1
+                fi
+                sed 's|signed-by=/usr/share/keyrings/[^]]*|signed-by=/usr/share/keyrings/kicksecure.gpg|g' /etc/apt/sources.list.d/kicksecure.list > "$ks_dir/kicksecure.list.fixed"
+                cat "$ks_dir/kicksecure.list.fixed" | tee /etc/apt/sources.list.d/kicksecure.list > /dev/null
+                rm -rf "$ks_dir" 2>/dev/null || true
                 print_success "Repository configuration normalized"
             fi
         else
@@ -7490,7 +8653,7 @@ install_kicksecure_ram_wipe() {
 
         # Add repository
         print_info "Adding Kicksecure repository..."
-        # Same defect class as the Whonix suite above (audit 2026-09-17, L24): the
+        # Same defect class as the Whonix suite above: the
         # suite was hardcoded to bookworm. Kicksecure publishes bookworm and trixie.
         local kicksecure_suite
         kicksecure_suite="$( { . /etc/os-release && printf '%s' "${VERSION_CODENAME:-}"; } 2>/dev/null || true)"
@@ -7571,15 +8734,12 @@ install_advanced_security_tools() {
         echo ""
         print_highlight "To install kloak (keystroke anonymization) manually:"
         echo ""
-        echo -e "  ${BOLD}Option 1: Compile from source${NC}"
-        echo -e "    ${BOLD}sudo apt-get install make libevdev-dev build-essential${NC}"
-        echo -e "    ${BOLD}curl -L https://github.com/vmonaco/kloak/archive/v0.2.tar.gz | tar xz${NC}"
-        echo -e "    ${BOLD}cd kloak-0.2 && make all && sudo mv kloak /usr/local/bin/${NC}"
-        echo ""
-        echo -e "  ${BOLD}Option 2: Install from Whonix repository${NC}"
-        echo -e "    ${BOLD}curl -fsSL https://www.whonix.org/patrick.asc | sudo gpg --dearmor -o /etc/apt/trusted.gpg.d/whonix.gpg${NC}"
-        echo -e "    ${BOLD}echo 'deb https://deb.whonix.org trixie main' | sudo tee /etc/apt/sources.list.d/whonix.list${NC}"
-        echo -e "    ${BOLD}sudo apt-get update && sudo apt-get install kloak${NC}"
+        echo -e "  ${BOLD}Compile the kloak ${KLOAK_VERSION} release Kodachi checked, from source${NC}"
+        echo -e "    ${BOLD}sudo apt-get install make pkgconf libsodium-dev libevdev-dev build-essential${NC}"
+        echo -e "    ${BOLD}curl -L https://github.com/vmonaco/kloak/archive/v${KLOAK_VERSION}.tar.gz | tar xz${NC}"
+        echo -e "    ${BOLD}cd kloak-${KLOAK_VERSION} && sha256sum Makefile src/eventcap.c src/keycodes.c src/keycodes.h src/main.c | sha256sum${NC}"
+        echo -e "    ${BOLD}  build only when that prints ${KLOAK_SOURCE_SHA256}${NC}"
+        echo -e "    ${BOLD}make all && sudo mv kloak /usr/local/bin/${NC}"
         echo ""
         print_info "For Kicksecure RAM wipe, run: sudo bash kodachi-deps-install.sh --force-kicksecure-ramwipe"
         print_info "Kodachi has built-in RAM wipe: sudo health-control memory-wipe"
@@ -7598,7 +8758,29 @@ install_grub_tools() {
         return 0
     fi
 
+    # Fedora names it grub2-mkconfig; the command that exists is the answer there.
+    if [[ "$KODACHI_PKG_FAMILY" != "apt" ]] && command -v grub2-mkconfig &>/dev/null; then
+        print_success "GRUB tools already installed"
+        return 0
+    fi
+
     print_info "GRUB tools not found - detecting bootloader..."
+
+    # pacman/dnf: one package carries the tools either way (Arch grub, Fedora grub2-tools).
+    if [[ "$KODACHI_PKG_FAMILY" != "apt" ]]; then
+        if [ -d "/boot/grub2" ] || [ -f "/boot/grub2/grub.cfg" ] || [ -d "/boot/grub" ] || [ -f "/boot/grub/grub.cfg" ]; then
+            print_info "Detected GRUB bootloader"
+            install_packages_native "grub-common" "GRUB tools"
+        else
+            print_warning "No GRUB installation detected - skipping GRUB tools"
+            print_info "This is normal for live systems or non-GRUB bootloaders (systemd-boot, rEFInd, Limine)"
+            print_info "RAM wipe will still function correctly without GRUB tools"
+        fi
+        echo ""
+        print_info "Note: GRUB tools enable 'init_on_free=1' kernel parameter for extra security"
+        print_info "RAM wipe hooks are installed regardless and will execute on shutdown"
+        return 0
+    fi
 
     # Detect GRUB2 vs GRUB legacy
     if [ -d "/boot/grub2" ] || [ -f "/boot/grub2/grub.cfg" ]; then
@@ -7629,7 +8811,11 @@ install_grub_tools() {
 # Update package lists
 print_step "Updating package lists..."
 export DEBIAN_FRONTEND=noninteractive
-if timeout 60 apt-get update; then
+if [[ "$KODACHI_PKG_FAMILY" != "apt" ]]; then
+    # A second bare refresh (pacman -Sy) here would be exactly the partial upgrade the
+    # system update above avoids; the databases are already current from that step.
+    print_success "Package databases are current (refreshed by the system update above)"
+elif timeout 60 apt-get update; then
     print_success "Package lists updated"
 else
     print_warning "Failed to update package lists completely"
@@ -7651,12 +8837,12 @@ fi
 if [[ "$INSTALL_MODE" == "proxy" ]]; then
     print_highlight "Installing Proxy Tools Only"
     echo ""
-    install_v2ray
-    install_xray
-    install_hysteria2
-    install_mieru
-    install_cloak_client
-    install_amneziawg_tools
+    kodachi_optional_component install_v2ray
+    kodachi_optional_component install_xray
+    kodachi_optional_component install_hysteria2
+    kodachi_optional_component install_mieru
+    kodachi_optional_component install_cloak_client
+    kodachi_optional_component install_amneziawg_tools
 
 elif [[ "$INSTALL_MODE" == "interactive" ]]; then
     print_highlight "Interactive Category-Based Installation"
@@ -7680,14 +8866,16 @@ elif [[ "$INSTALL_MODE" == "interactive" ]]; then
     
     # Networking packages
     NETWORK_DESC="Network and VPN connectivity tools:
-  • Anonymity: Tor network and configuration
+  • Anonymity: Tor network, obfs4 and snowflake bridges (webtunnel needs lyrebird where the release ships it)
   • VPN support: OpenVPN, WireGuard
   • Firewall: iptables, nftables
-  • Proxy tools: Shadowsocks, Redsocks, Microsocks, HAProxy"
+  • Proxy tools: Shadowsocks, Redsocks, Microsocks, HAProxy
+  • I2P: i2pd for .i2p sites through Tor (its own clearnet service is masked first)"
     
-    NETWORK_MANUAL="  sudo apt-get install tor openvpn wireguard-tools iptables nftables \\
+    NETWORK_MANUAL="  sudo systemctl mask i2pd   # before installing i2pd, so it never starts on clearnet
+  sudo apt-get install tor obfs4proxy snowflake-client openvpn wireguard-tools iptables nftables \\
     arptables ebtables iproute2 iputils-ping net-tools nyx apt-transport-tor \\
-    shadowsocks-libev redsocks microsocks haproxy"
+    shadowsocks-libev redsocks microsocks haproxy i2pd"
     
     if install_category_interactive "$NETWORK_PACKAGES" "Networking" "$NETWORK_DESC" "$NETWORK_MANUAL"; then
         # Initialize iptables alternatives after network packages
@@ -7740,8 +8928,12 @@ elif [[ "$INSTALL_MODE" == "interactive" ]]; then
         echo ""
         print_step "Installing DNSCrypt Proxy from GitHub..."
         if ! install_dnscrypt_github; then
-            print_warning "GitHub installation failed, trying apt package..."
-            if (set -o pipefail; timeout 60 apt-get install -y -o DPkg::Use-Pty=0 -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" < /dev/null dnscrypt-proxy 2>&1 | tail -5); then
+            print_warning "GitHub installation failed, trying $KODACHI_PKG_FAMILY package..."
+            if [[ "$KODACHI_PKG_FAMILY" != "apt" ]] && kodachi_native_install_debian_pkgs dnscrypt-proxy; then
+                print_success "DNSCrypt Proxy installed from the $KODACHI_PKG_LABEL repositories"
+                setup_dnscrypt_service "apt"
+                ensure_dns_stable_after_change "DNSCrypt installation" || true
+            elif [[ "$KODACHI_PKG_FAMILY" == "apt" ]] && (set -o pipefail; timeout 60 apt-get install -y -o DPkg::Use-Pty=0 -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" < /dev/null dnscrypt-proxy 2>&1 | tail -5); then
                 print_success "DNSCrypt Proxy installed via apt"
                 setup_dnscrypt_service "apt"
                 ensure_dns_stable_after_change "DNSCrypt installation" || true
@@ -7773,7 +8965,7 @@ elif [[ "$INSTALL_MODE" == "interactive" ]]; then
             echo ""
         fi
         if [[ $REPLY =~ ^[Yy]([Ee][Ss])?$ ]]; then
-            install_pihole
+            kodachi_optional_component install_pihole
         fi
     fi
     ensure_dpkg_healthy
@@ -7864,7 +9056,7 @@ elif [[ "$INSTALL_MODE" == "interactive" ]]; then
         # FIXED: Simple working input method (stdin already redirected via exec)
         # The list here MUST name everything the yes-path installs. It named four while the
         # branch below called six, so the user consented to four and got two more, one of
-        # which builds third-party source as root. An inspector caught it 2026-08-19.
+        # which builds third-party source as root.
         echo -n "Do you want to install proxy tools (v2ray, xray, hysteria2, mieru, ck-client, amneziawg-tools)? (YES/no) [default: yes]: "
         read -r REPLY
         # Default to YES if empty
@@ -7874,12 +9066,12 @@ elif [[ "$INSTALL_MODE" == "interactive" ]]; then
         echo ""
     fi
     if [[ $REPLY =~ ^[Yy]([Ee][Ss])?$ ]]; then
-        install_v2ray
-        install_xray
-        install_hysteria2
-        install_mieru
-        install_cloak_client
-        install_amneziawg_tools
+        kodachi_optional_component install_v2ray
+        kodachi_optional_component install_xray
+        kodachi_optional_component install_hysteria2
+        kodachi_optional_component install_mieru
+        kodachi_optional_component install_cloak_client
+        kodachi_optional_component install_amneziawg_tools
     else
         print_info "To install proxy tools manually:"
         echo "  • v2ray: https://github.com/v2fly/v2ray-core"
@@ -7892,7 +9084,7 @@ elif [[ "$INSTALL_MODE" == "interactive" ]]; then
     
     # Advanced security tools (keystroke anonymization)
     echo ""
-    install_advanced_security_tools
+    kodachi_optional_component install_advanced_security_tools
 
     # GRUB tools for health-control RAM wipe support (interactive prompt)
     echo ""
@@ -7904,7 +9096,7 @@ elif [[ "$INSTALL_MODE" == "interactive" ]]; then
 
     if [[ "$AUTO_YES" == "true" ]]; then
         print_info "Auto mode: Installing GRUB tools..."
-        install_grub_tools
+        kodachi_optional_component install_grub_tools
     else
         echo -n "Do you want to install GRUB tools? (YES/no) [default: yes]: "
         read -r REPLY
@@ -7914,7 +9106,7 @@ elif [[ "$INSTALL_MODE" == "interactive" ]]; then
         echo ""
 
         if [[ $REPLY =~ ^[Yy]([Ee][Ss])?$ ]]; then
-            install_grub_tools
+            kodachi_optional_component install_grub_tools
         else
             print_info "Skipping GRUB tools installation"
             print_warning "health-control RAM wipe will still work, but won't configure init_on_free=1"
@@ -7925,7 +9117,7 @@ elif [[ "$INSTALL_MODE" == "interactive" ]]; then
     # Kicksecure RAM wipe (only if explicitly requested)
     if [[ "$INSTALL_KICKSECURE_RAMWIPE" == "true" ]]; then
         echo ""
-        install_kicksecure_ram_wipe
+        kodachi_optional_component install_kicksecure_ram_wipe
     fi
 
 elif [[ "$INSTALL_MODE" == "minimal" ]]; then
@@ -7947,8 +9139,12 @@ elif [[ "$INSTALL_MODE" == "minimal" ]]; then
     echo ""
     print_step "Installing DNSCrypt Proxy from GitHub..."
     if ! install_dnscrypt_github; then
-        print_warning "GitHub installation failed, trying apt package..."
-        if (set -o pipefail; timeout 60 apt-get install -y dnscrypt-proxy 2>&1 | tail -5); then
+        print_warning "GitHub installation failed, trying $KODACHI_PKG_FAMILY package..."
+        if [[ "$KODACHI_PKG_FAMILY" != "apt" ]] && kodachi_native_install_debian_pkgs dnscrypt-proxy; then
+            print_success "DNSCrypt Proxy installed from the $KODACHI_PKG_LABEL repositories"
+            setup_dnscrypt_service "apt"
+            ensure_dns_stable_after_change "DNSCrypt installation" || true
+        elif [[ "$KODACHI_PKG_FAMILY" == "apt" ]] && (set -o pipefail; timeout 60 apt-get install -y dnscrypt-proxy 2>&1 | tail -5); then
             print_success "DNSCrypt Proxy installed via apt"
             setup_dnscrypt_service "apt"
             ensure_dns_stable_after_change "DNSCrypt installation" || true
@@ -7965,17 +9161,17 @@ elif [[ "$INSTALL_MODE" == "minimal" ]]; then
     configure_systemd_resolved
     ensure_dpkg_healthy
     # Install Pi-hole
-    install_pihole
+    kodachi_optional_component install_pihole
     ensure_dpkg_healthy
     
     # Install proxy tools in minimal mode
     echo ""
     print_highlight "Installing Proxy Tools"
     echo ""
-    install_v2ray
-    install_xray
-    install_hysteria2
-    install_mieru
+    kodachi_optional_component install_v2ray
+    kodachi_optional_component install_xray
+    kodachi_optional_component install_hysteria2
+    kodachi_optional_component install_mieru
 
     # Install monitoring packages
     echo ""
@@ -7986,7 +9182,7 @@ elif [[ "$INSTALL_MODE" == "minimal" ]]; then
 
     # GRUB tools for health-control RAM wipe support
     echo ""
-    install_grub_tools
+    kodachi_optional_component install_grub_tools
 
 elif [[ "$INSTALL_MODE" == "full" ]]; then
     print_highlight "Installing Full Package Set"
@@ -8011,8 +9207,12 @@ elif [[ "$INSTALL_MODE" == "full" ]]; then
     echo ""
     print_step "Installing DNSCrypt Proxy from GitHub..."
     if ! install_dnscrypt_github; then
-        print_warning "GitHub installation failed, trying apt package..."
-        if (set -o pipefail; timeout 60 apt-get install -y dnscrypt-proxy 2>&1 | tail -5); then
+        print_warning "GitHub installation failed, trying $KODACHI_PKG_FAMILY package..."
+        if [[ "$KODACHI_PKG_FAMILY" != "apt" ]] && kodachi_native_install_debian_pkgs dnscrypt-proxy; then
+            print_success "DNSCrypt Proxy installed from the $KODACHI_PKG_LABEL repositories"
+            setup_dnscrypt_service "apt"
+            ensure_dns_stable_after_change "DNSCrypt installation" || true
+        elif [[ "$KODACHI_PKG_FAMILY" == "apt" ]] && (set -o pipefail; timeout 60 apt-get install -y dnscrypt-proxy 2>&1 | tail -5); then
             print_success "DNSCrypt Proxy installed via apt"
             setup_dnscrypt_service "apt"
             ensure_dns_stable_after_change "DNSCrypt installation" || true
@@ -8030,7 +9230,7 @@ elif [[ "$INSTALL_MODE" == "full" ]]; then
     ensure_dpkg_healthy
     wait_for_apt
     # Install Pi-hole after DNS packages
-    install_pihole
+    kodachi_optional_component install_pihole
     ensure_dpkg_healthy
     wait_for_apt
     install_packages "$SECURITY_PACKAGES" "Security"
@@ -8089,23 +9289,23 @@ elif [[ "$INSTALL_MODE" == "full" ]]; then
     echo ""
     print_highlight "Installing Proxy Tools"
     echo ""
-    install_v2ray
-    install_xray
-    install_hysteria2
-    install_mieru
+    kodachi_optional_component install_v2ray
+    kodachi_optional_component install_xray
+    kodachi_optional_component install_hysteria2
+    kodachi_optional_component install_mieru
 
     # Install advanced security tools (keystroke anonymization)
     echo ""
-    install_advanced_security_tools
+    kodachi_optional_component install_advanced_security_tools
 
     # GRUB tools for health-control RAM wipe support
     echo ""
-    install_grub_tools
+    kodachi_optional_component install_grub_tools
 
     # Kicksecure RAM wipe (only if explicitly requested)
     if [[ "$INSTALL_KICKSECURE_RAMWIPE" == "true" ]]; then
         echo ""
-        install_kicksecure_ram_wipe
+        kodachi_optional_component install_kicksecure_ram_wipe
     fi
 
 else
@@ -8132,8 +9332,12 @@ else
     echo ""
     print_step "Installing DNSCrypt Proxy from GitHub..."
     if ! install_dnscrypt_github; then
-        print_warning "GitHub installation failed, trying apt package..."
-        if (set -o pipefail; timeout 60 apt-get install -y dnscrypt-proxy 2>&1 | tail -5); then
+        print_warning "GitHub installation failed, trying $KODACHI_PKG_FAMILY package..."
+        if [[ "$KODACHI_PKG_FAMILY" != "apt" ]] && kodachi_native_install_debian_pkgs dnscrypt-proxy; then
+            print_success "DNSCrypt Proxy installed from the $KODACHI_PKG_LABEL repositories"
+            setup_dnscrypt_service "apt"
+            ensure_dns_stable_after_change "DNSCrypt installation" || true
+        elif [[ "$KODACHI_PKG_FAMILY" == "apt" ]] && (set -o pipefail; timeout 60 apt-get install -y dnscrypt-proxy 2>&1 | tail -5); then
             print_success "DNSCrypt Proxy installed via apt"
             setup_dnscrypt_service "apt"
             ensure_dns_stable_after_change "DNSCrypt installation" || true
@@ -8151,7 +9355,7 @@ else
     ensure_dpkg_healthy
     wait_for_apt
     # Install Pi-hole after DNS packages
-    install_pihole
+    kodachi_optional_component install_pihole
     ensure_dpkg_healthy
     wait_for_apt
     install_packages "$SECURITY_PACKAGES" "Security"
@@ -8210,14 +9414,14 @@ else
     echo ""
     print_highlight "Installing Proxy Tools"
     echo ""
-    install_v2ray
-    install_xray
-    install_hysteria2
-    install_mieru
+    kodachi_optional_component install_v2ray
+    kodachi_optional_component install_xray
+    kodachi_optional_component install_hysteria2
+    kodachi_optional_component install_mieru
 
     # GRUB tools for health-control RAM wipe support
     echo ""
-    install_grub_tools
+    kodachi_optional_component install_grub_tools
 fi
 
 # Function to disable UFW if installed
@@ -8423,7 +9627,12 @@ print_step "Checking DNS security tools..."
 if command -v dnscrypt-proxy &>/dev/null; then
     dnscrypt_version=$(dnscrypt-proxy -version 2>/dev/null | head -1 | awk '{print $1}' || echo "unknown")
     echo -e "  ${GREEN}✓${NC} dnscrypt-proxy - installed (version: $dnscrypt_version)"
-    if [[ "$dnscrypt_version" == "$DNSCRYPT_VERSION" ]]; then
+    # The "expected" version is only known when this run resolved the current release (the
+    # DNSCrypt step ran and the release lookup answered). Otherwise DNSCRYPT_VERSION is the script's
+    # built-in default, and comparing against it showed a wrong "expected" beside a correct install.
+    if [[ "${DNSCRYPT_VERSION_RESOLVED:-0}" != 1 ]]; then
+        :
+    elif [[ "$dnscrypt_version" == "$DNSCRYPT_VERSION" ]]; then
         echo -e "      ${GREEN}→ Correct version v${DNSCRYPT_VERSION} from GitHub${NC}"
     elif [[ "$dnscrypt_version" != "unknown" ]]; then
         echo -e "      ${YELLOW}→ Version $dnscrypt_version (expected: v${DNSCRYPT_VERSION})${NC}"
@@ -8525,7 +9734,11 @@ fi
 echo ""
 print_step "Cleaning up unused packages..."
 export DEBIAN_FRONTEND=noninteractive
-if apt autoremove -y 2>&1 | tail -5; then
+if [[ "$KODACHI_PKG_FAMILY" != "apt" ]]; then
+    # Never automated on pacman/dnf: orphan removal (pacman -Rns $(pacman -Qdtq), dnf
+    # autoremove) also reaps packages the user installed as dependencies of their own work.
+    print_info "Automatic orphan removal is apt-only and is skipped on $KODACHI_PKG_LABEL"
+elif apt autoremove -y 2>&1 | tail -5; then
     print_success "Cleanup completed - removed unused packages"
 else
     print_warning "Cleanup had some issues but continuing..."
@@ -8547,7 +9760,7 @@ echo ""
 # Detect if running in chroot environment (live-build)
 
 # Function to stop, disable service and kill processes (chroot-aware)
-# Round 11 (B13): exit 0 when an apt source file is exactly the Whonix entry Kodachi's ISO
+# Exit 0 when an apt source file is exactly the Whonix entry Kodachi's ISO
 # hook 0005 wrote: comment and blank lines plus ONE line
 #   deb [signed-by=/usr/share/keyrings/whonix.gpg] https://deb.whonix.org <bookworm|trixie> main
 # (every version git holds of the hook wrote that line, with the suite fixed to bookworm or
@@ -8565,7 +9778,7 @@ whonix_list_is_iso_written() {
     ' "$list_file"
 }
 
-# Round 11 (B13, existing installs): hook 0005 no longer adds the deb.whonix.org repository
+# On existing installs: hook 0005 no longer adds the deb.whonix.org repository
 # (nothing Kodachi installs comes from it: kloak is vendored as kodachi-kloak, tirdad comes
 # from the offline cache or Kicksecure), but every machine installed from an earlier ISO
 # still contacts deb.whonix.org on each apt update and trusts its key, and an upgrade from
@@ -8607,30 +9820,53 @@ apt_parity_system_cleanup() {
     # Consolidated system cleanup + hardening so the apt/deb postinst runs the SAME
     # neutralization the bash installer does at top-level (parity by construction).
     # Each step no-ops if its target is absent; safe to re-run.
-    # Round 11 (B13): the ISO's unused Whonix repository, on machines installed before
+    # The ISO's unused Whonix repository, on machines installed before
     # hook 0005 stopped adding it.
     declare -f remove_iso_whonix_repository >/dev/null 2>&1 && { remove_iso_whonix_repository || true; }
     print_step "Disabling conflicting services (Kodachi manages routing/tor/dns; print/mDNS off)..."
     if declare -f stop_and_disable_service >/dev/null 2>&1; then
-        stop_and_disable_service "cups.socket" "CUPS Socket" ""
-        stop_and_disable_service "cups.path" "CUPS Path" ""
-        stop_and_disable_service "cups.service" "CUPS Printing Service" "cupsd"
-        stop_and_disable_service "cups-browsed.service" "CUPS Browser Service" "cups-browsed"
-        stop_and_disable_service "avahi-daemon.service" "Avahi Daemon" "avahi-daemon"
-        stop_and_disable_service "avahi-daemon.socket" "Avahi Daemon Socket" ""
-        stop_and_disable_service "shadowsocks-libev.service" "Shadowsocks Server" "ss-server"
-        stop_and_disable_service "shadowsocks-libev-local.service" "Shadowsocks Local" "ss-local"
-        stop_and_disable_service "shadowsocks-libev-redir.service" "Shadowsocks Redir" "ss-redir"
-        stop_and_disable_service "shadowsocks-libev-server.service" "Shadowsocks Server Instance" ""
-        stop_and_disable_service "redsocks.service" "Redsocks Transparent Proxy" "redsocks"
-        stop_and_disable_service "microsocks.service" "Microsocks SOCKS5 Proxy" "microsocks"
-        stop_and_disable_service "v2ray.service" "V2Ray Proxy" "v2ray"
-        stop_and_disable_service "xray.service" "Xray Proxy" "xray"
-        stop_and_disable_service "haproxy.service" "HAProxy Load Balancer" "haproxy"
-        # NOT ON AN UPGRADE (2026-10-12, release round apt-upgrade gate). The postinst exports
+        # NOT ON AN UPGRADE either (reported by a user). An `apt upgrade` <lab-host>-45 -> -46 stopped and
+        # disabled kloak, which the user and AutoShield had turned on, and it stayed off. The same list undid
+        # every other choice a user makes through Kodachi: printing (CUPS) and mDNS (Avahi) are health-control
+        # actions, and routing-switch itself runs xray, v2ray, ss-local, redsocks and microsocks, so the kill
+        # by exact process name below dropped a live proxy connection in the middle of the upgrade. A first
+        # install (and the ISO chroot) still neutralizes all of them as before. An upgrade stops and kills
+        # nothing here: CUPS, Avahi and kloak stay as the user set them, and the distro proxy units, which
+        # routing-switch never uses, only lose plainly `enabled` boot links, as Tor does below.
+        if [[ -n "${KODACHI_CONFIGURE_FROM:-}" ]]; then
+            echo -e "  ${BLUE}ℹ${NC} Upgrade from ${KODACHI_CONFIGURE_FROM}: printing (CUPS) and mDNS (Avahi) left as the user set them; no proxy process stopped (routing-switch runs them)"
+            local _proxy_unit
+            for _proxy_unit in shadowsocks-libev.service shadowsocks-libev-local.service shadowsocks-libev-redir.service \
+                shadowsocks-libev-server.service redsocks.service microsocks.service v2ray.service xray.service haproxy.service; do
+                if [[ "$(systemctl is-enabled "$_proxy_unit" 2>/dev/null)" == "enabled" ]]; then
+                    if systemctl disable "$_proxy_unit" >/dev/null 2>&1; then
+                        echo -e "  ${GREEN}✓${NC} Boot start disabled: ${_proxy_unit} (left running)"
+                    else
+                        echo -e "  ${YELLOW}!${NC} Could not disable boot start: ${_proxy_unit}"
+                    fi
+                fi
+            done
+        else
+            stop_and_disable_service "cups.socket" "CUPS Socket" ""
+            stop_and_disable_service "cups.path" "CUPS Path" ""
+            stop_and_disable_service "cups.service" "CUPS Printing Service" "cupsd"
+            stop_and_disable_service "cups-browsed.service" "CUPS Browser Service" "cups-browsed"
+            stop_and_disable_service "avahi-daemon.service" "Avahi Daemon" "avahi-daemon"
+            stop_and_disable_service "avahi-daemon.socket" "Avahi Daemon Socket" ""
+            stop_and_disable_service "shadowsocks-libev.service" "Shadowsocks Server" "ss-server"
+            stop_and_disable_service "shadowsocks-libev-local.service" "Shadowsocks Local" "ss-local"
+            stop_and_disable_service "shadowsocks-libev-redir.service" "Shadowsocks Redir" "ss-redir"
+            stop_and_disable_service "shadowsocks-libev-server.service" "Shadowsocks Server Instance" ""
+            stop_and_disable_service "redsocks.service" "Redsocks Transparent Proxy" "redsocks"
+            stop_and_disable_service "microsocks.service" "Microsocks SOCKS5 Proxy" "microsocks"
+            stop_and_disable_service "v2ray.service" "V2Ray Proxy" "v2ray"
+            stop_and_disable_service "xray.service" "Xray Proxy" "xray"
+            stop_and_disable_service "haproxy.service" "HAProxy Load Balancer" "haproxy"
+        fi
+        # NOT ON AN UPGRADE. The postinst exports
         # KODACHI_CONFIGURE_FROM (the version it replaces; empty on a first install). On an upgrade
         # this used to stop tor.service and KILL EVERY `tor` PROCESS BY NAME, which includes the
-        # instances tor-switch manages for the user: measured on the live test VM, `apt upgrade`
+        # instances tor-switch manages for the user: an `apt upgrade`
         # <lab-host>-27 -> -28 left Tor down ("already stopped (no matching PIDs)") until something
         # restarted it. A first install (and the ISO chroot) still neutralizes the distro units as
         # before. An upgrade leaves the running Tor alone, because tor-switch already owns it, and
@@ -8653,8 +9889,36 @@ apt_parity_system_cleanup() {
             stop_and_disable_service "tor.service" "Tor Service" "tor"
             stop_and_disable_service "tor@default.service" "Tor Default Instance" ""
         fi
-        stop_and_disable_service "kloak.service" "Kloak Keystroke Anonymization" "kloak"
+        # Tor-mask repair: an earlier tor-switch deleted tor@default's mask (see the function);
+        # on a Kodachi OS system with no unit file there, put it back for the next boot.
+        kodachi_remask_tor_default ""
+        if [[ -n "${KODACHI_CONFIGURE_FROM:-}" ]]; then
+            # kloak is manual-activation: an upgrade leaves it exactly as the user set it (a user reported that kloak,
+            # turned on by the user and by AutoShield, was stopped and disabled by the apt upgrade and stayed off)
+            # is-enabled and is-active exit non-zero for every state but enabled/active, so read the state, never `|| echo`
+            local _kloak_enabled _kloak_active
+            _kloak_enabled="$(systemctl is-enabled kloak.service 2>/dev/null | head -n 1)"
+            _kloak_active="$(systemctl is-active kloak.service 2>/dev/null | head -n 1)"
+            echo -e "  ${BLUE}ℹ${NC} Upgrade from ${KODACHI_CONFIGURE_FROM}: kloak left as the user set it (${_kloak_enabled:-not installed}, ${_kloak_active:-inactive})"
+        else
+            stop_and_disable_service "kloak.service" "Kloak Keystroke Anonymization" "kloak"
+        fi
         stop_and_disable_service "ram-wipe-kexec-prepare.service" "RAM Wipe Kexec Prepare" ""
+    fi
+    # MICROPHONE GUARD FILES FROM AN EARLIER RELEASE (reported by a user). A guard an earlier release
+    # installed keeps that release's helper and unit until something rewrites them, and a repeat disable
+    # kept them: after the -50 upgrade systemd still logged "ConditionPathExists= path is not absolute,
+    # ignoring" for the old unit. health-control rewrites only those files, only while the guard verifies
+    # as Kodachi's own, and changes nothing else; with no guard installed this does nothing.
+    if [[ -n "${KODACHI_CONFIGURE_FROM:-}" && -e /etc/kodachi/microphone-guard-state.json ]]; then
+        local _hc_bin="${HOOKS_DIR:-/opt/kodachi/dashboard/hooks}/health-control" _hc_out
+        if [[ -x "$_hc_bin" ]]; then
+            if _hc_out="$(timeout 60 "$_hc_bin" offline-microphone --action refresh-guard 2>&1)"; then
+                echo -e "  ${BLUE}ℹ${NC} Upgrade from ${KODACHI_CONFIGURE_FROM}: microphone guard: $(printf '%s\n' "$_hc_out" | tail -n 1)"
+            else
+                echo -e "  ${YELLOW}!${NC} Upgrade from ${KODACHI_CONFIGURE_FROM}: the microphone guard files were not refreshed (the next microphone disable retries): $(printf '%s\n' "$_hc_out" | tail -n 1)"
+            fi
+        fi
     fi
     declare -f disable_ufw >/dev/null 2>&1 && disable_ufw || true
 
@@ -8666,7 +9930,7 @@ apt_parity_system_cleanup() {
     print_step "Protecting Kodachi runtime-critical packages from autoremove..."
     apt-mark manual e2fsprogs >/dev/null 2>&1 || true
     local _kpkg
-    local _protect="iproute2 iptables nftables openresolv resolvconf dnscrypt-proxy ca-certificates tor obfs4proxy macchanger tirdad-dkms wireguard-tools openvpn proxychains4 apparmor apparmor-utils secure-delete network-manager rfkill gnupg dnsutils curl wget libwebkit2gtk-4.1-0 libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 libgstreamer-gl1.0-0 gstreamer1.0-plugins-base gstreamer1.0-gl"
+    local _protect="iproute2 iptables nftables openresolv resolvconf dnscrypt-proxy ca-certificates tor obfs4proxy snowflake-client lyrebird macchanger tirdad-dkms wireguard-tools openvpn proxychains4 apparmor apparmor-utils secure-delete network-manager rfkill gnupg dnsutils curl wget libwebkit2gtk-4.1-0 libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 libgstreamer-gl1.0-0 gstreamer1.0-plugins-base gstreamer1.0-gl"
     for _kpkg in $_protect; do
         dpkg -s "$_kpkg" >/dev/null 2>&1 && apt-mark manual "$_kpkg" >/dev/null 2>&1 || true
     done
@@ -8807,14 +10071,14 @@ remove_pihole_firewall_redirects_for_cmd() {
             while "$firewall_cmd" -t nat -C "$chain" -p "$proto" --dport 53 -j REDIRECT --to-port 5353 >/dev/null 2>&1; do
                 "$firewall_cmd" -t nat -D "$chain" -p "$proto" --dport 53 -j REDIRECT --to-port 5353 >/dev/null 2>&1 || break
             done
-            # Round 3j (2026-10-22): dns-switch tags its rules "kodachi-pihole" since then.
+            # dns-switch tags its own rules "kodachi-pihole".
             while "$firewall_cmd" -t nat -C "$chain" -p "$proto" --dport 53 -m comment --comment kodachi-pihole -j REDIRECT --to-port 5353 >/dev/null 2>&1; do
                 "$firewall_cmd" -t nat -D "$chain" -p "$proto" --dport 53 -m comment --comment kodachi-pihole -j REDIRECT --to-port 5353 >/dev/null 2>&1 || break
             done
         done
     done
 
-    # Round 3j (re-inspection 22, P4): dns-switch's loopback ACCEPT exceptions in nat OUTPUT go with
+    # dns-switch's loopback ACCEPT exceptions in nat OUTPUT go with
     # the redirects, in both forms. Left behind, an ACCEPT for port 53 to the loopback sits ahead of a
     # later torrify's DNS redirect and lets lookups to 127.0.0.1:53 skip Tor's DNSPort.
     local loopback="127.0.0.1"
@@ -8842,7 +10106,7 @@ remove_pihole_firewall_redirects() {
         removed_any=true
     fi
 
-    # Round 3j (2026-10-22): a set left in the backend `iptables` no longer points to is removed
+    # A set left in the backend `iptables` no longer points to is removed
     # too. An installed Debian system starts on iptables-nft and tor-switch switches the
     # alternative to legacy, which left dns-switch's redirects live in nft and invisible here.
     local backend=""
@@ -8860,9 +10124,9 @@ remove_pihole_firewall_redirects() {
     fi
 }
 
-# Round 3j (re-inspection 23 R5, 25 R3): the save-format lines that can be dns-switch's Pi-hole rules,
+# The save-format lines that can be dns-switch's Pi-hole rules,
 # under the rules of cli-core's dns_switch_pihole_rule_lines (the one predicate tor-switch, routing-switch
-# and dns-switch read): chain OUTPUT or PREROUTING; no comment (before round 3j) or dns-switch's own
+# and dns-switch read): chain OUTPUT or PREROUTING; no comment (older dns-switch) or dns-switch's own
 # `kodachi-pihole` (tor-switch tags all of its rules `tor-*`); no negated match; port 53 and the REDIRECT
 # target 5353 as whole tokens.
 # A FUNCTION, not a top-level pattern variable: extract-system-setup.py copies functions only, and
@@ -8873,7 +10137,7 @@ pihole_save_has_redirect() {
         | grep -Eq -- '--dport[[:space:]]+53([[:space:]].*)?[[:space:]]-j[[:space:]]+REDIRECT[[:space:]]+--to-ports?[[:space:]]+5353([[:space:]]|$)'
 }
 
-# Round 3j (re-inspection 24 P2, 25 R2/R3, 26 P1/P3): the nft listing under the SAME rules as the
+# The nft listing under the SAME rules as the
 # save-format check and cli-core's predicate. dns-switch's rules reach nft only through iptables-nft, so
 # only the tables `iptables -t nat` maps to are read (`ip nat`, `ip6 nat`; tor-switch's own tables and any
 # other nft table are left out by that alone); in them chains OUTPUT and PREROUTING; a rule carries its
@@ -8898,7 +10162,7 @@ pihole_firewall_redirects_present() {
         fi
     fi
 
-    # Round 3j (2026-10-22): every xtables backend, each through its own save tool, so a
+    # Every xtables backend, each through its own save tool, so a
     # redirect left in the backend `iptables-save` does not read counts (see
     # remove_pihole_firewall_redirects).
     local save_tool=""
@@ -8912,9 +10176,9 @@ pihole_firewall_redirects_present() {
     done
 
     if command -v nft >/dev/null 2>&1; then
-        # Round 3j (re-inspection 22, P5): nft prints `redirect to :5353`, with a colon the old
+        # nft prints `redirect to :5353`, with a colon the old
         # pattern lacked, so it never matched. Only `ip nat` and `ip6 nat` are read (where
-        # iptables-nft puts dns-switch's rules; re-inspection 26 P3), so tor-switch's own tables
+        # iptables-nft puts dns-switch's rules), so tor-switch's own tables
         # (cli-core's TOR_SWITCH_NFT_TABLES) and every other nft table are left out by construction.
         if nft list ruleset 2>/dev/null | pihole_nft_has_redirect; then
             return 0
@@ -9512,7 +10776,7 @@ else
     print_info "To deploy later:"
     echo -e "  ${CYAN}1. Build Kodachi binaries:${NC}"
     # [CLAW-ARCHIVED 2026-05-18] kodachi-claw/zero-claw/zeroclaw-desktop retired
-    # echo -e "  ${CYAN}   cd dashboard/hooks/rust/kodachi-claw && ./build.sh${NC}"
+    # (the build hint for the retired assistant is gone with it)
     # echo -e "  ${CYAN}   cd ../zero-claw && ./build.sh${NC}"
     # echo -e "  ${CYAN}   cd ../zeroclaw-desktop && ./build.sh${NC}"
     echo -e "  ${CYAN}2. Deploy global launcher: cd dashboard/hooks && sudo ./global-launcher deploy${NC}"
@@ -9641,7 +10905,7 @@ echo ""
 # The ISO build stamps BUILD_VERSION / BUILD_NUM / BUILD_DATE in
 # /etc/profile.d/kodachi-autoshield.sh with the image's own facts (hook
 # 9999-zzzy-stamp-build-identity). An apt upgrade then installed the packaged copy over it and
-# the ISO's build went with it: measured 2026-10-04 on desktop ISO 52, term.log read "packaged
+# the ISO's build went with it: on a desktop ISO, term.log read "packaged
 # stamp <lab-host>; installed stamp <lab-host>" and the installed file then carried 34, a
 # terminal PACK counter, on a desktop image. Same defect as build-meta.json losing
 # iso_stamped_track.
@@ -9654,7 +10918,7 @@ echo ""
 # An unknown build is never stamped. A different line (a <lab-host> package on a <lab-host> ISO) is
 # left to the package, as kodachi-hooks-core's postinst already resets it. A host that is not
 # a Kodachi ISO (the bash installer on Debian/Ubuntu/Fedora) is never touched. The KODACHI_ISO_*
-# variables are path overrides for installers/tests/test-iso-edition-record.sh.
+# variables are path overrides.
 restamp_welcome_from_iso_identity() {
     local script="${1:-}" pkg_version="${2:-}"
     local osrel="${KODACHI_ISO_OS_RELEASE:-/etc/os-release}"
@@ -9783,7 +11047,7 @@ install_welcome_commands() {
         # track to single digits, and the ISO build and the apt postinst stamp the
         # installed copy's literals with their own values. So an installed 9.0.1 / 179
         # script was "newer" than every 10.x package forever, and an equal counter
-        # skipped a changed script (user bundle NA-Central-Hub 2026-09-17: the ISO
+        # skipped a changed script (on one user system the ISO
         # <lab-host> profile.d script was still BUILD_NUM 179 after an upgrade to <lab-host>).
         # The three stamped literal lines are ignored in the comparison, so stamping
         # them never causes or blocks a reinstall; any other difference installs the
@@ -9818,8 +11082,8 @@ install_welcome_commands() {
         else
             # Not "old -> new": the installed stamp comes from whichever build wrote it (an
             # ISO counts desktop or terminal builds, a pack counts packs), so on a desktop
-            # image the arrow read "<lab-host> -> <lab-host>", a downgrade that never happened
-            # (formal apt gate, 2026-10-02). Name both stamps without claiming an order or a
+            # image the arrow read "<lab-host> -> <lab-host>", a downgrade that never happened.
+            # Name both stamps without claiming an order or a
             # track: on a pack-to-pack upgrade both ARE pack counters. The banner and the
             # update check read the image's own /etc/kodachi-version, never these literals.
             print_info "Updating Kodachi welcome script: the packaged copy differs (packaged stamp $NEW_VERSION.$NEW_BUILD_NUM; installed stamp ${INSTALLED_VERSION:-unknown}.${INSTALLED_BUILD_NUM:-?})..."
@@ -9834,10 +11098,45 @@ install_welcome_commands() {
         chmod 755 "$INSTALLED_SCRIPT"
     fi
     # On a Kodachi ISO install the build signature describes the ISO, not the package that
-    # just replaced or refreshed the file (2026-10-04). No-op everywhere else.
+    # just replaced or refreshed the file. No-op everywhere else.
     restamp_welcome_from_iso_identity "$INSTALLED_SCRIPT" "$NEW_VERSION" || true
 
-    # Round 11f: KEEP the desktop wiring. The desktop ISO's 9999 hook points welcome (and
+    # The welcome script's ONE machine-wide DNS lock lives in the root-owned /run/kodachi and the script
+    # never falls back to /tmp, so the file that creates the lock at every boot is written
+    # here, next to the script that needs it, and applied at once. Byte-equal to the ISO overlay copy
+    # usr/lib/tmpfiles.d/kodachi-autoshield.conf.
+    local AUTOSHIELD_LOCK_TMPFILES="/usr/lib/tmpfiles.d/kodachi-autoshield.conf"
+    local autoshield_lock_conf
+    autoshield_lock_conf="$(cat <<'KODACHI_AUTOSHIELD_TMPFILES_EOF'
+# Kodachi autoshield: the one machine-wide lock of its DNS setup.
+#
+# setup_dnscrypt reconfigures SYSTEM DNS, so every user's login shell takes the same lock, and a
+# per-user lock would let two of them reconfigure at once. The lock is a 0666 file inside the
+# root-owned 0755 /run/kodachi: every user can open and flock it, and no user can replace it or plant
+# a symlink in its place. Created at every boot by systemd-tmpfiles; written and applied once at install
+# by install_welcome_commands (kodachi-deps-install.sh, and kodachi-system-setup.sh on the apt route).
+d /run/kodachi 0755 root root -
+f /run/kodachi/kodachi-autoshield-dns.lock 0666 root root -
+KODACHI_AUTOSHIELD_TMPFILES_EOF
+)"
+    if [[ -L "$AUTOSHIELD_LOCK_TMPFILES" ]]; then
+        print_warning "$AUTOSHIELD_LOCK_TMPFILES is a symlink, so it was left as it is"
+    elif [[ "$(cat "$AUTOSHIELD_LOCK_TMPFILES" 2>/dev/null)" != "$autoshield_lock_conf" ]]; then
+        if install -d -m 0755 "${AUTOSHIELD_LOCK_TMPFILES%/*}" \
+           && printf '%s\n' "$autoshield_lock_conf" > "$AUTOSHIELD_LOCK_TMPFILES.kodachi-new" \
+           && chmod 0644 "$AUTOSHIELD_LOCK_TMPFILES.kodachi-new" \
+           && mv -Tf "$AUTOSHIELD_LOCK_TMPFILES.kodachi-new" "$AUTOSHIELD_LOCK_TMPFILES"; then
+            print_success "Installed $AUTOSHIELD_LOCK_TMPFILES"
+        else
+            print_warning "Could not write $AUTOSHIELD_LOCK_TMPFILES; the welcome script's DNS setup lock will be missing"
+        fi
+    fi
+    if [[ -f "$AUTOSHIELD_LOCK_TMPFILES" ]] && command -v systemd-tmpfiles >/dev/null 2>&1; then
+        systemd-tmpfiles --create "$AUTOSHIELD_LOCK_TMPFILES" >/dev/null 2>&1 \
+            || print_warning "systemd-tmpfiles could not create the welcome script's DNS setup lock now; it is created at the next boot"
+    fi
+
+    # KEEP the desktop wiring. The desktop ISO's 9999 hook points welcome (and
     # shield, kodachi, Kodachi through it) at kodachi-dashboard-launcher, because AutoShield
     # is a dashboard startup-screen tab there, and says that wiring "cannot be clobbered by
     # the installer". It was: every `apt upgrade` runs this function through
@@ -9852,15 +11151,15 @@ install_welcome_commands() {
         return 0
     fi
 
-    # Round 11f repair: a DESKTOP whose welcome an earlier upgrade already turned into the terminal
+    # Repair: a DESKTOP whose welcome an earlier upgrade already turned into the terminal
     # wrapper (or that has no welcome) gets the wiring the 9999 hook makes: welcome and shield -> the
     # dashboard launcher, kodachi and Kodachi -> welcome. A desktop is VARIANT_ID in /etc/os-release
-    # other than "terminal" (stamped by the ISO branding hook since round 11f; arm images are stamped
+    # other than "terminal" (stamped by the ISO branding hook; arm images are stamped
     # terminal), or, on an image older than that stamp, an installed /usr/bin/xfce4-session (the
     # terminal image purges X in its 9994 hook; every other variant keeps XFCE). The launcher must be
     # an executable regular file, so a launcher that links back to welcome can never form a loop.
     local _variant_id="" _is_desktop=false
-    # Only Kodachi's own os-release: another distro may set the same standard field (inspector delta-22 row 3).
+    # Only Kodachi's own os-release: another distro may set the same standard field.
     if grep -qxE 'ID="?kodachi"?' /etc/os-release 2>/dev/null; then
         _variant_id=$(sed -n 's/^VARIANT_ID=//p' /etc/os-release 2>/dev/null | tr -d '"' | head -1)
     fi
@@ -9983,7 +11282,7 @@ install_oniux_launcher() {
             local OLD_VER
             NEW_VER=$(grep '^# Version:' "$ONIUX_SCRIPT" 2>/dev/null | awk '{print $NF}' || echo "")
             OLD_VER=$(grep '^# Version:' "$INSTALLED" 2>/dev/null | awk '{print $NF}' || echo "")
-            # Round 11 (A18 class): decide by CONTENT, not by the "# Version:" literal. That
+            # Decide by CONTENT, not by the "# Version:" literal. That
             # literal was never bumped (9.0.1 in every copy through 10.0.x), so equal
             # versions skipped every update: an installed copy that differed from the
             # packaged one (an ISO's older license URL, or any later fix) was never
@@ -10020,7 +11319,7 @@ install_oniux_launcher() {
 # For full license terms, see LICENSE.md or visit:
 # https://kodachi.cloud/docs/license.html
 #
-# Version: <lab-host>
+# Version: the Kodachi release this file ships in (no per-file number)
 
 USERNS_PATH="/proc/sys/kernel/unprivileged_userns_clone"
 APPARMOR_PATH="/proc/sys/kernel/apparmor_restrict_unprivileged_userns"
@@ -10124,10 +11423,46 @@ if [[ "$PIHOLE_KEEP" == "true" ]] && systemctl is-active --quiet pihole-FTL 2>/d
     
     # Get Pi-hole IP address
     pihole_ip=$(hostname -I | awk '{print $1}' 2>/dev/null || echo "unknown")
-    if [[ "$pihole_ip" != "unknown" && -n "$pihole_ip" ]]; then
-        echo -e "      ${CYAN}DNS Server (IPv4):${NC} $pihole_ip"
-        echo -e "      ${CYAN}Web Interface:${NC} http://$pihole_ip/admin or http://pi.hole/admin"
+    # The web address printed here was http://<LAN address>/admin, but
+    # kodachi-pihole-setup.sh puts Pi-hole's web server on this machine only (127.0.0.1:80o,[::1]:80o) unless
+    # the user set another value, and its DNS on port 5353. Both come from FTL's own settings (this runs as
+    # root, so FTL reads the real file); any value other than Kodachi's is shown as it is, and
+    # `sudo dns-switch pihole` works out its address, so the address logic lives in one place only.
+    # Each value counts only when FTL itself answered (exit 0): a missing, failing or timed-out
+    # pihole-FTL leaves the value unknown, never "off" (a pipe into tail once hid FTL's status).
+    # A user who may not read pihole.toml gets FTL's DEFAULT values with exit 0 and a warning on stderr
+    # (pihole-FTL does this), so such a value is never shown as this machine's: the
+    # warning counts on either stream, and an unreadable pihole.toml leaves both values unknown.
+    pihole_dns_port=""
+    pihole_web_ports=""
+    pihole_web_read=1
+    pihole_cfg_readable=1
+    if [[ -e /etc/pihole/pihole.toml && ! -r /etc/pihole/pihole.toml ]]; then
+        pihole_cfg_readable=0
     fi
+    if [ "$pihole_cfg_readable" -eq 1 ] && pihole_cfg_out=$(timeout 20 pihole-FTL --config dns.port 2>&1) \
+        && ! grep -qE 'cannot be read|may not reflect' <<< "$pihole_cfg_out"; then
+        pihole_dns_port=$(printf '%s\n' "$pihole_cfg_out" | tail -n 1)
+    fi
+    if [ "$pihole_cfg_readable" -eq 1 ] && pihole_cfg_out=$(timeout 20 pihole-FTL --config webserver.port 2>&1) \
+        && ! grep -qE 'cannot be read|may not reflect' <<< "$pihole_cfg_out"; then
+        pihole_web_read=0
+        pihole_web_ports=$(printf '%s\n' "$pihole_cfg_out" | tail -n 1)
+    fi
+    if [[ "$pihole_ip" != "unknown" && -n "$pihole_ip" ]]; then
+        echo -e "      ${CYAN}DNS Server (IPv4):${NC} $pihole_ip, port ${pihole_dns_port:-unknown}"
+    fi
+    [ "$pihole_web_read" -eq 0 ] || pihole_web_ports="__unread__"
+    case "$pihole_web_ports" in
+        "__unread__")
+            echo -e "      ${CYAN}Web Interface:${NC} unknown (Pi-hole did not report its web server setting); run 'sudo dns-switch pihole'" ;;
+        "127.0.0.1:80o,[::1]:80o")
+            echo -e "      ${CYAN}Web Interface:${NC} http://localhost/admin (on this computer only)" ;;
+        "")
+            echo -e "      ${CYAN}Web Interface:${NC} off (no web server port is set)" ;;
+        *)
+            echo -e "      ${CYAN}Web Interface:${NC} set to '$pihole_web_ports'; run 'sudo dns-switch pihole' for its address" ;;
+    esac
     
     # Generate and set new password
     #
@@ -10296,20 +11631,24 @@ fi
 install_kodachi_conky_for_user
 
 # ============================================================================
-# PRIVILEGED SYSTEM UNITS, bash parity with the deb and the ISO (F5/C2/C7, 2026-09-30)
+# PRIVILEGED SYSTEM UNITS, bash parity with the deb and the ISO
 # ============================================================================
-# Three root-owned system units the deb and the ISO already ship and enable:
-#   kodachi-online-auth-restore.service  (review C7) one root check-login per boot so the
+# Four root-owned system units the deb and the ISO already ship and enable:
+#   kodachi-online-auth-restore.service  one root check-login per boot so the
 #       online-auth keep-alive loops come back after a reboot. deb: kodachi-hooks-core
 #       postinst `systemctl enable`; ISO: common overlay + multi-user.target.wants link.
-#   kodachi-conky-privileged.service/.timer  (C2) the conky HUD's root reads once per
+#   kodachi-conky-privileged.service/.timer  the conky HUD's root reads once per
 #       90 s cycle, so the user's conky refresh needs no sudo. deb: kodachi-conky
 #       postinst `enable --now`; ISO: gui-xfce overlay + 90-kodachi-services.preset.
-# A bash install had neither, so it kept the sudo fan-out C2 removed and lost the
+#   kodachi-hostname-alias-reset.service  once per boot, takes the previous boot's
+#       hostname aliases off the localhost line of /etc/hosts (health-control). deb:
+#       kodachi-hooks-core postinst `systemctl enable`; ISO: common overlay +
+#       multi-user.target.wants link.
+# A bash install had neither, so it kept the sudo fan-out the conky reader removed and lost the
 # keep-alive restore. The unit bodies below are BYTE-IDENTICAL copies of the canonical
-# files (online-auth-restore: the common ISO overlay; the conky pair:
-# livebuild-assets/conky/systemd/system/), enforced by
-# installers/tests/bash-system-units-parity-regression.sh. Installed to the same
+# files (online-auth-restore: the common ISO overlay; the conky pair: the conky
+# package's systemd folder).
+# Installed to the same
 # directory the deb uses, so a later deb install replaces them instead of being
 # shadowed by an /etc copy. A file whose bytes already match is not rewritten.
 _kodachi_install_unit_file() {
@@ -10349,7 +11688,7 @@ install_kodachi_privileged_system_units() {
 [Unit]
 Description=Kodachi: restore the online-auth keep-alive loops after a reboot
 Documentation=http://kodachi.cloud/wiki/
-# WHY (review C7, 2026-09-30). `online-auth authenticate --keep-alive` starts two
+# WHY. `online-auth authenticate --keep-alive` starts two
 # root loops (heartbeat_sender.sh, session_checker.sh). A reboot kills them and
 # keeps both the session and their pid files. online-auth restarts them from a
 # ROOT `check-login` or `check-all-status` whose session is valid, but the only
@@ -10368,8 +11707,8 @@ Documentation=http://kodachi.cloud/wiki/
 # no SUDO_USER or SUDO_UID, UNLIKE the dashboard's `sudo -n online-auth` calls
 # (sudo sets both), so cli-core's fix_ownership_if_sudo does nothing here. It
 # relies instead on every file check-login writes being published owned like its
-# parent directory (secure_file writes, logs-hook F4 hand-over), so the desktop
-# user can still read and write them afterwards. VM proof: after an unattended
+# parent directory (secure_file writes, the logs-hook hand-over), so the desktop
+# user can still read and write them afterwards. After an unattended
 # boot, `stat -c '%U %n'` over hooks/tmp/*, config/session-token.json and logs/*
 # shows no new root-owned file the desktop user must write, and a user-run
 # `online-auth check-all-status` still reads logged in.
@@ -10416,6 +11755,52 @@ KODACHI_UNIT_EOF
     [[ $rc -eq 0 ]] && changed=1
     [[ $rc -eq 2 ]] && print_warning "Could not write kodachi-online-auth-restore.service"
 
+    # Byte-identical to the common ISO overlay's usr/lib/systemd/system copy (2026-12-01).
+    local alias_reset_unit
+    alias_reset_unit=$(cat <<'KODACHI_UNIT_EOF'
+[Unit]
+Description=Kodachi: drop the previous boot's hostname aliases from /etc/hosts
+Documentation=https://kodachi.cloud/wiki/
+# WHY. health-control keeps each earlier hostname of THIS boot as a 127.0.0.1 alias, so
+# programs started before a rotation still resolve the name they cached, and its own
+# contract says a fresh boot starts with none. On an installed system /etc/hosts survives
+# the reboot and only the next rotation used to drop them, so up to five names of the
+# previous boot stayed world-readable until then, or for good when no rotation came.
+#
+# What it removes: only the names health-control's own state file recorded for an EARLIER
+# boot. Never the current hostname, never localhost or an ip6 name, never another line,
+# and it never changes the hostname. Nothing to do: it exits 0 with a JSON reason.
+#
+# It can never hold or fail the boot. DefaultDependencies=no keeps every target and the
+# display manager from waiting for it; nothing Requires= it and it Requires= nothing; the
+# leading '-' on ExecStart keeps a failure from marking the unit failed; TimeoutStartSec
+# caps the run. The command is not behind online-auth and reads no network.
+#
+# Installed systems only: a live session starts from its own image.
+DefaultDependencies=no
+After=local-fs.target sysinit.target
+Conflicts=shutdown.target
+Before=shutdown.target
+ConditionKernelCommandLine=!boot=live
+ConditionKernelCommandLine=!boot=casper
+ConditionPathExists=!/run/live/rootfs
+ConditionFileIsExecutable=/opt/kodachi/dashboard/hooks/health-control
+
+[Service]
+Type=oneshot
+ExecStart=-/opt/kodachi/dashboard/hooks/health-control reset-stale-hostname-aliases --json
+TimeoutStartSec=10
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
+KODACHI_UNIT_EOF
+)
+    rc=0; _kodachi_install_unit_file "$unit_dir" kodachi-hostname-alias-reset.service "$alias_reset_unit"$'\n' || rc=$?
+    [[ $rc -eq 0 ]] && changed=1
+    [[ $rc -eq 2 ]] && print_warning "Could not write kodachi-hostname-alias-reset.service"
+
     # The conky pair ships with the HUD (deb kodachi-conky, gui-xfce ISO), so it follows
     # the same GUI gate as install_kodachi_conky_for_user.
     local want_conky=1 _variant=""
@@ -10434,50 +11819,74 @@ KODACHI_UNIT_EOF
 # SPDX-License-Identifier: LicenseRef-Kodachi-SAN-1.1
 # Copyright (c) 2013-2026 Warith Al Maawali
 #
-# C2 / F5 (2026-09-30): ONE privileged read per conky cycle, done by root.
+# ONE privileged read per conky cycle, done by root.
 #
 # The user's conky refresh used to run each root read through its own `sudo -n`,
 # about 17 sudo sessions per cycle, and the Kodachi audit rules log every root exec
 # that carries a login auid (-S execve -F euid=0 -F auid>=1000 -k privileged_exec),
 # so each one also logged every helper the root hook spawned. A system service has no
-# login auid, so nothing it runs matches that rule. This oneshot runs the fixed list of
-# root reads once (conky-status privileged-collect, see conky-status/src/privileged.rs)
+# login auid, so nothing it runs matches that rule. This service runs the fixed list of
+# root reads (conky-status privileged-collect --loop, see conky-status/src/privileged.rs)
 # and publishes them to /run/kodachi-conky/privileged.json, root-owned 0640 group sudo.
 # The user side reads that file and falls back to its old sudo path when it is absent
 # or older than 150 s, so stopping this unit restores the previous behaviour.
 #
-# It writes nothing and exits at once while no desktop session runs the conky HUD and
-# no Kodachi dashboard runs.
+# It writes nothing while no desktop session runs the conky HUD and no Kodachi
+# dashboard runs.
 #
-# Round 3b (2026-10-01): the timer fires every 10 s and each run collects only what is
-# due (see the timer). LogLevelMax=notice drops this unit's info-level lines, which
-# systemd.exec(5) applies to the unit's own processes AND to the messages PID 1 logs about
-# the unit, so the per-run "Starting", "Finished" and "Deactivated successfully" lines and
-# the collector's one-line summary no longer reach the journal six times a minute, while a
-# failed run (logged at warning or above) still does.
+# 2026-11-22: ONE long-running process (privileged-collect --loop) instead
+# of a new oneshot every 10 s. Measured on an installed 2-vCPU VM, each oneshot cost
+# 0.92 to 0.97 s of CPU and PID 1 spent 7 to 8.5% of a core starting and reaping them.
+# The loop collects each read when it is due (conky's every 80 s, a visible dashboard's
+# at its own TTL, everything read before a Kodachi state change at once), reports
+# READY=1 as soon as it is set up and pings the watchdog every second while no read is
+# stuck, so a hung collector is restarted. It starts no read while a kodachi-hooks-core
+# upgrade replaces the binaries, and exits by itself when its binary was replaced, so
+# Restart=always brings up the new one. A failing start is retried for ever with a
+# growing delay (2 s up to 60 s, StartLimitIntervalSec=0), where the old timer retried
+# every 10 s; the timer also starts it again 30 s after it stopped. That includes an admin
+# `systemctl stop kodachi-conky-privileged.service`: the timer's OnUnitInactiveSec safety net
+# undoes it within about 30 s, as the 10 s timer did before; to stop collection for good,
+# stop the timer too. The timer only
+# starts this service (see the timer). LogLevelMax=notice drops this unit's info-level
+# lines, which systemd.exec(5) applies to the unit's own processes AND to the messages
+# PID 1 logs about the unit, while a failure (logged at warning or above) still reaches
+# the journal.
 
 [Unit]
-Description=Kodachi conky privileged status reads (one root collection per cycle)
+Description=Kodachi conky privileged status reads (one long-running root collector)
 ConditionFileIsExecutable=/opt/kodachi/dashboard/hooks/conky-status
+StartLimitIntervalSec=0
 
 [Service]
-Type=oneshot
+Type=notify
+NotifyAccess=main
 User=root
 Environment=HOME=/root
-ExecStart=/opt/kodachi/dashboard/hooks/conky-status privileged-collect
+ExecStart=/opt/kodachi/dashboard/hooks/conky-status privileged-collect --loop
+Restart=always
+RestartSec=2s
+# The growing delay (2 s up to 60 s) needs systemd 254 or later (Debian trixie ships 257,
+# Ubuntu 24.04 ships 255); an older systemd logs the two keys as unknown and keeps 2 s.
+RestartSteps=5
+RestartMaxDelaySec=60s
+WatchdogSec=60s
 Nice=10
 IOSchedulingClass=best-effort
 IOSchedulingPriority=7
+# READY=1 comes as soon as the loop is set up, before its first read.
 TimeoutStartSec=90
-# Reap every helper the reads left behind when the oneshot ends.
+# Reap every helper the reads left behind when the collector stops.
 KillMode=control-group
 LogLevelMax=notice
-# Round 11 B5 (2026-10-03): a Kodachi state change kicks this unit with
-# `systemctl restart --no-block` while it may still be activating (cli-core
-# state_change.rs), which ends the running collection with SIGTERM ON PURPOSE.
-# Without this line every such kick was logged at warning level as a unit
-# FAILURE ("Failed with result 'signal'", 13 and 15 times per boot in a real
-# user's journal), which defeats LogLevelMax=notice above.
+# After every Kodachi state change cli-core state_change.rs runs
+# `systemctl start --no-block` on this unit: on the running loop that does
+# nothing (the loop re-reads the stamp every second by itself). It asks for
+# `systemctl restart --no-block` only while the unit is activating, which now
+# lasts until READY=1, a moment after start. A stop or restart (that one, an
+# upgrade, a removal) ends the loop with SIGTERM ON PURPOSE; without this line
+# each was logged at warning level as a unit FAILURE ("Failed with result
+# 'signal'"), which defeats LogLevelMax=notice above.
 SuccessExitStatus=SIGTERM
 KODACHI_UNIT_EOF
 )
@@ -10486,22 +11895,29 @@ KODACHI_UNIT_EOF
 # SPDX-License-Identifier: LicenseRef-Kodachi-SAN-1.1
 # Copyright (c) 2013-2026 Warith Al Maawali
 #
-# Round 3b (2026-10-01): fires every 10 s, and each run of
-# kodachi-conky-privileged.service collects only the reads that are DUE
-# (conky-status privileged.rs read_is_due): the conky HUD's reads every 90 s, the
-# cadence of the user-side conky-snapshot-refresh.timer, so the bundle the user refresh
-# reads is at most ~115 s old (the reader accepts 150 s); the dashboard's status reads at
-# their own 10 to 60 s TTL while a dashboard window is visible; and every read taken
-# before the last Kodachi state change at once. A run with nothing due exits without
-# writing. AccuracySec=1s because the default (1 min) would coalesce the 10 s cadence.
-# See the service file for why.
+# Starts kodachi-conky-privileged.service, which since 2026-11-22 is ONE
+# long-running collector (conky-status privileged-collect --loop) that schedules every
+# read itself: the conky HUD's reads every 80 s (the bundle the user refresh reads stays
+# at most ~115 s old; the reader accepts 150 s), a visible dashboard's status reads at
+# their own TTL, and every read taken before the last Kodachi state change at once.
+# This file stays so every installer, preset and upgrade script that enables, stops or
+# starts the timer keeps working: OnActiveSec=1s starts the service each time the timer
+# is started (boot, `systemctl enable --now`, the kodachi-hooks-core upgrade's pause and
+# resume), and OnBootSec=60s keeps the old first start. OnUnitInactiveSec=30s is the
+# safety net the old 10 s timer gave for free: it counts from when the service last
+# STOPPED, so it fires only while the collector is not running, and starts it again 30 s
+# after any stop or failure. Starting a service that already runs does nothing, so none
+# of these fires a second collector. Restart=always in the service keeps it running. No
+# OnUnitActiveSec any more: a new unit start every 10 s is the CPU cost this change
+# removed. See the service file for why.
 
 [Unit]
-Description=Run the Kodachi conky privileged status reads that are due, every 10 seconds
+Description=Start the Kodachi conky privileged status collector
 
 [Timer]
+OnActiveSec=1s
 OnBootSec=60s
-OnUnitActiveSec=10s
+OnUnitInactiveSec=30s
 AccuracySec=1s
 Unit=kodachi-conky-privileged.service
 
@@ -10531,11 +11947,26 @@ KODACHI_UNIT_EOF
             print_warning "Could not enable kodachi-online-auth-restore.service"
         fi
     fi
+    # The hostname alias reset acts at the next boot, like the restore unit: enabled, not started.
+    if [[ -f "$unit_dir/kodachi-hostname-alias-reset.service" ]]; then
+        if systemctl enable kodachi-hostname-alias-reset.service >/dev/null 2>&1; then
+            print_success "Enabled kodachi-hostname-alias-reset.service"
+        else
+            print_warning "Could not enable kodachi-hostname-alias-reset.service"
+        fi
+    fi
     if [[ $want_conky -eq 1 ]] && [[ -f "$unit_dir/kodachi-conky-privileged.timer" ]]; then
         if [[ -d /run/systemd/system ]]; then
             systemctl enable --now kodachi-conky-privileged.timer >/dev/null 2>&1 \
                 && print_success "Enabled and started kodachi-conky-privileged.timer" \
                 || print_warning "Could not enable kodachi-conky-privileged.timer"
+            # 2026-11-22: the service is one long-running collector now. A timer that
+            # was already running does not fire again, so (re)start the service itself: this
+            # replaces an older install's oneshot with the loop, and a running loop with the
+            # unit file just written.
+            systemctl restart kodachi-conky-privileged.service >/dev/null 2>&1 \
+                && print_success "Started the kodachi-conky-privileged.service collector" \
+                || print_warning "Could not start kodachi-conky-privileged.service"
         else
             systemctl enable kodachi-conky-privileged.timer >/dev/null 2>&1 \
                 && print_success "Enabled kodachi-conky-privileged.timer" \
@@ -10654,6 +12085,58 @@ BASHRC_VTE_EOF
 ensure_vte_shell_integration
 
 # ============================================================================
+# KEEP CHANGED CONFIGURATION FILES ON PACKAGE UPDATES (apt family only)
+# ============================================================================
+# apt61 (2026-11-27): this script rewrites /etc/systemd/resolved.conf and appends to /etc/bash.bashrc, both
+# conffiles of other packages, so on a Debian-family machine set up from the pack a later systemd-resolved or
+# bash update stopped on a conffile prompt and unattended upgrades refused it. Kodachi's own machines get the
+# same policy file from kodachi-hooks-core; here it is written only when no package owns that path. The bytes
+# equal the /etc/apt/apt.conf.d/50kodachi-keep-local-config file the Kodachi images ship, byte for byte. On a
+# non-apt family nothing is done.
+ensure_keep_local_config_policy() {
+    local policy="/etc/apt/apt.conf.d/50kodachi-keep-local-config" owner tmp
+    if [[ "$KODACHI_PKG_FAMILY" != "apt" ]]; then
+        print_info "Keep-local-config policy: not an apt system (${KODACHI_PKG_FAMILY:-unknown}), nothing to do"
+        return 0
+    fi
+    owner="$(dpkg -S "$policy" 2>/dev/null | cut -d: -f1)"
+    if [[ -n "$owner" ]]; then
+        print_info "Keep-local-config policy: $policy belongs to $owner, left to it"
+        return 0
+    fi
+    mkdir -p /etc/apt/apt.conf.d
+    tmp="$(mktemp "${policy}.XXXXXX" 2>/dev/null)" || { print_warning "Could not write $policy"; return 0; }
+    cat > "$tmp" << 'KEEPLOCALCONFIG'
+// Kodachi: keep local configuration files when a package update brings new defaults.
+//
+// Kodachi sets up many system configuration files (firewall, DNS, time, login screen, sudo and others),
+// and you may change some yourself. When a package update brings a new default version of a configuration
+// file that Kodachi or you have changed, your file is KEPT, and the package's new default is saved beside it
+// as <file>.dpkg-dist, so updates (automatic ones included) never stop to ask a question.
+//
+// To see which new defaults are waiting to be compared with your files:
+//     find /etc -name '*.dpkg-dist'
+Dpkg::Options {
+   "--force-confdef";
+   "--force-confold";
+};
+KEEPLOCALCONFIG
+    if cmp -s "$tmp" "$policy" 2>/dev/null; then
+        rm -f "$tmp"
+        print_info "Keep-local-config policy already in place: $policy"
+        return 0
+    fi
+    if chmod 0644 "$tmp" && mv -f "$tmp" "$policy"; then
+        print_success "Installed $policy: package updates keep changed configuration files and save new defaults as .dpkg-dist"
+    else
+        rm -f "$tmp"
+        print_warning "Could not install $policy"
+    fi
+}
+
+ensure_keep_local_config_policy
+
+# ============================================================================
 # RE-RUN SUDOERS SETUP (post-install pass)
 # ============================================================================
 # The first call at script start ran BEFORE apt installed packages, so TUI tools
@@ -10675,10 +12158,24 @@ cleanup_github_temp_files() {
         "/tmp/hysteria"
         "/tmp/v2ray-install.sh"
         "/tmp/dnscrypt-proxy-install"
+        "/tmp/dnscrypt-proxy-install."*
         "/tmp/v2ray-plugin-install"
+        "/tmp/v2ray-plugin-install."*
         "/tmp/qrencode-install-"*
         "/tmp/kloak-install-"*
         "/tmp/mieru_"*.deb
+        # Leftovers of the old fixed and $$ names, then the private directories that replaced them.
+        "/tmp/resolvconf-stub"
+        "/tmp/kicksecure.list.fixed"
+        "/tmp/pihole-install.err"
+        "/tmp/xray-install-"*.sh
+        "/tmp/kodachi-resolvconf-stub."*
+        "/tmp/kodachi-v2ray-fhs."*
+        "/tmp/kodachi-xray-install."*
+        "/tmp/kodachi-mieru-deb."*
+        "/tmp/kodachi-hysteria."*
+        "/tmp/kodachi-pihole-install."*
+        "/tmp/kodachi-kicksecure-list."*
     )
 
     for file_pattern in "${temp_files[@]}"; do
@@ -10840,6 +12337,30 @@ print_success "Installation finished successfully!"
 print_success "Kodachi Dashboard and all binaries can now run with sudo without password"
 if ! detect_gui_environment; then
     print_info "Conky: skipped (no GUI detected)"
+fi
+if [[ -n "${KODACHI_SKIPPED_COMPONENTS:-}" ]]; then
+    echo ""
+    print_warning "Optional components that did not complete: $KODACHI_SKIPPED_COMPONENTS"
+    print_info "Their reasons are printed above; every other step, sudoers included, ran."
+fi
+if [[ -n "${KODACHI_NATIVE_NOT_PACKAGED:-}" ]]; then
+    echo ""
+    print_warning "Skipped, not in the official $KODACHI_PKG_LABEL repositories:"
+    print_info "  $(printf '%s\n' $KODACHI_NATIVE_NOT_PACKAGED | awk '!seen[$0]++' | paste -sd' ')"
+fi
+if [[ "$KODACHI_PKG_FAMILY" == "pacman" && -n "${KODACHI_NATIVE_AUR_HINTS:-}" ]]; then
+    echo ""
+    print_highlight "Not in Arch's official repositories (install from the AUR with your own helper if you need them):"
+    print_info "  $(printf '%s\n' $KODACHI_NATIVE_AUR_HINTS | awk '!seen[$0]++' | paste -sd' ')"
+    if [[ " $KODACHI_NATIVE_AUR_HINTS " == *" obfs4proxy "* ]]; then
+        print_info "obfs4proxy matters most: Tor bridges (obfs4) need it."
+    fi
+    if [[ " $KODACHI_NATIVE_AUR_HINTS " == *" snowflake-pt-client "* ]]; then
+        print_info "snowflake-pt-client gives Tor its snowflake bridges, for networks that block obfs4."
+    fi
+    if [[ " $KODACHI_NATIVE_AUR_HINTS " == *" lyrebird-proxy "* ]]; then
+        print_info "lyrebird-proxy is Tor's maintained successor to obfs4proxy and adds webtunnel bridges."
+    fi
 fi
 echo ""
 # Force success exit code - ignore bash -n false positives

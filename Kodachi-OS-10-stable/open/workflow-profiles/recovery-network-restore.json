@@ -210,7 +210,7 @@
       "condition": {
         "type": "if_success"
       },
-      "timeout": 15,
+      "timeout": 300,
       "confirm": false,
       "nice_level": 0,
       "cell_store": "info",

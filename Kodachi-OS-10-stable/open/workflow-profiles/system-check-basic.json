@@ -139,9 +139,9 @@
     {
       "id": 5,
       "type": "command",
-      "cmd": "echo 'System check basic completed successfully'",
+      "cmd": "echo 'System check basic finished: each step above shows its own result'",
       "condition": {
-        "type": "if_success"
+        "type": "always"
       },
       "timeout": 10,
       "confirm": false,
@@ -159,12 +159,12 @@
         "confirm_copy": "",
         "rollback_hint": "Review the step result and restore the prior state before continuing if the command changed system state."
       },
-      "command_id": "workflow.argv.echo.21e6ec361272ed87",
+      "command_id": "workflow.argv.echo.debd46c895baae49",
       "argv": [
         "echo",
-        "System check basic completed successfully"
+        "System check basic finished: each step above shows its own result"
       ],
-      "description": "Run the typed workflow command 'echo 'System check basic completed successfully''."
+      "description": "Run the typed workflow command 'echo 'System check basic finished: each step above shows its own result''."
     }
   ]
 }

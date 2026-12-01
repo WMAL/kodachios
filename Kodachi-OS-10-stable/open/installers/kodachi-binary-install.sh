@@ -50,6 +50,10 @@
 #   --help          Show help message
 
 set -euo pipefail
+# Modes (2026-11-30): Debian's default user umask is 0002 (pam_umask, a private group per user), so every file this
+# script extracted or wrote under /opt/kodachi was born group-writable (664/775), the pack's config/languages among
+# them. Installed files take the canonical 0644/0755; the few that need another mode set it explicitly below.
+umask 022
 
 # Refuse root execution to keep this user-space only
 if [ "${EUID:-$(id -u)}" -eq 0 ]; then
@@ -85,6 +89,51 @@ print_error() { echo -e "${RED}[✗]${NC} $1"; }
 print_warning() { echo -e "${YELLOW}[!]${NC} $1"; }
 print_step() { echo -e "${CYAN}[→]${NC} $1"; }
 print_highlight() { echo -e "${MAGENTA}${BOLD}$1${NC}"; }
+
+# Debian, Ubuntu, Kodachi and derivatives: the same test kodachi-deps-install.sh uses for
+# KODACHI_PKG_FAMILY=apt (apt-get + dpkg + /etc/debian_version, or apt with no pacman/dnf;
+# Fedora and Arch can carry dpkg and apt for building Debian images).
+kodachi_is_debian_family() {
+    command -v apt-get >/dev/null 2>&1 && command -v dpkg >/dev/null 2>&1 \
+        && { [ -f /etc/debian_version ] || { ! command -v pacman >/dev/null 2>&1 && ! command -v dnf >/dev/null 2>&1; }; }
+}
+
+# The command to suggest for installing one package with this system's own package manager.
+# Debian-family systems get exactly the apt-get line this script always printed.
+kodachi_pkg_install_hint() {
+    if kodachi_is_debian_family; then
+        echo "sudo apt-get install $1"
+    elif command -v pacman >/dev/null 2>&1; then
+        echo "sudo pacman -S --needed $1"
+    elif command -v dnf >/dev/null 2>&1; then
+        echo "sudo dnf install $1"
+    else
+        echo "your package manager (package: $1)"
+    fi
+}
+
+# The admin group sudoers rules and hints name. SAME PREDICATE as kodachi_sudo_admin_group
+# in kodachi-deps-install.sh, so the two installers can never disagree for one user:
+# Debian-family (apt-get + dpkg + /etc/debian_version, or apt with no pacman/dnf) is always
+# sudo, unchanged; elsewhere the group the user is in, wheel first, then sudo, then wheel if
+# that group exists, else sudo.
+kodachi_sudo_admin_group() {
+    local user="${1:-}" groups_of=""
+    if kodachi_is_debian_family; then
+        echo sudo
+        return 0
+    fi
+    [[ -n "$user" ]] && groups_of=" $(id -nG "$user" 2>/dev/null) "
+    if [[ "$groups_of" == *" wheel "* ]]; then
+        echo wheel
+    elif [[ "$groups_of" == *" sudo "* ]]; then
+        echo sudo
+    elif getent group wheel >/dev/null 2>&1; then
+        echo wheel
+    else
+        echo sudo
+    fi
+}
 
 # Stop Conky safely before updating its files to prevent CPU spike / freeze.
 # The watchdog service is disabled+stopped so Restart=always cannot respawn it.
@@ -245,7 +294,7 @@ resolve_default_binary_pack_metadata() {
 
     # Last resort, reached only when every local main-info candidate is absent AND both
     # HTTPS attempts fail. The pack does NOT ship a main-info.json beside these scripts
-    # (checked 2026-09-26 against kodachi-binaries-v10.0.3.tar.gz), so on a machine where
+    # (the release tarball carries none), so on a machine where
     # main-info is blocked but the download path is reachable this literal is what gets
     # installed. It must name the CURRENT RELEASE, or such a machine is handed a downgrade.
     printf '<lab-host>||||built-in-fallback\n'
@@ -441,7 +490,7 @@ detect_gui_environment() {
 }
 
 # >>> STAGING-OWNERSHIP BEGIN
-# Round 11 (2026-10-03, a user on a clean <lab-host> ISO install). UPDATE on a completed, root-owned
+# UPDATE on a completed, root-owned
 # install hands /opt/kodachi, /opt/kodachi/dashboard and /opt/kodachi/dashboard/hooks to the
 # invoking user so the download can be staged as that user; install_production_auth_trust hands
 # them back to root at the very end. Two gaps left that user's machine broken:
@@ -463,15 +512,15 @@ stage_hooks_tree_for_user() {
     sudo install -d -o "$EUID" -g "$(/usr/bin/id -g)" -m 0755 \
         "$root" "$root/dashboard" "$root/dashboard/hooks" || return 1
     KODACHI_STAGED_ANCESTORS=true
-    # bash runs an EXIT trap on INT and TERM too (measured on 5.2.37), so Ctrl-C restores.
+    # bash runs an EXIT trap on INT and TERM too (bash 5.2 does), so Ctrl-C restores.
     trap restore_staged_ancestors_on_exit EXIT
 }
 
 restore_staged_ancestors_on_exit() {
     local rc=$? root="$KODACHI_STAGING_ROOT" d owned_by_root=true
     # Ownership FIRST, and nothing here may fail unguarded: the script runs under
-    # `set -euo pipefail`, and a failing command inside an EXIT trap ends the trap (measured on
-    # bash 5.2.37), so a TEMP_DIR delete that failed used to skip the restore (inspector delta-9).
+    # `set -euo pipefail`, and a failing command inside an EXIT trap ends the trap (bash
+    # 5.2 behaves so), so a TEMP_DIR delete that failed used to skip the restore.
     if [[ "$KODACHI_STAGED_ANCESTORS" == "true" ]]; then
         for d in "$root" "$root/dashboard" "$root/dashboard/hooks"; do
             if [[ -d "$d" ]] && [[ "$(stat -c '%u:%g' -- "$d" 2>/dev/null)" != "0:0" ]]; then
@@ -549,7 +598,7 @@ echo -e "${CYAN}║        Default: /opt/kodachi/                ║${NC}"
 echo -e "${CYAN}╚══════════════════════════════════════════════╝${NC}"
 echo ""
 
-# Round 11i (Hunter, 2026-10-04): a system whose Kodachi binaries come from the apt packages must be
+# A system whose Kodachi binaries come from the apt packages must be
 # updated with apt. This installer could never succeed there (permission-guard hands hooks/ back to root
 # between staging and the write check), it failed with a bare "Cannot write", and a user who ran it
 # instead of apt ended up with build-11 binaries mixed into a packaged system. Stop before any staging
@@ -619,7 +668,22 @@ echo ""
 if ! command -v curl &>/dev/null; then
     print_error "curl is required but not found"
     print_info "This script requires curl to download packages"
-    print_info "Install it with: sudo apt-get install curl"
+    print_info "Install it with: $(kodachi_pkg_install_hint curl)"
+    exit 1
+fi
+
+# Check for openssl prerequisite. Every signature check below is `openssl dgst -verify`, with
+# its stderr hidden, so a MISSING openssl used to surface as "Package signature verification
+# FAILED! The downloaded package may be compromised", a false tampering alarm.
+# Fedora 44 ships openssl-libs but not the openssl command, so the portable route
+# stopped there on a correct, correctly signed pack. Debian gets openssl with ca-certificates.
+# The trust checks below call /usr/bin/openssl BY ABSOLUTE PATH (no PATH lookup for the tool
+# that decides trust), so that exact path is what must exist; an openssl only under
+# /usr/local/bin would pass `command -v` and still bring the false alarm back.
+if [[ ! -x /usr/bin/openssl ]]; then
+    print_error "openssl is required at /usr/bin/openssl but not found"
+    print_info "This script uses openssl to verify the signature of the package and of every binary"
+    print_info "Install it with: $(kodachi_pkg_install_hint openssl)"
     exit 1
 fi
 
@@ -736,14 +800,14 @@ verify_signature() {
 # Emit every detached signature the PACKER may have written for this binary, most likely first.
 #
 # THE PRODUCER AND THIS CONSUMER DISAGREED ABOUT THE FILENAME, AND IT COST A CUSTOMER EVERY
-# TUNNELLED PROTOCOL. pack-kodachi.sh:575-593 names a signature "<binary>_v<THE BINARY'S OWN
+# TUNNELLED PROTOCOL. The release pack names a signature "<binary>_v<THE BINARY'S OWN
 # VERSION>.sig" and only falls back to the release stamp, with an explicit comment that this
 # "handles external binaries like oniux/zeroclaw whose versions differ from the package version".
 # This consumer built "<binary>_v${KODACHI_VERSION}.sig" and nothing else, so any binary signed
 # under its own upstream version failed the `-f` test, was reported as "signature verification
 # FAILED" and was SKIPPED by the `continue` in deploy_verified_package_binaries.
 #
-# Measured 2026-09-08 against the live stable tarball kodachi-binaries-v9.0.1.tar.gz: 28 binaries,
+# The stable tarball kodachi-binaries-v9.0.1.tar.gz held 28 binaries,
 # 28 signature files, and exactly ONE mismatch, tun2socks-linux-amd64, shipped as
 # tun2socks-linux-amd64_v2.6.0.sig while the installer looked for _v9.0.1.sig. So every stable
 # tarball install has been missing tun2socks, and with it hysteria2, all four xray protocols,
@@ -768,6 +832,11 @@ emit_signature_candidates() {
     if [[ -f "$candidate" && ! -L "$candidate" ]]; then
         printf '%s\n' "$candidate"
     fi
+    # Only the UPSTREAM-versioned tun2socks (tun2socks-linux-amd64_v2.7.0.sig) may offer a signature
+    # under another name; oniux is signed under the release stamp like every Kodachi program. A
+    # program verifies itself against <name>_v<release>.sig, so a valid signature filed under another
+    # release name would install a name the program never looks for, and it would refuse to start.
+    case "$binary_name" in tun2socks-linux-amd64) ;; *) return 0 ;; esac
     while IFS= read -r -d '' candidate; do
         [[ "$candidate" == "$signature_dir/${binary_name}_v${KODACHI_VERSION}.sig" ]] && continue
         printf '%s\n' "$candidate"
@@ -1066,12 +1135,10 @@ install_production_auth_trust() {
     # signatures, and results/signatures receives ALL of that dir (see the cp -r at the
     # end of this script), while this store received only the per-binary pairs. So every
     # fresh ISO shipped results/signatures with 60 entries and auth-trust/signatures with
-    # 58, and vm-hooks-trust-gate.sh V3 (bidirectional store parity for the stamp) failed
-    # on host-exposure-defaults.json_v<stamp>.sig before any deploy had touched the box.
-    # Measured on the <lab-host> live ISO on a test VM on
-    # 2026-09-05, reported for the ISO/signer owner and adopted here on 2026-09-06.
-    # build-apt-channels.sh already copies the whole results store into auth-trust for
-    # the apt trees, so this only brings the ISO path to the same layout. The policy is
+    # 58, so the two stores disagreed for the stamp
+    # on host-exposure-defaults.json_v<stamp>.sig on a freshly installed system.
+    # The apt packages already carry the whole results store in auth-trust, so
+    # this only brings the ISO path to the same layout. The policy is
     # a reviewed artifact, not an execution anchor: online-auth composes auth-trust
     # paths per binary name and never enumerates the store, so an extra pair is inert
     # to it, and both integrity-check (results/) and this installer's own policy
@@ -1083,8 +1150,22 @@ install_production_auth_trust() {
         atomic_install_root_file \
             "$policy_signature" "$auth_signatures_dir/$policy_signature_name" 0644 || return 1
     done < <(find "$EXTRACT_DIR/signatures" -maxdepth 1 -type f \
-        \( -name 'host-exposure-defaults.json_v*.sig' -o -name 'host-exposure-defaults.json_v*.sig.info' \) \
+        \( -name "host-exposure-defaults.json_v${KODACHI_VERSION}.sig" -o -name "host-exposure-defaults.json_v${KODACHI_VERSION}.sig.info" \) \
         -print0 2>/dev/null)
+
+    # kloak.service checks at every start that its start helper and the folders above it are
+    # root-owned (ExecCondition) and skips the start while an update has them staged as the user.
+    # systemd does not retry a skipped start, so an enabled kloak whose last start was skipped is
+    # started again here, once the folders are root's again.
+    if command -v systemctl >/dev/null 2>&1 \
+        && [[ "$(systemctl show -p Result --value kloak.service 2>/dev/null)" == "exec-condition" ]] \
+        && systemctl is-enabled --quiet kloak.service 2>/dev/null; then
+        if sudo systemctl start --no-block kloak.service 2>/dev/null; then
+            print_info "Hide Typing Rhythm (kloak) started again: its last start was skipped while the update staged its folders"
+        else
+            print_warning "Hide Typing Rhythm (kloak) could not be started again; turn it on in the dashboard"
+        fi
+    fi
 
     print_success "Protected production binaries and auth-trust artifacts installed"
 }
@@ -1210,6 +1291,722 @@ host_exposure_rollout_enabled() {
     esac
 }
 
+# Two system files that only the ISO overlay and the kodachi-hooks-core deb carry
+# (the deb build). The binary pack does not carry the overlay, so a machine installed with this
+# script got neither:
+#   /usr/lib/tmpfiles.d/kodachi-soc-watcher.conf  the SOC watcher's state directories under /var/lib/kodachi-soc
+#   /etc/audit/rules.d/10-kodachi.rules           the sudoers, passwd and shadow watches and privileged_exec
+# This script runs standalone (curl | bash), so both files travel inside it, byte-equal to the overlay copies
+# (the ISO overlay), together with the
+# sha256 of every version of the audit rules git holds for the overlay copy, the list the deb ships as
+# /usr/share/kodachi/audit/10-kodachi.rules.shipped-sha256.
+# The policy is the deb postinst's: the tmpfiles file is applied with systemd-tmpfiles --create; the audit rules
+# are written to /etc only when absent there or when the copy there is a version Kodachi shipped, and any other
+# copy (a user's edit such as enabling -e 2, or an image's per-architecture rewrite) is left exactly as it is
+# with a note; they are loaded with augenrules --load only when auditd is active, otherwise auditd loads them
+# when it is installed and starts (kodachi-deps-install.sh installs it). amd64 only for the audit rules, as the
+# deb: the ISO rewrites the file on every other architecture because the amd64 form does not load there.
+# Nothing here can fail the install: every failure is one warning line and the function returns 0.
+kodachi_embedded_soc_watcher_tmpfiles() {
+    cat <<'KODACHI_SOC_WATCHER_TMPFILES_EOF'
+d /var/lib/kodachi-soc 0711 root root - -
+d /var/lib/kodachi-soc/.soc-state 0711 root root - -
+d /var/lib/kodachi-soc/.soc-state/exposure 0711 root root - -
+d /var/lib/kodachi-soc/.soc-state/identity 0711 root root - -
+d /var/lib/kodachi-soc/config 0755 root root - -
+d /var/lib/kodachi-soc/signatures 0755 root root - -
+KODACHI_SOC_WATCHER_TMPFILES_EOF
+}
+
+kodachi_embedded_audit_rules() {
+    cat <<'KODACHI_AUDIT_RULES_EOF'
+## Kodachi OS, baseline audit rules
+## In debug logs, auditd.service was running with ZERO rules despite
+## being advertised as "✓ Audit Framework (auditd)". Additionally, the
+## default audit.rules had --backlog_wait_time 60000 causing 15s boot stalls
+## in augenrules even with no rules loaded.
+
+## --- Performance tuning (MUST come first) ---
+## Setting --backlog_wait_time to 0 removes the 15s+ stall observed in
+## debug logs during audit-rules.service startup.
+--backlog_wait_time 0
+## Buffer size, default 64 events is tiny for modern systems
+## Bumped 8192 → 32768 after a live session caught
+## "Error receiving audit netlink packet (No buffer space available)" twice
+## during the cold-boot storm. The kernel netlink ring is shared with the
+## audit daemon, and the boot-time burst of LSM events (hostname rename,
+## NM hostname-mode, dnscrypt-proxy fork, conky-snapshot-refresh sudo
+## chain) routinely peaks above 8 k events/s. 32 k gives 4× headroom and
+## still costs less than 1 MB RAM (~32 bytes per slot).
+-b 32768
+## Kernel failure mode (1 = printk only, survives rule flush)
+-f 1
+
+## --- Remove any existing rules before applying new ones ---
+-D
+
+## --- Keep loading past a rule this kernel refuses ---
+## augenrules --load runs `auditctl -R` on every rules.d file merged in name order, and without -c
+## the first rule that fails stops every line after it: 20-kodachi-identity.rules, any rules file a
+## host adds after ours, and the -e line, which augenrules always moves to the very end (as seen in
+## Debian 13's augenrules, auditd 4.0.2). With -c the rest still loads and auditctl still exits
+## non-zero, so the failure is reported. augenrules leaves -c where it is, so it sits here, in the
+## first Kodachi file, before any rule.
+-c
+
+## --- Authentication events ---
+## Old-style `-w PATH -p PERM -k KEY`
+## watches triggered 14 "Old style watch rules are slower" warnings from
+## augenrules per boot. First migration attempt to `-a always,exit -F path=...
+## -F perm=...` (no arch) silenced the old warning but triggered a NEW one:
+## "perm used without an arch is slower", and auditctl normalized those
+## rules right back to `-w` form internally. The CIS-canonical resolution
+## is to pair every file/dir rule with an explicit `arch=b64` AND `arch=b32`
+## filter so the audit syscall multiplexer can short-circuit unrelated
+## syscalls cheaply. We ship both to guard against 32-bit chrooted processes
+## bypassing a b64-only rule.
+-a always,exit -F arch=b64 -F path=/var/log/auth.log -F perm=wa -k authentication
+-a always,exit -F arch=b32 -F path=/var/log/auth.log -F perm=wa -k authentication
+## `perm=wa`, NOT `rwxa`. Seen on the <lab-host> beta live ISO
+## (95 minutes of uptime):
+##   - `r` makes this rule fire on every READ of /etc/sudoers, and sudo reads it on
+##     every single invocation. The Kodachi dashboard sudo-polls continuously
+##     (health-control net-check alone ran 84 times in 85 minutes), so this one
+##     letter produced 450 of ~1465 audit events, i.e. ~31% of the whole audit
+##     volume, none of which is a change to sudoers.
+##   - Cost is not disk, it is RAM: a live ISO runs on a tmpfs overlay (2.8G here),
+##     and auditd rotated 23 times in 95 minutes and was holding max_log_file 8 x
+##     num_logs 5 = 40MB of logs that vanish at shutdown and nobody ever reads.
+##   - `w` (write) and `a` (attribute) are what a rule KEYED `sudoers_changes`
+##     actually promises, and they still catch every modification. `x` is
+##     meaningless on a data file. The CIS baseline this file's header cites ships
+##     `-w /etc/sudoers -p wa`, not rwxa, and every sibling rule directly above
+##     (authentication, identity) and below (kodachi_config) already uses `wa`.
+##     This rule was the only inconsistent one.
+## kodachi_signkeys DELIBERATELY keeps rwxa further down: reading a private signing
+## key IS the event worth auditing there, and it produced 2 events, not 450.
+-a always,exit -F arch=b64 -F path=/etc/sudoers -F perm=wa -k sudoers_changes
+-a always,exit -F arch=b32 -F path=/etc/sudoers -F perm=wa -k sudoers_changes
+-a always,exit -F arch=b64 -F dir=/etc/sudoers.d/ -F perm=wa -k sudoers_changes
+-a always,exit -F arch=b32 -F dir=/etc/sudoers.d/ -F perm=wa -k sudoers_changes
+-a always,exit -F arch=b64 -F path=/etc/passwd -F perm=wa -k identity
+-a always,exit -F arch=b32 -F path=/etc/passwd -F perm=wa -k identity
+-a always,exit -F arch=b64 -F path=/etc/group -F perm=wa -k identity
+-a always,exit -F arch=b32 -F path=/etc/group -F perm=wa -k identity
+-a always,exit -F arch=b64 -F path=/etc/shadow -F perm=wa -k identity
+-a always,exit -F arch=b32 -F path=/etc/shadow -F perm=wa -k identity
+-a always,exit -F arch=b64 -F path=/etc/gshadow -F perm=wa -k identity
+-a always,exit -F arch=b32 -F path=/etc/gshadow -F perm=wa -k identity
+
+## --- Privilege escalation ---
+## On one user system, auditd rotated
+## its logs 10 times in 73 seconds, because the rule below fires on every root
+## execve by a logged-in user and the dashboard sudo-polls the Kodachi hook
+## binaries continuously, so the 40MB rotation window held only seconds of
+## history and a real user's root command was pushed out almost immediately.
+## The rule itself stays: a human running something as root is exactly what it
+## is for. What is excluded is ONLY the exec of a Kodachi hook binary or script
+## installed under /opt/kodachi/dashboard/hooks/ (the `never` pair must come
+## BEFORE the `always` pair, the first matching exit rule wins). Writing there
+## already requires root and is itself audited by the kodachi_config and
+## kodachi_signkeys rules below, the sudo exec that launched the hook is still
+## recorded, and so is every program a hook starts.
+## THE EXCLUSION IS BY `exe=`, ONE PAIR PER HOOK BINARY. The pair this replaces
+## used `-F dir=/opt/kodachi/dashboard/hooks/`, and it NEVER MATCHED: on an installed
+## <lab-host>, 355 of the last 634 privileged_exec records were exe="/opt/kodachi/dashboard/hooks/
+## health-control" itself, so the log held about 55 minutes of history. `dir=` is a path-watch
+## field and does not test the executable of an execve; `exe=` does. Proven the same day at
+## runtime: health-control records fell from 211 per minute to 0, total privileged_exec from 347
+## to 235 per minute (the remainder are the programs the hooks start, recorded on purpose as the
+## paragraph above says). auditctl accepts an exe= path that does not exist, so a hook missing on
+## one variant cannot stop the rest of this file from loading. Keep this list in step with the
+## binaries installed under /opt/kodachi/dashboard/hooks/.
+-a never,exit -F arch=b64 -S execve -F exe=/opt/kodachi/dashboard/hooks/ai-admin -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b32 -S execve -F exe=/opt/kodachi/dashboard/hooks/ai-admin -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b64 -S execve -F exe=/opt/kodachi/dashboard/hooks/ai-cmd -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b32 -S execve -F exe=/opt/kodachi/dashboard/hooks/ai-cmd -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b64 -S execve -F exe=/opt/kodachi/dashboard/hooks/ai-discovery -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b32 -S execve -F exe=/opt/kodachi/dashboard/hooks/ai-discovery -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b64 -S execve -F exe=/opt/kodachi/dashboard/hooks/ai-gateway -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b32 -S execve -F exe=/opt/kodachi/dashboard/hooks/ai-gateway -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b64 -S execve -F exe=/opt/kodachi/dashboard/hooks/ai-learner -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b32 -S execve -F exe=/opt/kodachi/dashboard/hooks/ai-learner -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b64 -S execve -F exe=/opt/kodachi/dashboard/hooks/ai-monitor -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b32 -S execve -F exe=/opt/kodachi/dashboard/hooks/ai-monitor -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b64 -S execve -F exe=/opt/kodachi/dashboard/hooks/ai-scheduler -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b32 -S execve -F exe=/opt/kodachi/dashboard/hooks/ai-scheduler -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b64 -S execve -F exe=/opt/kodachi/dashboard/hooks/ai-trainer -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b32 -S execve -F exe=/opt/kodachi/dashboard/hooks/ai-trainer -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b64 -S execve -F exe=/opt/kodachi/dashboard/hooks/conky-status -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b32 -S execve -F exe=/opt/kodachi/dashboard/hooks/conky-status -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b64 -S execve -F exe=/opt/kodachi/dashboard/hooks/deps-checker -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b32 -S execve -F exe=/opt/kodachi/dashboard/hooks/deps-checker -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b64 -S execve -F exe=/opt/kodachi/dashboard/hooks/dns-leak -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b32 -S execve -F exe=/opt/kodachi/dashboard/hooks/dns-leak -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b64 -S execve -F exe=/opt/kodachi/dashboard/hooks/dns-switch -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b32 -S execve -F exe=/opt/kodachi/dashboard/hooks/dns-switch -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b64 -S execve -F exe=/opt/kodachi/dashboard/hooks/global-launcher -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b32 -S execve -F exe=/opt/kodachi/dashboard/hooks/global-launcher -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b64 -S execve -F exe=/opt/kodachi/dashboard/hooks/health-control -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b32 -S execve -F exe=/opt/kodachi/dashboard/hooks/health-control -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b64 -S execve -F exe=/opt/kodachi/dashboard/hooks/integrity-check -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b32 -S execve -F exe=/opt/kodachi/dashboard/hooks/integrity-check -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b64 -S execve -F exe=/opt/kodachi/dashboard/hooks/ip-fetch -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b32 -S execve -F exe=/opt/kodachi/dashboard/hooks/ip-fetch -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b64 -S execve -F exe=/opt/kodachi/dashboard/hooks/kodachi-dashboard -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b32 -S execve -F exe=/opt/kodachi/dashboard/hooks/kodachi-dashboard -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b64 -S execve -F exe=/opt/kodachi/dashboard/hooks/kodachi-session-helper -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b32 -S execve -F exe=/opt/kodachi/dashboard/hooks/kodachi-session-helper -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b64 -S execve -F exe=/opt/kodachi/dashboard/hooks/kodachi-soc -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b32 -S execve -F exe=/opt/kodachi/dashboard/hooks/kodachi-soc -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b64 -S execve -F exe=/opt/kodachi/dashboard/hooks/kodachi-soc-notifier -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b32 -S execve -F exe=/opt/kodachi/dashboard/hooks/kodachi-soc-notifier -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b64 -S execve -F exe=/opt/kodachi/dashboard/hooks/logs-hook -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b32 -S execve -F exe=/opt/kodachi/dashboard/hooks/logs-hook -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b64 -S execve -F exe=/opt/kodachi/dashboard/hooks/oniux -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b32 -S execve -F exe=/opt/kodachi/dashboard/hooks/oniux -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b64 -S execve -F exe=/opt/kodachi/dashboard/hooks/online-auth -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b32 -S execve -F exe=/opt/kodachi/dashboard/hooks/online-auth -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b64 -S execve -F exe=/opt/kodachi/dashboard/hooks/online-info-switch -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b32 -S execve -F exe=/opt/kodachi/dashboard/hooks/online-info-switch -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b64 -S execve -F exe=/opt/kodachi/dashboard/hooks/permission-guard -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b32 -S execve -F exe=/opt/kodachi/dashboard/hooks/permission-guard -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b64 -S execve -F exe=/opt/kodachi/dashboard/hooks/routing-switch -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b32 -S execve -F exe=/opt/kodachi/dashboard/hooks/routing-switch -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b64 -S execve -F exe=/opt/kodachi/dashboard/hooks/tor-switch -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b32 -S execve -F exe=/opt/kodachi/dashboard/hooks/tor-switch -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b64 -S execve -F exe=/opt/kodachi/dashboard/hooks/tun2socks-linux-amd64 -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b32 -S execve -F exe=/opt/kodachi/dashboard/hooks/tun2socks-linux-amd64 -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b64 -S execve -F exe=/opt/kodachi/dashboard/hooks/workflow-manager -F euid=0 -F auid>=1000 -F auid!=-1
+-a never,exit -F arch=b32 -S execve -F exe=/opt/kodachi/dashboard/hooks/workflow-manager -F euid=0 -F auid>=1000 -F auid!=-1
+-a always,exit -F arch=b64 -S execve -F euid=0 -F auid>=1000 -F auid!=-1 -k privileged_exec
+-a always,exit -F arch=b32 -S execve -F euid=0 -F auid>=1000 -F auid!=-1 -k privileged_exec
+
+## --- Kodachi sensitive paths ---
+-a always,exit -F arch=b64 -F dir=/opt/kodachi/dashboard/hooks/config/ -F perm=wa -k kodachi_config
+-a always,exit -F arch=b32 -F dir=/opt/kodachi/dashboard/hooks/config/ -F perm=wa -k kodachi_config
+-a always,exit -F arch=b64 -F dir=/opt/kodachi/dashboard/hooks/config/signkeys/ -F perm=rwxa -k kodachi_signkeys
+-a always,exit -F arch=b32 -F dir=/opt/kodachi/dashboard/hooks/config/signkeys/ -F perm=rwxa -k kodachi_signkeys
+-a always,exit -F arch=b64 -F dir=/etc/tor/ -F perm=wa -k tor_config
+-a always,exit -F arch=b32 -F dir=/etc/tor/ -F perm=wa -k tor_config
+-a always,exit -F arch=b64 -F dir=/etc/dnscrypt-proxy/ -F perm=wa -k dnscrypt_config
+-a always,exit -F arch=b32 -F dir=/etc/dnscrypt-proxy/ -F perm=wa -k dnscrypt_config
+
+## --- Network configuration changes ---
+-a always,exit -F arch=b64 -F path=/etc/nftables.conf -F perm=wa -k firewall_rules
+-a always,exit -F arch=b32 -F path=/etc/nftables.conf -F perm=wa -k firewall_rules
+-a always,exit -F arch=b64 -F path=/etc/resolv.conf -F perm=wa -k dns_config
+-a always,exit -F arch=b32 -F path=/etc/resolv.conf -F perm=wa -k dns_config
+-a always,exit -F arch=b64 -F path=/etc/hosts -F perm=wa -k hosts_file
+-a always,exit -F arch=b32 -F path=/etc/hosts -F perm=wa -k hosts_file
+
+## --- Kernel module events (detect LKM rootkits) ---
+-a always,exit -F arch=b64 -S init_module,finit_module,delete_module -k module_events
+-a always,exit -F arch=b32 -S init_module,finit_module,delete_module -k module_events
+
+## --- Time changes (detect timestamp tampering) ---
+-a always,exit -F arch=b64 -S adjtimex,settimeofday,clock_settime -k time_change
+-a always,exit -F arch=b32 -S adjtimex,settimeofday,clock_settime,stime -k time_change
+
+## --- Make the configuration immutable (requires reboot to change) ---
+## Commented out by default, uncomment after validating rules work.
+## Enable in hardened deployments only.
+#-e 2
+KODACHI_AUDIT_RULES_EOF
+}
+
+kodachi_audit_rules_shipped_sha256() {
+    cat <<'KODACHI_AUDIT_RULES_SHA256_EOF'
+0624a03290035234a1a440b042220d7d530d1be5da8ff1aaf9102835b29ca070
+147aca82d797251f34d544931f5615a0859b81fb134b4fd0e61e9074a547b72a
+1d38176585af0a6fcba8a463882a029725421df0b97a69d6ef114ad9efd5b634
+4f81ef163d3d960554a63a999302634208b7588a64891f67996cf46f750866db
+9ca82c81606bc56b313324ec51605e7347ed2670cc33f1853d148469f947b794
+b2eea76ab566f1f7497a9d6ea16bfff17dc61b462105f728e9b1d6a0e463605f
+eb93c71f1c363b82a98f1b3d5a590b2aba99958ba6d8511a26a8e91e13b13a76
+f6b1c2323824853a1d2df93b04470a5461b356123ee852b73907bf78504da770
+KODACHI_AUDIT_RULES_SHA256_EOF
+}
+
+install_soc_watcher_tmpfiles_and_audit_rules() {
+    local sw_dst=/usr/lib/tmpfiles.d/kodachi-soc-watcher.conf
+    local kar_dst=/etc/audit/rules.d/10-kodachi.rules
+    local kar_dir="${kar_dst%/*}"
+    local kar_parent="${kar_dir%/*}"
+    local work="" sw_src="" kar_src="" kar_list="" sw_new="" sw_cur="" kar_new="" kar_cur="" kar_written=0 arch=""
+
+    print_step "Installing the SOC watcher state directories and Kodachi's audit rules..."
+    work="$(mktemp -d "${TEMP_DIR:-${TMPDIR:-/tmp}}/kodachi-soc-audit.XXXXXX" 2>/dev/null)" || work=""
+    if [[ -z "$work" || ! -d "$work" ]]; then
+        print_warning "Could not stage the SOC watcher tmpfiles and audit rules (no scratch directory); skipped"
+        return 0
+    fi
+    sw_src="$work/kodachi-soc-watcher.conf"
+    kar_src="$work/10-kodachi.rules"
+    kar_list="$work/10-kodachi.rules.shipped-sha256"
+    if ! kodachi_embedded_soc_watcher_tmpfiles > "$sw_src" 2>/dev/null \
+       || ! kodachi_embedded_audit_rules > "$kar_src" 2>/dev/null \
+       || ! kodachi_audit_rules_shipped_sha256 > "$kar_list" 2>/dev/null; then
+        print_warning "Could not stage the SOC watcher tmpfiles and audit rules; skipped"
+        return 0
+    fi
+
+    # The tmpfiles file sits in the vendor directory (a local /etc/tmpfiles.d entry overrides it), so it is
+    # written whenever it differs, unless a package owns it: kodachi-hooks-core ships the same file.
+    sw_new="$(sha256sum < "$sw_src" 2>/dev/null | cut -d' ' -f1)" || sw_new=""
+    if [[ -f "$sw_dst" && ! -L "$sw_dst" ]]; then
+        sw_cur="$(sha256sum < "$sw_dst" 2>/dev/null | cut -d' ' -f1)" || sw_cur=""
+    fi
+    if command -v dpkg-query >/dev/null 2>&1 && dpkg-query -S "$sw_dst" >/dev/null 2>&1; then
+        print_info "$sw_dst belongs to an installed package, which keeps it current; left as it is"
+    elif [[ -n "$sw_new" && "$sw_cur" != "$sw_new" ]]; then
+        if { [[ -d "${sw_dst%/*}" ]] || sudo install -d -m 0755 "${sw_dst%/*}"; } 2>/dev/null \
+           && sudo install -m 0644 "$sw_src" "$sw_dst.kodachi-new" 2>/dev/null \
+           && sudo mv -Tf "$sw_dst.kodachi-new" "$sw_dst" 2>/dev/null; then
+            print_success "Installed $sw_dst"
+        else
+            sudo rm -f "$sw_dst.kodachi-new" 2>/dev/null || true
+            print_warning "Could not write $sw_dst; the SOC watcher state directories will not be recreated at boot"
+        fi
+    fi
+    if [[ -f "$sw_dst" ]] && command -v systemd-tmpfiles >/dev/null 2>&1; then
+        sudo systemd-tmpfiles --create "$sw_dst" >/dev/null 2>&1 \
+            || print_warning "systemd-tmpfiles could not create the SOC watcher state directories now; they are created at the next boot"
+    fi
+
+    arch="$(uname -m 2>/dev/null)" || arch=""
+    case "$arch" in
+        x86_64|amd64) ;;
+        *)
+            print_info "Kodachi's audit rules are written on amd64 only (the amd64 form does not load on ${arch:-this architecture}); $kar_dst not touched"
+            return 0
+            ;;
+    esac
+    # /etc/audit is 0750 root on Debian, Fedora and Arch, so every look at the destination goes through sudo.
+    if sudo test -L "$kar_dst" 2>/dev/null; then
+        print_info "note: $kar_dst is a symlink, so it was left as it is"
+        return 0
+    fi
+    kar_new="$(sha256sum < "$kar_src" 2>/dev/null | cut -d' ' -f1)" || kar_new=""
+    if sudo test -e "$kar_dst" 2>/dev/null; then
+        if sudo test -f "$kar_dst" 2>/dev/null; then
+            kar_cur="$(sudo sha256sum -- "$kar_dst" 2>/dev/null | cut -d' ' -f1)" || kar_cur=""
+        fi
+        [[ -n "$kar_cur" ]] || kar_cur="unreadable"
+    fi
+    if [[ -z "$kar_new" ]]; then
+        print_warning "Could not hash Kodachi's audit rules; $kar_dst not touched"
+        return 0
+    fi
+    if [[ "$kar_cur" == "$kar_new" ]]; then
+        print_info "Kodachi's audit rules in $kar_dst are already current"
+    elif [[ -n "$kar_cur" ]] && ! grep -qxF -- "$kar_cur" "$kar_list"; then
+        print_info "note: $kar_dst is not a version Kodachi shipped (edited, or rewritten for this architecture), so it was left as it is; move it aside and re-run this installer to get Kodachi's current rules"
+    elif { sudo test -d "$kar_parent" || sudo install -d -m 0750 "$kar_parent"; } 2>/dev/null \
+         && { sudo test -d "$kar_dir" || sudo install -d -m 0750 "$kar_dir"; } 2>/dev/null \
+         && sudo install -m 0644 "$kar_src" "$kar_dst.kodachi-new" 2>/dev/null \
+         && sudo mv -Tf "$kar_dst.kodachi-new" "$kar_dst" 2>/dev/null; then
+        kar_written=1
+    else
+        sudo rm -f "$kar_dst.kodachi-new" 2>/dev/null || true
+        print_warning "Could not write $kar_dst; Kodachi's audit rules are not in place"
+    fi
+    if [[ "$kar_written" == 1 ]]; then
+        # Loaded ONCE, with the identity rules, by kodachi_load_audit_rules_once after both steps.
+        KODACHI_AUDIT_RULES_WRITTEN="${KODACHI_AUDIT_RULES_WRITTEN:+$KODACHI_AUDIT_RULES_WRITTEN and }$kar_dst"
+    fi
+    return 0
+}
+
+# The identity alerts brought two more system files that only the ISO overlay
+# carried, so a curl | bash install ran the identity sentinel without its audit half (who made a change, writes
+# the kernel refused, package runs started by timers). The sentinel still sees every change, because file digests
+# decide that; these two files add the audit records. The deb carries them too.
+#   /etc/tmpfiles.d/kodachi-identity.conf          creates /root/.ssh 0700, the parent the identity rules' path
+#                                                  watches need when the rules load (an empty /root/.ssh holds no key)
+#   /etc/audit/rules.d/20-kodachi-identity.rules   the identity alert audit rules, loaded after 10-kodachi.rules
+# Both travel inside this script byte-equal to the overlay copies, with the sha256 of every version git holds for
+# the rules. Policy: the tmpfiles file is written only when absent (a different copy in /etc is an admin's, so it
+# is named and left) and applied with systemd-tmpfiles --create; the rules follow 10-kodachi.rules' policy exactly
+# (absent or a shipped version: written; anything else: left with a note; amd64 only) and are loaded with
+# augenrules --load only when auditd is active.
+# Nothing here can fail the install: every failure is one warning line.
+kodachi_embedded_identity_tmpfiles() {
+    cat <<'KODACHI_IDENTITY_TMPFILES_EOF'
+# Kodachi OS, identity alerts (R19).
+# /root/.ssh must exist for the path watches in /etc/audit/rules.d/20-kodachi-identity.rules:
+# an audit path watch needs its parent directory when the rules load. Creating it changes
+# nothing about SSH access: an empty /root/.ssh holds no key.
+d /root/.ssh 0700 root root - -
+KODACHI_IDENTITY_TMPFILES_EOF
+}
+
+kodachi_embedded_identity_audit_rules() {
+    cat <<'KODACHI_IDENTITY_AUDIT_RULES_EOF'
+## Kodachi OS, identity alert audit rules. 31 rules.
+##
+## Read by the SOC watcher's identity sentinel (kodachi-soc identity alerts). Audit never
+## decides that something changed: file digests do. These records name WHO made a change,
+## show writes the kernel REFUSED, and record the execs the sentinel proves a package run from.
+##
+## A SEPARATE FILE ON PURPOSE, loaded after 10-kodachi.rules: rules load in order, so nothing
+## here can cost the baseline rules. 10-kodachi.rules sets -c, so a rule here that cannot load is
+## reported and the lines after it still load (without -c it would stop them, a host's later rules
+## files and the -e line augenrules moves to the end included). The rules most likely to fail (a
+## dir= watch on a directory a host may lack, a syscall number an older kernel lacks) come LAST.
+##
+## Audit exit rules are FIRST-MATCH. 10-kodachi.rules already records every root execve by a
+## logged-in user as `privileged_exec`, so under `sudo apt install` every exec lands there and
+## the sentinel reads exec records from all three keys. The exec rules below catch what that
+## rule does not see: apt, dpkg and their children started by systemd timers (no login uid).
+##
+## Volume: the path rules fire only when these files are written; suid_set only when a setuid or
+## setgid bit is set; the exec rules only when a package manager, a maintainer script or an
+## account tool starts.
+##
+## Counts: 5 kodachi_pkg_exec + 12 kodachi_chain_exec + 6 suid_set + 4 ssh_keys + 4 sshd_config.
+
+## --- Keep loading past a rule this kernel refuses (2026-11-04) ---
+## 10-kodachi.rules sets -c too. This one is for a host whose admin edited 10-kodachi.rules: the
+## installers leave such a copy as it is, so the new 10 never lands there while this file does.
+## On Debian 13 (auditd 4.0.2): without -c, one failing line stopped every line after it;
+## with -c the later lines loaded and augenrules still exited 1, so the failure is reported.
+-c
+
+## --- Package-manager execs, by root only: any user can run `dpkg -l` or `apt list`, and those
+## records must not crowd out the real ones ---
+-a always,exit -F arch=b64 -S execve -F exe=/usr/bin/dpkg -F euid=0 -k kodachi_pkg_exec
+-a always,exit -F arch=b64 -S execve -F exe=/usr/bin/apt -F euid=0 -k kodachi_pkg_exec
+-a always,exit -F arch=b64 -S execve -F exe=/usr/bin/apt-get -F euid=0 -k kodachi_pkg_exec
+-a always,exit -F arch=b64 -S execve -F exe=/usr/bin/aptitude -F euid=0 -k kodachi_pkg_exec
+-a always,exit -F arch=b64 -F path=/usr/bin/unattended-upgrade -F perm=x -F euid=0 -k kodachi_pkg_exec
+
+## --- The chain from dpkg to the account tools. useradd and adduser exit in milliseconds, long
+## before the change is judged, so ancestry is proven from these exec records. ---
+-a always,exit -F arch=b64 -S execve -F exe=/usr/sbin/useradd -k kodachi_chain_exec
+-a always,exit -F arch=b64 -S execve -F exe=/usr/sbin/usermod -k kodachi_chain_exec
+-a always,exit -F arch=b64 -S execve -F exe=/usr/sbin/userdel -k kodachi_chain_exec
+-a always,exit -F arch=b64 -S execve -F exe=/usr/sbin/groupadd -k kodachi_chain_exec
+-a always,exit -F arch=b64 -S execve -F exe=/usr/sbin/groupmod -k kodachi_chain_exec
+-a always,exit -F arch=b64 -S execve -F exe=/usr/bin/gpasswd -k kodachi_chain_exec
+-a always,exit -F arch=b64 -F path=/usr/sbin/adduser -F perm=x -k kodachi_chain_exec
+-a always,exit -F arch=b32 -F path=/usr/sbin/adduser -F perm=x -k kodachi_chain_exec
+-a always,exit -F arch=b64 -F path=/usr/sbin/deluser -F perm=x -k kodachi_chain_exec
+-a always,exit -F arch=b32 -F path=/usr/sbin/deluser -F perm=x -k kodachi_chain_exec
+
+## --- A setuid or setgid bit being set (chmod/fchmod mode is a1, fchmodat mode is a2) ---
+-a always,exit -F arch=b64 -S chmod,fchmod -F a1&06000 -k suid_set
+-a always,exit -F arch=b64 -S fchmodat -F a2&06000 -k suid_set
+-a always,exit -F arch=b32 -S chmod,fchmod -F a1&06000 -k suid_set
+-a always,exit -F arch=b32 -S fchmodat -F a2&06000 -k suid_set
+
+## --- root's SSH keys (the parent /root/.ssh is created by tmpfiles.d/kodachi-identity.conf) ---
+-a always,exit -F arch=b64 -F path=/root/.ssh/authorized_keys -F perm=wa -k ssh_keys
+-a always,exit -F arch=b32 -F path=/root/.ssh/authorized_keys -F perm=wa -k ssh_keys
+-a always,exit -F arch=b64 -F path=/root/.ssh/authorized_keys2 -F perm=wa -k ssh_keys
+-a always,exit -F arch=b32 -F path=/root/.ssh/authorized_keys2 -F perm=wa -k ssh_keys
+
+## --- SSH server settings ---
+-a always,exit -F arch=b64 -F path=/etc/ssh/sshd_config -F perm=wa -k sshd_config
+-a always,exit -F arch=b32 -F path=/etc/ssh/sshd_config -F perm=wa -k sshd_config
+
+## --- Last: the rules a host can lack the target of ---
+## Maintainer scripts dpkg runs (postinst, preinst, ...), the link between dpkg and adduser.
+-a always,exit -F arch=b64 -F dir=/var/lib/dpkg/info/ -F perm=x -k kodachi_chain_exec
+-a always,exit -F arch=b32 -F dir=/var/lib/dpkg/info/ -F perm=x -k kodachi_chain_exec
+-a always,exit -F arch=b64 -F dir=/etc/ssh/sshd_config.d/ -F perm=wa -k sshd_config
+-a always,exit -F arch=b32 -F dir=/etc/ssh/sshd_config.d/ -F perm=wa -k sshd_config
+## fchmodat2 (Linux 6.6+), by number because older auditctl tables do not name it.
+-a always,exit -F arch=b64 -S 452 -F a2&06000 -k suid_set
+-a always,exit -F arch=b32 -S 452 -F a2&06000 -k suid_set
+
+## Other users' ~/.ssh/authorized_keys get NO audit rule: one rule per user needs runtime rule
+## management (CAP_AUDIT_CONTROL) and a recursive /home watch would audit every write a user
+## makes. The sentinel watches them with inotify and a one-minute rescan, with no actor named.
+KODACHI_IDENTITY_AUDIT_RULES_EOF
+}
+
+kodachi_identity_audit_rules_shipped_sha256() {
+    cat <<'KODACHI_IDENTITY_AUDIT_RULES_SHA256_EOF'
+5cad0f9d7dfefee86a78fdc1c789948b1b1d42591804b13482967541fc51f232
+7b31d87f0200020d55b8e30ca02e145ea10cc0125c6a2f3ce5efe33e17c70f87
+adda6b3238a950ea562add012ffe7a6f3e56c167e6cfedff24ff3bedb53c039d
+cd296ce57af52462236a10706f5908498175179f6859d323b2635086daba2484
+e7488c3216cd984dd4d82d62f9f54b86d8d3e4a90af6e41fc5f56e9ddf9621b6
+KODACHI_IDENTITY_AUDIT_RULES_SHA256_EOF
+}
+
+install_identity_tmpfiles_and_audit_rules() {
+    local kit_dst=/etc/tmpfiles.d/kodachi-identity.conf
+    local kir_dst=/etc/audit/rules.d/20-kodachi-identity.rules
+    local kir_dir="${kir_dst%/*}"
+    local kir_parent="${kir_dir%/*}"
+    local work="" kit_src="" kir_src="" kir_list="" kit_new="" kit_cur="" kir_new="" kir_cur="" kir_written=0 arch=""
+
+    print_step "Installing the identity alerts' tmpfiles and audit rules..."
+    work="$(mktemp -d "${TEMP_DIR:-${TMPDIR:-/tmp}}/kodachi-identity-audit.XXXXXX" 2>/dev/null)" || work=""
+    if [[ -z "$work" || ! -d "$work" ]]; then
+        print_warning "Could not stage the identity alerts' tmpfiles and audit rules (no scratch directory); skipped"
+        return 0
+    fi
+    kit_src="$work/kodachi-identity.conf"
+    kir_src="$work/20-kodachi-identity.rules"
+    kir_list="$work/20-kodachi-identity.rules.shipped-sha256"
+    if ! kodachi_embedded_identity_tmpfiles > "$kit_src" 2>/dev/null \
+       || ! kodachi_embedded_identity_audit_rules > "$kir_src" 2>/dev/null \
+       || ! kodachi_identity_audit_rules_shipped_sha256 > "$kir_list" 2>/dev/null; then
+        print_warning "Could not stage the identity alerts' tmpfiles and audit rules; skipped"
+        return 0
+    fi
+
+    # /etc/tmpfiles.d is the admin's directory: the file is written only when absent, a package's copy is left to
+    # its package, and any other copy is named and left. It is applied whenever it is there.
+    kit_new="$(sha256sum < "$kit_src" 2>/dev/null | cut -d' ' -f1)" || kit_new=""
+    if [[ -f "$kit_dst" && ! -L "$kit_dst" ]]; then
+        kit_cur="$(sha256sum < "$kit_dst" 2>/dev/null | cut -d' ' -f1)" || kit_cur="unreadable"
+    fi
+    if command -v dpkg-query >/dev/null 2>&1 && dpkg-query -S "$kit_dst" >/dev/null 2>&1; then
+        print_info "$kit_dst belongs to an installed package, which keeps it current; left as it is"
+    elif [[ -L "$kit_dst" ]]; then
+        print_info "note: $kit_dst is a symlink, so it was left as it is"
+    elif [[ -e "$kit_dst" ]]; then
+        [[ "$kit_cur" == "$kit_new" ]] \
+            || print_info "note: $kit_dst differs from Kodachi's copy (an admin's), so it was left as it is"
+    elif [[ -n "$kit_new" ]]; then
+        if { [[ -d "${kit_dst%/*}" ]] || sudo install -d -m 0755 "${kit_dst%/*}"; } 2>/dev/null \
+           && sudo install -m 0644 "$kit_src" "$kit_dst.kodachi-new" 2>/dev/null \
+           && sudo mv -Tf "$kit_dst.kodachi-new" "$kit_dst" 2>/dev/null; then
+            print_success "Installed $kit_dst"
+        else
+            sudo rm -f "$kit_dst.kodachi-new" 2>/dev/null || true
+            print_warning "Could not write $kit_dst; the identity rules' /root/.ssh watches may not load"
+        fi
+    fi
+    if [[ -f "$kit_dst" ]] && command -v systemd-tmpfiles >/dev/null 2>&1; then
+        sudo systemd-tmpfiles --create "$kit_dst" >/dev/null 2>&1 \
+            || print_warning "systemd-tmpfiles could not apply $kit_dst now; it is applied at the next boot"
+    fi
+
+    arch="$(uname -m 2>/dev/null)" || arch=""
+    case "$arch" in
+        x86_64|amd64) ;;
+        *)
+            print_info "The identity alerts' audit rules are written on amd64 only (the amd64 form does not load on ${arch:-this architecture}); $kir_dst not touched"
+            return 0
+            ;;
+    esac
+    if sudo test -L "$kir_dst" 2>/dev/null; then
+        print_info "note: $kir_dst is a symlink, so it was left as it is"
+        return 0
+    fi
+    kir_new="$(sha256sum < "$kir_src" 2>/dev/null | cut -d' ' -f1)" || kir_new=""
+    if sudo test -e "$kir_dst" 2>/dev/null; then
+        if sudo test -f "$kir_dst" 2>/dev/null; then
+            kir_cur="$(sudo sha256sum -- "$kir_dst" 2>/dev/null | cut -d' ' -f1)" || kir_cur=""
+        fi
+        [[ -n "$kir_cur" ]] || kir_cur="unreadable"
+    fi
+    if [[ -z "$kir_new" ]]; then
+        print_warning "Could not hash the identity alerts' audit rules; $kir_dst not touched"
+        return 0
+    fi
+    if [[ "$kir_cur" == "$kir_new" ]]; then
+        print_info "The identity alerts' audit rules in $kir_dst are already current"
+    elif [[ -n "$kir_cur" ]] && ! grep -qxF -- "$kir_cur" "$kir_list"; then
+        print_info "note: $kir_dst is not a version Kodachi shipped (edited, or rewritten for this architecture), so it was left as it is; move it aside and re-run this installer to get Kodachi's current identity rules"
+    elif { sudo test -d "$kir_parent" || sudo install -d -m 0750 "$kir_parent"; } 2>/dev/null \
+         && { sudo test -d "$kir_dir" || sudo install -d -m 0750 "$kir_dir"; } 2>/dev/null \
+         && sudo install -m 0644 "$kir_src" "$kir_dst.kodachi-new" 2>/dev/null \
+         && sudo mv -Tf "$kir_dst.kodachi-new" "$kir_dst" 2>/dev/null; then
+        kir_written=1
+    else
+        sudo rm -f "$kir_dst.kodachi-new" 2>/dev/null || true
+        print_warning "Could not write $kir_dst; the identity alerts' audit rules are not in place"
+    fi
+    if [[ "$kir_written" == 1 ]]; then
+        # Loaded ONCE, with 10-kodachi.rules, by kodachi_load_audit_rules_once.
+        KODACHI_AUDIT_RULES_WRITTEN="${KODACHI_AUDIT_RULES_WRITTEN:+$KODACHI_AUDIT_RULES_WRITTEN and }$kir_dst"
+    fi
+    return 0
+}
+
+# ONE augenrules --load for whatever the two audit steps above wrote, as the
+# kodachi-hooks-core postinst does (its SOCAUDITFILES list). Each step records the rules file it wrote
+# in KODACHI_AUDIT_RULES_WRITTEN; this loads them together and names every one. Whether auditd runs is READ, never
+# guessed: active loads now; inactive or failed load when auditd starts; activating, reloading
+# and deactivating say what auditd is doing; no systemd boot is said plainly; any other answer, or
+# none, is "not loaded now", with what systemctl said. Never fails the install.
+kodachi_load_audit_rules_once() {
+    local systemd_run_dir=/run/systemd/system
+    local written="${KODACHI_AUDIT_RULES_WRITTEN:-}" auditd=""
+    [[ -n "$written" ]] || return 0
+    if [[ -d "$systemd_run_dir" ]] && command -v systemctl >/dev/null 2>&1; then
+        auditd="$(systemctl is-active auditd.service 2>/dev/null)" || true
+    fi
+    if [[ "$auditd" == active ]]; then
+        if sudo augenrules --load >/dev/null 2>&1; then
+            print_success "Audit rules written to $written and loaded (augenrules --load)"
+        else
+            print_warning "Audit rules written to $written, but augenrules --load reported an error: some audit rules did not load on this system, and rules after them may not have loaded; check with sudo augenrules --check and sudo auditctl -l"
+        fi
+    elif [[ "$auditd" == inactive || "$auditd" == failed ]]; then
+        print_success "Audit rules written to $written; auditd is not running, so they load when auditd starts"
+    # systemctl's documented in-between words say what auditd is doing, so they are named,
+    # never reported as an answer that "could not be read".
+    elif [[ "$auditd" == activating ]]; then
+        print_info "Audit rules written to $written; auditd is starting right now, so they may not be loaded yet; to be sure they are loaded, run sudo augenrules --load once it is running"
+    elif [[ "$auditd" == reloading ]]; then
+        print_info "Audit rules written to $written; auditd is reloading right now; to be sure they are loaded, run sudo augenrules --load once it has finished"
+    elif [[ "$auditd" == deactivating ]]; then
+        print_info "Audit rules written to $written; auditd is stopping, so they load when auditd next starts"
+    elif [[ ! -d "$systemd_run_dir" ]]; then
+        print_info "Audit rules written to $written; this system was not booted with systemd, so they load when auditd starts at boot"
+    else
+        print_warning "Audit rules written to $written but NOT loaded now: whether auditd is running could not be read (systemctl answered '${auditd:-nothing}'); they load when auditd next starts, or now with sudo augenrules --load"
+    fi
+    return 0
+}
+
+# The Kodachi OS system files kodachi-hooks-core takes from the ISO overlay
+# travel in the pack under system-files/, listed in system-files/MANIFEST as "<mode> <path>".
+# A Kodachi OS machine installed from an older image and updated only by this installer never received them: the Secure
+# Boot repair command (kodachi-install-shim-chain), the EFI fallback helper, the keep-alive restore unit, the boot-repair
+# pair, the GRUB LUKS retry and the rest. Policy, per file:
+#   - Kodachi OS only (ID=kodachi in os-release, the predicate the deb's postinst uses for its boot actions): these are
+#     image files (GRUB, initramfs, sysctl, unit presets), never written on another distribution.
+#   - a path an installed package owns (kodachi-hooks-core ships the same files) is left to that package;
+#   - a symlink at the destination is left as it is;
+#   - written only when the content differs, atomically (install to <path>.kodachi-new, then mv -Tf), in the
+#     manifest's mode;
+#   - a unit is enabled only when its file ARRIVED with this run and the deb's postinst enables it too (the boot-repair
+#     pair, the keep-alive restore unit, the four GRUB LUKS retry units); a unit file that was already there keeps the
+#     state its owner chose. Not on a live session (the image carries its own). A .path unit is also started on a booted
+#     system, which only arms its watch; a .service runs at the next boot, as on the ISO.
+# Never fails the install: each failure is one warning line.
+install_kodachi_os_system_files() {
+    local src="${1:-$EXTRACT_DIR/system-files}"
+    local dest_root=""
+    local manifest="$src/MANIFEST" mode rel s dst owned arrived u st
+    local n_written=0 n_current=0 n_owned=0 n_left=0 n_failed=0 need_reload=0 booted=0 live=0
+    local -a arrived_units=()
+    local enable_on_arrival=" kodachi-crypttab-repair.service kodachi-initramfs-refresh.service kodachi-online-auth-restore.service kodachi-hostname-alias-reset.service kodachi-grub-luks-retry.path kodachi-grub-luks-retry.service kodachi-grub-luks-early-retry.path kodachi-grub-luks-early-retry.service "
+
+    if ! grep -qs '^ID=kodachi$' "$dest_root/usr/lib/os-release" "$dest_root/etc/os-release"; then
+        print_info "Not Kodachi OS, so the Kodachi OS system files (GRUB, boot repair, sysctl, unit drop-ins) were not written"
+        return 0
+    fi
+    if [[ ! -f "$manifest" ]]; then
+        print_info "This pack carries no Kodachi OS system files; skipped"
+        return 0
+    fi
+    print_step "Installing the Kodachi OS system files..."
+    [[ -d "$dest_root/run/systemd/system" ]] && booted=1
+    [[ -e "$dest_root/run/live/medium" ]] && live=1
+
+    while read -r mode rel <&3; do
+        [[ -n "${mode}${rel}" ]] || continue
+        if [[ ! "$mode" =~ ^0[0-7]{3}$ || ! "$rel" =~ ^(etc|usr|lib)/[A-Za-z0-9._@/-]+$ || "/$rel/" == *"/../"* || "/$rel/" == *"/./"* ]]; then
+            print_warning "Skipped a malformed system-files manifest line: $mode $rel"
+            n_failed=$((n_failed + 1)); continue
+        fi
+        s="$src/$rel"
+        dst="$dest_root/$rel"
+        if [[ ! -f "$s" || -L "$s" || ! -s "$s" ]]; then
+            print_warning "The pack lists /$rel but does not carry it; not written"
+            n_failed=$((n_failed + 1)); continue
+        fi
+        owned=0
+        if command -v dpkg-query >/dev/null 2>&1; then
+            dpkg-query -S "/$rel" >/dev/null 2>&1 && owned=1
+            case "$rel" in
+                lib/*) [[ "$owned" == 1 ]] || { dpkg-query -S "/usr/$rel" >/dev/null 2>&1 && owned=1; } ;;
+                usr/lib/*) [[ "$owned" == 1 ]] || { dpkg-query -S "/${rel#usr/}" >/dev/null 2>&1 && owned=1; } ;;
+            esac
+        fi
+        if [[ "$owned" == 1 ]]; then
+            n_owned=$((n_owned + 1)); continue
+        fi
+        if sudo test -L "$dst" 2>/dev/null; then
+            print_info "note: /$rel is a symlink, so it was left as it is"
+            n_left=$((n_left + 1)); continue
+        fi
+        if sudo cmp -s -- "$s" "$dst" 2>/dev/null; then
+            n_current=$((n_current + 1)); continue
+        fi
+        arrived=1
+        sudo test -e "$dst" 2>/dev/null && arrived=0
+        if { sudo test -d "${dst%/*}" || sudo install -d -m 0755 "${dst%/*}"; } 2>/dev/null \
+           && sudo install -m "$mode" "$s" "$dst.kodachi-new" 2>/dev/null \
+           && sudo mv -Tf "$dst.kodachi-new" "$dst" 2>/dev/null; then
+            n_written=$((n_written + 1))
+            case "$rel" in
+                etc/systemd/system/*|lib/systemd/system/*|usr/lib/systemd/system/*) need_reload=1 ;;
+            esac
+            u="${rel##*/}"
+            if [[ "$arrived" == 1 && "$enable_on_arrival" == *" $u "* ]]; then
+                arrived_units+=("$u")
+            fi
+        else
+            sudo rm -f "$dst.kodachi-new" 2>/dev/null || true
+            print_warning "Could not write /$rel"
+            n_failed=$((n_failed + 1))
+        fi
+    done 3< "$manifest"
+
+    if [[ "$need_reload" == 1 && "$booted" == 1 ]] && command -v systemctl >/dev/null 2>&1; then
+        sudo systemctl daemon-reload >/dev/null 2>&1 || print_warning "systemctl daemon-reload failed; the new unit files are read at the next boot"
+    fi
+    if [[ "${#arrived_units[@]}" -gt 0 ]]; then
+        if [[ "$live" == 1 ]]; then
+            print_info "Live session: ${arrived_units[*]} not enabled (the image carries its own units)"
+        elif ! command -v systemctl >/dev/null 2>&1; then
+            print_warning "systemctl not found, so ${arrived_units[*]} could not be enabled"
+        else
+            for u in "${arrived_units[@]}"; do
+                st="$(systemctl is-enabled "$u" 2>/dev/null)" || true
+                if [[ "$st" != disabled ]]; then
+                    [[ "$st" == enabled ]] || print_info "note: $u is ${st:-in a state systemctl did not give}, so it was left as it is"
+                    continue
+                fi
+                if sudo systemctl enable "$u" >/dev/null 2>&1; then
+                    if [[ "$u" == *.path && "$booted" == 1 ]]; then
+                        sudo systemctl start "$u" >/dev/null 2>&1 || true
+                    fi
+                    print_success "Enabled $u"
+                else
+                    print_warning "Could not enable $u; run: sudo systemctl enable $u"
+                fi
+            done
+        fi
+    fi
+    if [[ "$n_failed" -gt 0 ]]; then
+        print_warning "Kodachi OS system files: $n_written written, $n_current already current, $n_owned kept by a package, $n_left left as they are, $n_failed not written"
+    else
+        print_success "Kodachi OS system files: $n_written written, $n_current already current, $n_owned kept by a package, $n_left left as they are"
+    fi
+    return 0
+}
+
+# Install the real-time scan's unit file <source> at <destination> under the marker rule. It is
+# installed only when the destination is absent or its first line is Kodachi's own marker, so an
+# admin's own unit of that name is never replaced (it is named instead). It is never enabled here.
+install_realtime_scan_unit() {
+    local source_unit="$1" destination="$2"
+    local marker='# Written by Kodachi (kodachi-soc'
+    [[ -f "$source_unit" ]] || return 0
+    if ! head -n 1 -- "$source_unit" | grep -qF -- "$marker"; then
+        print_error "The shipped real-time scan unit lacks Kodachi's marker line; not installed"
+        return 1
+    fi
+    if sudo test -e "$destination" && ! sudo head -n 1 -- "$destination" | grep -qF -- "$marker"; then
+        print_warning "Leaving $destination in place: it was not written by Kodachi"
+        return 0
+    fi
+    local tmp
+    tmp="$(dirname "$destination")/.$(basename "$destination").new.$$"
+    sudo install -o root -g root -m 0644 "$source_unit" "$tmp" && sudo mv -Tf "$tmp" "$destination"
+}
+
 install_host_exposure_protected_runtime() {
     local source_binary="$EXTRACT_DIR/binaries/kodachi-soc"
     if [[ ! -f "$source_binary" ]]; then
@@ -1232,8 +2029,21 @@ install_host_exposure_protected_runtime() {
     local mode=""
     local rollout_status=0
 
-    source_signature="$(find "$EXTRACT_DIR/signatures" -maxdepth 1 -type f -name 'host-exposure-defaults.json_v*.sig' -print -quit 2>/dev/null || true)"
-    source_signature_info="$(find "$EXTRACT_DIR/signatures" -maxdepth 1 -type f -name 'host-exposure-defaults.json_v*.sig.info' -print -quit 2>/dev/null || true)"
+    # The policy signature is the one named for this release, never the first find match.
+    source_signature="$EXTRACT_DIR/signatures/host-exposure-defaults.json_v${KODACHI_VERSION}.sig"
+    [[ -f "$source_signature" && ! -L "$source_signature" ]] || source_signature=""
+    source_signature_info="$EXTRACT_DIR/signatures/host-exposure-defaults.json_v${KODACHI_VERSION}.sig.info"
+    [[ -f "$source_signature_info" && ! -L "$source_signature_info" ]] || source_signature_info=""
+    local stale_policy_signatures=""
+    stale_policy_signatures="$(find "$EXTRACT_DIR/signatures" -maxdepth 1 -type f \
+        \( -name 'host-exposure-defaults.json_v*.sig' -o -name 'host-exposure-defaults.json_v*.sig.info' \) \
+        ! -name "host-exposure-defaults.json_v${KODACHI_VERSION}.sig" \
+        ! -name "host-exposure-defaults.json_v${KODACHI_VERSION}.sig.info" -printf '%f ' 2>/dev/null || true)"
+    if [[ -n "$stale_policy_signatures" ]]; then
+        print_error "Host-exposure policy signature not named for release ${KODACHI_VERSION}: ${stale_policy_signatures% }"
+        print_error "Refusing to install a privileged watcher policy under another release's signature name"
+        return 1
+    fi
 
     # If the package ships NONE of the host-exposure watcher assets, this build
     # simply predates / omits the optional privileged watcher: skip it cleanly
@@ -1270,6 +2080,12 @@ install_host_exposure_protected_runtime() {
     done
 
     print_step "Installing protected host-exposure watcher runtime..."
+    # A minimal system without procps has no /etc/sysctl.d (the debian:13
+    # container image is one), and the tee below then failed the whole protected install; the
+    # fedora:44 image has no /etc/systemd/system for the unit either. Created only when
+    # absent, so an existing directory's mode is never touched.
+    [[ -d /etc/sysctl.d ]] || sudo install -d -o root -g root -m 0755 /etc/sysctl.d
+    [[ -d /etc/systemd/system ]] || sudo install -d -o root -g root -m 0755 /etc/systemd/system
     sudo install -d -o root -g root -m 0755 /usr/local/libexec /usr/local/libexec/kodachi "$protected_exec_dir"
     sudo install -d -o root -g root -m 0711 "$protected_state_dir"
     sudo install -d -o root -g root -m 0755 "$protected_config_dir" "$protected_signature_dir"
@@ -1286,12 +2102,41 @@ install_host_exposure_protected_runtime() {
     sudo mv -Tf "$binary_tmp" "$protected_exec_dir/kodachi-soc"
     sudo mv -Tf "$policy_tmp" "$protected_config_dir/host-exposure-defaults.json"
     sudo mv -Tf "$unit_tmp" "$protected_unit"
+    # The real-time file scan's unit ships beside the watcher's and is NEVER enabled here:
+    # `kodachi-soc exposure realtime --enable` turns the scan on and starts it. An admin's own file of
+    # that name (one whose first line is not Kodachi's marker) is left in place and named.
+    install_realtime_scan_unit "$EXTRACT_DIR/config/systemd/kodachi-soc-realtime.service" /etc/systemd/system/kodachi-soc-realtime.service
+    # The acknowledge and history rules take a finding id and a sequence, so they are ^regex$
+    # rules (a `*` there matched across spaces and admitted extra options). sudo reads a
+    # regex from 1.9.10 on; an older sudo or sudo-rs would read it as text, so there those
+    # two rules are left out and the dashboard asks for the password for them instead.
+    host_exposure_keep_rules_this_sudo_reads() {
+        local first_line version major minor patch
+        first_line="$(sudo -V 2>/dev/null | head -n 1)"
+        version="${first_line#Sudo version }"
+        version="${version%%[!0-9.]*}"
+        IFS=. read -r major minor patch <<< "$version"
+        patch="${patch:-0}"
+        if [[ "$first_line" == "Sudo version "* && "$major" =~ ^[0-9]+$ && "$minor" =~ ^[0-9]+$ && "$patch" =~ ^[0-9]+$ ]] \
+            && { (( major > 1 )) || (( major == 1 && minor > 9 )) || (( major == 1 && minor == 9 && patch >= 10 )); }; then
+            cat
+        else
+            sed '/NOPASSWD: [^ ]* ^.*\$$/d'
+        fi
+    }
+    # %sudo is the Debian and Ubuntu admin group. Arch and Fedora administrators are in
+    # wheel and those systems have no sudo group, so there these five rules matched nobody.
+    # A Debian-family system keeps %sudo exactly as before (the sed is then a no-op).
+    local sudoers_group
+    sudoers_group="$(kodachi_sudo_admin_group "$(id -un 2>/dev/null)")"
     printf '%s\n' \
-        '%sudo ALL=(root) NOPASSWD: /usr/local/libexec/kodachi/host-exposure/kodachi-soc exposure acknowledge --finding-id * --json' \
+        '%sudo ALL=(root) NOPASSWD: /usr/local/libexec/kodachi/host-exposure/kodachi-soc ^exposure acknowledge --finding-id [A-Za-z0-9_.]([A-Za-z0-9_.-]|\:)* --json$' \
         '%sudo ALL=(root) NOPASSWD: /usr/local/libexec/kodachi/host-exposure/kodachi-soc exposure history --limit 32 --json' \
-        '%sudo ALL=(root) NOPASSWD: /usr/local/libexec/kodachi/host-exposure/kodachi-soc exposure history --before-sequence * --before-finding-id * --limit 32 --json' \
+        '%sudo ALL=(root) NOPASSWD: /usr/local/libexec/kodachi/host-exposure/kodachi-soc ^exposure history --before-sequence [1-9][0-9]* --before-finding-id [A-Za-z0-9_.]([A-Za-z0-9_.-]|\:)* --limit 32 --json$' \
         '%sudo ALL=(root) NOPASSWD: /usr/local/libexec/kodachi/host-exposure/kodachi-soc exposure watcher --enable --json' \
         '%sudo ALL=(root) NOPASSWD: /usr/local/libexec/kodachi/host-exposure/kodachi-soc exposure watcher --disable --json' \
+        | sed "s/^%sudo /%${sudoers_group} /" \
+        | host_exposure_keep_rules_this_sudo_reads \
         | sudo tee "$sudoers_tmp" >/dev/null
     sudo chown root:root "$sudoers_tmp"
     sudo chmod 0440 "$sudoers_tmp"
@@ -1386,8 +2231,8 @@ install_host_exposure_protected_runtime() {
                 print_error "Default-disabled host-exposure watcher remained active"
                 return 1
             fi
-            print_warning "Protected host-exposure watcher installed but disabled pending release approval"
-            print_info "Authorized test rollout requires KODACHI_HOST_EXPOSURE_WATCHER_ENABLED=1"
+            print_warning "Protected host-exposure watcher installed and off by default: turn it on from the SOC page or with sudo kodachi-soc exposure watcher --enable"
+            print_info "An installer turns it on for you only when KODACHI_HOST_EXPOSURE_WATCHER_ENABLED=1 is set"
         fi
     else
         print_warning "systemd is not active; protected host-exposure watcher is installed but not started"
@@ -2144,11 +2989,29 @@ if [[ -d "$EXTRACT_DIR/config" ]]; then
     cp -r "$EXTRACT_DIR/config/"* "$INSTALL_PATH/config/" 2>/dev/null || true
     print_success "Configuration files installed"
 fi
+# (apt61) The DNS database is dns-switch's runtime state: the pack carries only its default (config/defaults/, copied
+# above with the rest), and the live file is seeded from it only where none exists, so a user's database is never
+# replaced by a pack install.
+if [[ -f "$INSTALL_PATH/config/defaults/dns-database.json" && ! -e "$INSTALL_PATH/config/dns-database.json" ]]; then
+    if install -m 0644 "$INSTALL_PATH/config/defaults/dns-database.json" "$INSTALL_PATH/config/dns-database.json" 2>/dev/null; then
+        print_info "Seeded the DNS database from the pack's default"
+    else
+        print_warning "Could not seed $INSTALL_PATH/config/dns-database.json; dns-switch creates it on first use"
+    fi
+fi
 
 # Step 8: Copy other assets
 if [[ -d "$EXTRACT_DIR/signatures" ]]; then
     cp -r "$EXTRACT_DIR/signatures/"* "$INSTALL_PATH/results/signatures/" 2>/dev/null || true
 fi
+
+# Runs before the watcher install, so a watcher it starts finds its state directories.
+# Never fatal: the function returns 0 and reports each failure as a warning.
+install_soc_watcher_tmpfiles_and_audit_rules || print_warning "The SOC watcher tmpfiles and audit rules step did not complete"
+install_identity_tmpfiles_and_audit_rules || print_warning "The identity alerts' tmpfiles and audit rules step did not complete"
+kodachi_load_audit_rules_once || print_warning "Loading Kodachi's audit rules did not complete"
+# The Kodachi OS system files kodachi-hooks-core ships, from the pack's system-files/ (Kodachi OS only).
+install_kodachi_os_system_files || print_warning "The Kodachi OS system files step did not complete"
 
 if ! install_host_exposure_protected_runtime; then
     print_error "Protected host-exposure installation failed"
@@ -2328,12 +3191,12 @@ fi
 #   <hooks>/rust/kodachi-ai/models     → ../../models
 # Plus the empty parent dirs <hooks>/kodachi-ai/ and <hooks>/rust/kodachi-ai/.
 #
-# Audit (2026-05-20) confirmed no Rust binary or shell script actually depends
+# No Rust binary or shell script actually depends
 # on those nested paths, ai-engine's resolve_models_dir() walks parents and
 # tries env overrides + canonical /opt/kodachi/dashboard/hooks/models, so the
 # single <hooks>/models layout is sufficient. The compat dirs were dead code.
 #
-# Worse, the pre-2026-05-20 logic fell back to `cp -an` when a real dir already
+# Worse, the older logic fell back to `cp -an` when a real dir already
 # existed at the compat path, so upgrade-over-upgrade accumulated **full
 # duplicate ONNX + GGUF copies** (~160 MB ONNX + up to ~2.4 GB GGUF per user).
 # Now we actively reclaim that space and never re-create the compat layout.
@@ -2609,7 +3472,7 @@ mkdir -p "\$LOG_DIR"
 export DISPLAY="\${DISPLAY:-:0}"
 export XAUTHORITY="\${XAUTHORITY:-\$HOME/.Xauthority}"
 
-# Round 11i: the same three answers as the shipped conky-watchdog.sh. 0 = this session can draw
+# The same three answers as the shipped conky-watchdog.sh. 0 = this session can draw
 # (xdpyinfo answers); 1 = the display is gone (stop); 2 = an X server this session cannot use, the
 # login greeter's after the session ended (wait: every conky start there fails authorization and
 # segfaults). Without xdpyinfo the socket alone decides.
@@ -2682,7 +3545,7 @@ EOF
         # Fallback heredoc, only used if $snapshot_service_source is missing.
         # Kept in sync with the canonical
         # /usr/share/kodachi/conky/systemd/conky-snapshot-refresh.service
-        # (audit 2026-05-08: Requisite= refuses activation if graphical-
+        # (Requisite= refuses activation if graphical-
         # session.target is not active, required to prevent the service
         # firing during the xfce4-session bring-up window).
         #
@@ -2730,7 +3593,7 @@ EOF
         # Fallback heredoc, only used if $snapshot_timer_source is missing.
         # Kept in sync with the canonical
         # /usr/share/kodachi/conky/systemd/conky-snapshot-refresh.timer
-        # (audit 2026-05-08, macOS-Ventura bundle: raised OnActiveSec from
+        # (OnActiveSec raised from
         # 120 -> 240 because the legacy 120 s value fired DURING the
         # xfce4-session bring-up window on installed systems with a 134 s
         # login).
@@ -3128,13 +3991,13 @@ setup_dashboard_autostart() {
     # GPU-driver detection (nouveau / legacy radeon + NVIDIA proprietary).
     # Refresh marker is GPU_NEEDS_FALLBACK, older launchers used the
     # narrower NVIDIA_PROPRIETARY token and get rewritten on next install.
-    # EVERY later launcher fix needs its own marker here (2026-10-13): the INST-1
-    # "(deleted)" readlink fix went into this heredoc on 2026-09-03 and the ISO's copy
-    # only on 2026-10-13, and a launcher that carried the three older markers was
-    # never rewritten, so this installer could not deliver INST-1 to any machine
+    # EVERY later launcher fix needs its own marker here: the
+    # "(deleted)" readlink fix went into this heredoc long before the ISO's copy
+    # had it, and a launcher that carried the three older markers was
+    # never rewritten, so this installer could not deliver that fix to any machine
     # whose launcher came from an ISO or kodachi-assets of that period.
     local launcher_script="/usr/local/bin/kodachi-dashboard-launcher"
-    if [[ ! -f "$launcher_script" ]] || ! grep -q 'GPU_NEEDS_FALLBACK' "$launcher_script" 2>/dev/null || ! grep -q 'DASHBOARD_BIN=' "$launcher_script" 2>/dev/null || ! grep -q 'ALLOW_MULTI' "$launcher_script" 2>/dev/null || ! grep -qF '_exe=${_exe% (deleted)}' "$launcher_script" 2>/dev/null; then
+    if [[ ! -f "$launcher_script" ]] || ! grep -q 'GPU_NEEDS_FALLBACK' "$launcher_script" 2>/dev/null || ! grep -q 'DASHBOARD_BIN=' "$launcher_script" 2>/dev/null || ! grep -q 'ALLOW_MULTI' "$launcher_script" 2>/dev/null || ! grep -qF '_exe=${_exe% (deleted)}' "$launcher_script" 2>/dev/null || ! grep -q 'kodachi-dashboard-show' "$launcher_script" 2>/dev/null; then
         print_info "Installing/refreshing dashboard launcher script..."
         local _launcher_tmp
         _launcher_tmp="$(mktemp "${TMPDIR:-/tmp}/kodachi-launcher.XXXXXX")"
@@ -3276,8 +4139,8 @@ fi
 # ==========================================
 #
 # Alt+F4 HIDES the dashboard to the tray, it does not exit. Clicking the desktop
-# icon again used to start a SECOND full instance: measured on 2026-08-31 across
-# three VMs, one process and one window became two processes and two windows,
+# icon again used to start a SECOND full instance:
+# one process and one window became two processes and two windows,
 # each with its own tray registration, its own permission-guard auto-start and
 # its own polling loop. On a four-core box that is a second copy of every hook
 # poll for no benefit, and the user has no way to tell which window is which.
@@ -3300,10 +4163,10 @@ if [ "${KODACHI_DASHBOARD_ALLOW_MULTI:-0}" != "1" ]; then
     for _pid in $(pgrep -u "$(id -u)" -f 'kodachi-dashboard' 2>/dev/null); do
         [ "$_pid" = "$$" ] && continue
         _exe=$(readlink "/proc/$_pid/exe" 2>/dev/null) || continue
-        # INST-1: a deploy that overwrites the binary while the old dashboard is
+        # A deploy that overwrites the binary while the old dashboard is
         # still running makes the kernel append ' (deleted)' to this readlink, so
         # the bare basename stops matching and the guard misses exactly the
-        # instance it exists to find. That is the moment the operator clicks the
+        # instance it exists to find. That is the moment the user clicks the
         # icon again and gets a second full instance, two trays and two poll loops.
         _exe=${_exe% (deleted)}
         [ "${_exe##*/}" = "kodachi-dashboard" ] || continue
@@ -3311,39 +4174,67 @@ if [ "${KODACHI_DASHBOARD_ALLOW_MULTI:-0}" != "1" ]; then
         break
     done
     if [ -n "$_existing" ]; then
-        # Whether we ACTUALLY raised the window. The success message used to sit
-        # outside every guard below, so it printed "raised the existing window"
-        # even when there was no DISPLAY, no xdotool, no matching window, or a
-        # failed map/activate. That is a false-success path: it reports the very
-        # outcome it failed to achieve, and it reproduces the silent no-op this
-        # guard exists to prevent, only with a reassuring message on top.
-        _raised=0
-        if [ -n "${DISPLAY:-}" ] && command -v xdotool >/dev/null 2>&1; then
-            # --class matches the SECOND WM_CLASS value, which is the
-            # capitalised "Kodachi-dashboard", and xdotool matches it
-            # case-sensitively, so `--class 'kodachi-dashboard'` returns NOTHING.
-            # Measured read-only on .192 against the live
-            # dashboard: xprop reports WM_CLASS = "kodachi-dashboard",
-            # "Kodachi-dashboard"; --class with the lowercase value returned 0
-            # ids while --classname returned the real window. Getting this wrong
-            # is worse than the bug being fixed: the guard would suppress the
-            # second process, fail to raise the first, and exit 0, so clicking
-            # the icon would do NOTHING AT ALL. --classname matches the instance
-            # name, which is the stable lowercase value.
-            _win=$(xdotool search --classname 'kodachi-dashboard' 2>/dev/null | tail -1)
-            if [ -n "$_win" ]; then
-                if xdotool windowmap "$_win" >/dev/null 2>&1 &&
-                   xdotool windowactivate "$_win" >/dev/null 2>&1; then
-                    _raised=1
+        # "raised" is printed only after the window is SEEN on screen. It used to come from
+        # xdotool's exit codes, and xdotool exits 0 on a window that stays hidden: seen on an
+        # installed system, windowmap returned 0 on a dashboard hidden to the tray, the window manager
+        # mapped it, and it was unmapped again at once, so the launcher printed "raised" over a
+        # hidden window, 3 of 3. No X call can show that window, so the running dashboard is asked
+        # to show itself through a pipe in the user's private runtime folder (show_request.rs).
+        _show_pipe="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/kodachi-dashboard-show"
+        _asked=0
+        if [ -p "$_show_pipe" ] &&
+           timeout 2 sh -c 'printf "show\n" > "$1"' _ "$_show_pipe" 2>/dev/null; then
+            _asked=1
+        fi
+
+        # The dashboard's own window, by its title, never by position: the class also matches a
+        # 10x10 leader and any open tooltip, so the old `tail -1` depended on window order. This
+        # is one id at a time because `search --all --classname X --name Y` returned nothing on
+        # xdotool 3.20160805. --classname, not --class: --class matches the capitalised second
+        # WM_CLASS value and returns nothing for the lowercase name.
+        _visible_dashboard_window() {
+            for _id in $(xdotool search --onlyvisible --classname 'kodachi-dashboard' 2>/dev/null); do
+                if [ "$(xdotool getwindowname "$_id" 2>/dev/null)" = "Kodachi Dashboard" ]; then
+                    printf '%s\n' "$_id"
+                    return 0
                 fi
+            done
+            return 1
+        }
+
+        _have_display=0
+        [ -n "${DISPLAY:-}" ] && _have_display=1
+        _have_xdotool=0
+        command -v xdotool >/dev/null 2>&1 && _have_xdotool=1
+
+        _raised=0
+        if [ "$_have_display" = "1" ] && [ "$_have_xdotool" = "1" ]; then
+            _tries=1
+            [ "$_asked" = "1" ] && _tries=25
+            while [ "$_tries" -gt 0 ]; do
+                _win=$(_visible_dashboard_window) && break
+                _win=""
+                _tries=$((_tries - 1))
+                [ "$_tries" -gt 0 ] && sleep 0.2
+            done
+            if [ -n "$_win" ]; then
+                _raised=1
+                xdotool windowactivate "$_win" >/dev/null 2>&1 || true
             fi
         fi
+
         if [ "$_raised" = "1" ]; then
-            echo "kodachi-dashboard-launcher: already running (pid $_existing); raised the existing window instead of starting a second instance." >&2
-        else
-            echo "kodachi-dashboard-launcher: already running (pid $_existing), and the existing window could NOT be raised (no DISPLAY, xdotool unavailable, or no matching window). Not starting a second instance; use the tray icon, or set KODACHI_DASHBOARD_ALLOW_MULTI=1 to force one." >&2
+            echo "kodachi-dashboard-launcher: already running (pid $_existing); raised the existing window instead of starting a second instance."
+            exit 0
         fi
-        exit 0
+        if [ "$_have_display" = "0" ]; then
+            echo "kodachi-dashboard-launcher: already running (pid $_existing). This shell has no display, so no window can be checked. Run this from your desktop session, or use the tray icon." >&2
+        elif [ "$_have_xdotool" = "0" ] && [ "$_asked" = "1" ]; then
+            echo "kodachi-dashboard-launcher: already running (pid $_existing). Asked it to show its window; xdotool is not installed, so this could not be confirmed." >&2
+        else
+            echo "kodachi-dashboard-launcher: already running (pid $_existing), and its window could not be shown. Use the tray icon, or end pid $_existing and start the dashboard again." >&2
+        fi
+        exit 1
     fi
 fi
 
@@ -3489,14 +4380,26 @@ update_thunar_root_actions() {
         return 0
     fi
 
-    if ! grep -qE '<command>sudo[[:space:]]+thunar[[:space:]]+%[Ff]</command>|<command>sudo[[:space:]]+mousepad[[:space:]]+%[Ff]</command>' "$user_uca" 2>/dev/null; then
+    # OLD ENTRIES ARE MOVED TO thunar-root.sh, EXACTLY AS THE SHIPPED uca.xml CALLS
+    # IT. This used to rewrite `sudo thunar %F` to `sudo -n thunar %F`,
+    # which an installed Kodachi now refuses: thunar and mousepad no longer run as
+    # root without a password, and a uca action has no terminal to ask for one.
+    # thunar-root.sh uses sudo -n where a passwordless rule covers it (the live
+    # session) and otherwise asks for the password through pkexec. Both old forms,
+    # with and without -n, are matched. Without thunar-root.sh the file is left as
+    # it is rather than pointed at a command that does not exist.
+    if ! grep -qE '<command>sudo([[:space:]]+-n)?[[:space:]]+(thunar|mousepad)[[:space:]]+%[Ff]</command>' "$user_uca" 2>/dev/null; then
+        return 0
+    fi
+    if ! command -v thunar-root.sh >/dev/null 2>&1; then
+        print_warning "Thunar root actions in $user_uca call sudo, and thunar-root.sh is not installed to replace them"
         return 0
     fi
 
     cp -f "$user_uca" "$user_uca.bak.$(date -u +%Y%m%dT%H%M%SZ)" 2>/dev/null || true
     sed -E -i \
-        -e 's#<command>sudo[[:space:]]+thunar[[:space:]]+%([Ff])</command>#<command>sudo -n thunar %\1</command>#' \
-        -e 's#<command>sudo[[:space:]]+mousepad[[:space:]]+%([Ff])</command>#<command>sudo -n mousepad %\1</command>#' \
+        -e 's#<command>sudo([[:space:]]+-n)?[[:space:]]+thunar[[:space:]]+%([Ff])</command>#<command>thunar-root.sh -m thunar %\2</command>#' \
+        -e 's#<command>sudo([[:space:]]+-n)?[[:space:]]+mousepad[[:space:]]+%([Ff])</command>#<command>thunar-root.sh -m mousepad %\2</command>#' \
         "$user_uca"
 
     print_success "Updated Thunar root actions in $user_uca"
@@ -3621,8 +4524,44 @@ SYSEOF
     fi
 }
 
+# Hide Typing Rhythm (kloak) passes every key on through its own virtual keyboard, named "kloak", and libinput
+# pauses a touchpad while you type only for keyboards it takes as built in, so typing through kloak never paused
+# it. The kodachi-kloak package and the install scripts write the entry below; a system that got kloak from the
+# install script before the entry existed and only updates with this script gets it here. The same five lines
+# are written by every kloak installer path. It takes effect at the
+# next login. Nothing is written when kloak is not installed or the entry is already there.
+ensure_kloak_typing_pause_entry() {
+    local kloak_quirk="/usr/share/libinput/90-kodachi-kloak.quirks"
+    local kloak_quirk_tmp=""
+
+    [[ -x /usr/local/bin/kloak ]] || return 0
+    kloak_quirk_tmp="$(mktemp "${TEMP_DIR:-${TMPDIR:-/tmp}}/kodachi-kloak-quirk.XXXXXX" 2>/dev/null)" || kloak_quirk_tmp=""
+    if [[ -z "$kloak_quirk_tmp" || ! -f "$kloak_quirk_tmp" ]]; then
+        print_warning "Hide Typing Rhythm (kloak): no temporary file for the touchpad entry; it was not written"
+        return 0
+    fi
+    cat > "$kloak_quirk_tmp" <<'KLOAKQUIRK'
+[Kodachi kloak keyboard]
+MatchUdevType=keyboard
+MatchName=kloak
+AttrKeyboardIntegration=internal
+ModelTabletModeNoSuspend=1
+KLOAKQUIRK
+    if ! cmp -s "$kloak_quirk_tmp" "$kloak_quirk" 2>/dev/null; then
+        if sudo install -d -o root -g root -m 0755 /usr/share/libinput \
+            && atomic_install_root_file "$kloak_quirk_tmp" "$kloak_quirk" 0644; then
+            print_info "Hide Typing Rhythm (kloak): typing pauses the touchpad again from the next login"
+        else
+            print_warning "Hide Typing Rhythm (kloak): the touchpad entry could not be written"
+        fi
+    fi
+    rm -f -- "$kloak_quirk_tmp"
+    return 0
+}
+
 # Create desktop shortcuts
 create_desktop_shortcuts
+ensure_kloak_typing_pause_entry
 
 # Step 10: Add to PATH in .bashrc with idempotent block management
 if [[ "$SKIP_PATH_UPDATE" != "true" ]]; then
@@ -3744,6 +4683,9 @@ echo ""
 check_sudoers_status() {
     local current_user=$(whoami)
     local in_sudo_group=false
+    # The admin group to suggest: sudo on Debian-family systems, wheel on Arch and Fedora.
+    local admin_group
+    admin_group="$(kodachi_sudo_admin_group)"
 
     # Check if user is in sudo group
     if groups | grep -qw "sudo"; then
@@ -3776,8 +4718,8 @@ check_sudoers_status() {
         echo "  1. Switch to root user:"
         echo -e "     ${BOLD}su -${NC}"
         echo ""
-        echo "  2. Add your user to sudo group:"
-        echo -e "     ${BOLD}usermod -aG sudo $current_user${NC}"
+        echo "  2. Add your user to $admin_group group:"
+        echo -e "     ${BOLD}usermod -aG $admin_group $current_user${NC}"
         echo ""
         echo "  3. Exit root session:"
         echo -e "     ${BOLD}exit${NC}"

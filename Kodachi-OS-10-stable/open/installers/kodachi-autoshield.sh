@@ -14,9 +14,9 @@
 # Contact: warith@digi77.com
 #
 # Author: Warith Al Maawali
-# Version: BUILD_VERSION / BUILD_NUM / BUILD_DATE below, stamped by
-#          installers/pack-kodachi.sh at every pack (round 11 A18: the
-#          literal "9.0.1" here was never stamped and read as stale in 10.x)
+# Version: BUILD_VERSION / BUILD_NUM / BUILD_DATE below, set at every
+#          release (the literal "9.0.1" here was never set and read as
+#          stale in 10.x)
 #
 # Description:
 # This script displays system status, security information, and network details
@@ -90,10 +90,10 @@ fi
 # The `$-` test above is NOT sufficient on its own. `/usr/local/bin/welcome` invokes this
 # script as `bash -i -c 'source ...'`, and `bash -i` puts `i` into `$-` whether or not a
 # terminal is attached, so the guard above passes for a non-interactive caller: a script,
-# a cron entry, a systemd unit, an `ssh host welcome`, or a test harness. Such a caller
+# a cron entry, a systemd unit, an `ssh host welcome`, or a test script. Such a caller
 # then runs the whole SYSTEM INITIALIZATION section (GRUB theme repair, binary deployment,
 # auth relogin, DNS setup) and reaches the menu loop, where it can never make a choice.
-# Measured 2026-08-14: one accidental automated command on a test VM was retried four times
+# One accidental automated command on a Kodachi system was retried four times
 # by its caller, and EACH retry entered here and left its own orphan runtime temp directory,
 # four in total, while driving sustained load, because there is no input and no exit condition.
 # A real terminal is the actual precondition for an interactive menu, so test for one.
@@ -121,7 +121,7 @@ fi
 
 # pipefail is a per-shell option. This file is SOURCED by every login shell through
 # /etc/profile.d, and a top-level `set -o pipefail` leaked into the user's own shell on
-# every login (measured 2026-09-06 on two test VMs: `bash -lc 'set -o'` read pipefail on,
+# every login (seen on two systems: `bash -lc 'set -o'` read pipefail on,
 # and the four argv variables above were exported into the session too). That silently
 # changed the exit status of every pipeline the user ran. It is now enabled only where
 # this script owns the process: the direct-execution path here, and the subshell that
@@ -138,8 +138,8 @@ AUTOSHIELD_EXIT_ON_SIGNAL="$DIRECT_EXECUTION"
 # Source: main-info.json (terminal section)
 # DO NOT EDIT MANUALLY - Run pack-kodachi.sh to update these values
 BUILD_VERSION="<lab-host>"  # From: terminal.main_version
-BUILD_NUM="50"          # From: terminal.build_number (auto-incremented)
-BUILD_DATE="2026-10-25"  # From: terminal.last_build_date
+BUILD_NUM="0"          # From: terminal.build_number (auto-incremented)
+BUILD_DATE="2026-11-19"  # From: terminal.last_build_date
 SCRIPT_VERSION="${BUILD_VERSION}.${BUILD_NUM}"
 
 # Color codes for compact display (optimized for black terminal)
@@ -154,15 +154,15 @@ NC='\033[0m' # No Color
 
 # Kodachi version and website
 # The header used to print BUILD_VERSION, which only pack-kodachi.sh rewrites. The ISO
-# build copies this file as-is, so the <lab-host> live ISO of 2026-09-04 shipped a header
+# build copies this file as-is, so the <lab-host> live ISO shipped a header
 # reading "Kodachi OS 9.0.1" while /etc/os-release and every hook binary said <lab-host>
-# (measured 2026-09-06 on a test VM). The OS release file is written by the
+# (seen on a Kodachi system). The OS release file is written by the
 # branding hook for exactly this purpose, so read it at runtime and keep BUILD_VERSION
 # only as the last fallback (the Build: line reads the image's own build through
 # image_build_string() since 2026-09-12).
 detect_os_version() {
     local version=""
-    # The two file paths are overridable so the regression suite can feed fixtures.
+    # The two file paths are overridable so a test can supply its own files.
     local os_release="${AUTOSHIELD_OS_RELEASE_FILE:-/etc/os-release}"
     local issue_net="${AUTOSHIELD_ISSUE_NET_FILE:-/etc/issue.net}"
 
@@ -183,7 +183,7 @@ KODACHI_VERSION="$(detect_os_version)"
 # The build string of the IMAGE this shell runs on ("<lab-host>"), read from
 # /etc/kodachi-version, which the ISO build stamps ("Version: <lab-host> (build 1)"). The
 # packed SCRIPT_VERSION above is rewritten only by pack-kodachi.sh and read 9.0.1.179 on
-# the first <lab-host> terminal ISO (measured 2026-09-12), so it is the fallback for a
+# the first <lab-host> terminal ISO, so it is the fallback for a
 # binaries-pack install on a plain Debian host, never the first choice on a Kodachi image.
 image_build_string() {
     local vf="${AUTOSHIELD_VERSION_FILE:-/etc/kodachi-version}" ver="" build=""
@@ -281,51 +281,48 @@ HOOKS_DIR=""
 
 # Command resolution and runtime safety settings
 SAFE_COMMAND_PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-# Prefer /run/kodachi for cross-process lock files when the current user can
-# actually create files there. Live sessions may expose a root-only directory,
-# so fall back to /tmp instead of failing with "Permission denied".
+# The ONE machine-wide lock for setup_dnscrypt, which reconfigures SYSTEM DNS: it has to exclude every
+# user on the box, and a per-user lock would turn a loud fail-closed skip into a silent concurrent
+# reconfiguration. It is a 0666 file in /run/kodachi, a root-owned 0755 directory, which
+# /usr/lib/tmpfiles.d/kodachi-autoshield.conf creates at every boot (install_welcome_commands writes
+# and applies it at install): every user can open and flock it, and no user can replace it or plant a
+# symlink in its place. Until 2026-11-02 a user who could not create the lock there fell back to a fixed
+# /tmp/kodachi-autoshield-dns.lock, created 0666 and widened with `sudo -n chmod 0666`, and chmod
+# follows a symlink another user planted at that name. There is no /tmp fallback any more: when the lock
+# cannot be opened, with_dns_lock says how to create it and refuses, the fail-closed answer for a
+# system-wide reconfiguration.
 detect_dns_lock_file() {
     local runtime_dir="/run/kodachi"
     local lock_file="$runtime_dir/kodachi-autoshield-dns.lock"
-    local probe_file="$runtime_dir/.kodachi-autoshield-lock-probe.$$"
+    local dir_mode
+    local -a as_root=()
+    [ "${EUID:-$(id -u)}" -eq 0 ] || as_root=(sudo -n)
 
-    if [ ! -d "$runtime_dir" ]; then
+    # The one form sudoers allows without a password (etc/sudoers.d/kodachi-binaries).
+    if [ ! -d "$runtime_dir" ] && [ ! -L "$runtime_dir" ]; then
         sudo -n mkdir -p "$runtime_dir" 2>/dev/null || true
     fi
 
-    if [ -d "$runtime_dir" ]; then
-        if [ -e "$lock_file" ]; then
-            if [ -w "$lock_file" ]; then
-                echo "$lock_file"
-                return 0
+    # The lock is created or repaired in place, and only inside a root-owned directory no other user
+    # can write, so nobody can have planted a symlink at its name. A lock a root
+    # run created 0644 made every later run by the desktop user fail to open it (EACCES) and skip DNS
+    # setup. Root fixes it directly; any other user asks root through `sudo -n` (never a prompt, so it
+    # only helps where sudo needs no password) and, when that is refused, keeps this path anyway:
+    # widened, never sidestepped. The boot-time tmpfiles entry makes all of this the rare case.
+    if [ -d "$runtime_dir" ] && [ ! -L "$runtime_dir" ] \
+        && [ "$(stat -c '%u' "$runtime_dir" 2>/dev/null)" = 0 ]; then
+        dir_mode="$(stat -c '%a' "$runtime_dir" 2>/dev/null)"
+        if [ -n "$dir_mode" ] && (( (8#$dir_mode & 022) == 0 )); then
+            if [ ! -e "$lock_file" ] && [ ! -L "$lock_file" ]; then
+                "${as_root[@]}" install -m 0666 /dev/null "$lock_file" 2>/dev/null || true
+            elif [ -f "$lock_file" ] && [ ! -L "$lock_file" ] \
+                && [ "$(stat -c '%a' "$lock_file" 2>/dev/null)" != 666 ]; then
+                "${as_root[@]}" chmod 0666 "$lock_file" 2>/dev/null || true
             fi
-        elif touch "$probe_file" >/dev/null 2>&1; then
-            rm -f "$probe_file" 2>/dev/null || true
-            echo "$lock_file"
-            return 0
         fi
     fi
 
-    # ONE lock for the whole machine. setup_dnscrypt reconfigures SYSTEM DNS, so the lock
-    # has to exclude every user on the box, and a per-user lock would turn a loud
-    # fail-closed skip into a silent concurrent reconfiguration.
-    #
-    # The failure this addresses, measured 2026-09-06 on a test VM: a
-    # `sudo ... --force-dns-setup` creates the lock as root with the default 0644, and every
-    # later run by the desktop user then fails to open it (EACCES) and skips DNS setup
-    # entirely. The fix is to make the shared lock OPENABLE by everyone, not to give each
-    # user a lock of their own: create it world-writable, and widen an existing one when we
-    # can. If it still cannot be opened, with_dns_lock reports it and refuses, which is the
-    # correct fail-closed behaviour for a system-wide reconfiguration.
-    local shared_lock="/tmp/kodachi-autoshield-dns.lock"
-    if [ ! -e "$shared_lock" ]; then
-        ( umask 000; : >"$shared_lock" ) 2>/dev/null || true
-    fi
-    if [ -e "$shared_lock" ] && [ ! -w "$shared_lock" ]; then
-        sudo -n chmod 0666 "$shared_lock" >/dev/null 2>&1 || true
-    fi
-
-    echo "$shared_lock"
+    echo "$lock_file"
 }
 
 DNS_LOCK_FILE="$(detect_dns_lock_file)"
@@ -494,8 +491,14 @@ run_privileged_command() {
 
 with_dns_lock() {
     local lock_fd
+    # exec {fd}> follows a symbolic link, so a link at the lock's name is refused, never opened.
+    if [ -L "$DNS_LOCK_FILE" ]; then
+        echo "ERROR: the DNS lock file is a symbolic link, refusing to open it: $DNS_LOCK_FILE" >&2
+        return 1
+    fi
     exec {lock_fd}>"$DNS_LOCK_FILE" || {
         echo "ERROR: unable to open DNS lock file: $DNS_LOCK_FILE" >&2
+        echo "       It is created at boot; to create it now: sudo systemd-tmpfiles --create /usr/lib/tmpfiles.d/kodachi-autoshield.conf" >&2
         return 1
     }
 
@@ -547,6 +550,15 @@ ensure_grub_theme() {
     # Helper only exists on installed systems; warn if missing
     if [ ! -x "$helper" ]; then
         echo -e "${YELLOW}! Theme helper not found (${helper}) - skipping${NC}"
+        return 0
+    fi
+
+    # Only a Kodachi ISO install carries the theme (/usr/share/kodachi/grub-theme). On a plain Debian host with the
+    # Kodachi apt packages there is nothing to restore and that host's GRUB is never touched (kodachi-hooks-core's own
+    # rule): this used to run the helper there on every run, which wrote
+    # 40-kodachi-theme.cfg, ran update-grub and printed "GRUB theme synchronized" with no theme (2026-11-28).
+    if [ ! -f /usr/share/kodachi/grub-theme/live-theme/theme.txt ]; then
+        echo -e "${CYAN}▸ No Kodachi GRUB theme on this system - GRUB left as it is${NC}"
         return 0
     fi
 
@@ -916,7 +928,7 @@ deploy_binaries() {
 
         if "$HOOKS_DIR/global-launcher" verify --json >"$VERIFY_RESULT_JSON" 2>&1; then
             if check_jq; then
-                # The envelope puts the payload under .data (measured 2026-09-06 on the
+                # The envelope puts the payload under .data (as in the
                 # <lab-host> binary); accept the bare form too for an older launcher.
                 local verified=$(jq -r '.data.verification_success // .verification_success // empty' "$VERIFY_RESULT_JSON" 2>/dev/null)
                 local count=$(jq -r '.data.total_verified // .total_verified // empty' "$VERIFY_RESULT_JSON" 2>/dev/null)
@@ -1014,7 +1026,7 @@ authenticate() {
         AUTH_STATUS="${RED}[Auth:-]${NC}"
         return 1
     else
-        # Inspector pass 7: online-auth did not answer the re-check, so the login state is
+        # Online-auth did not answer the re-check, so the login state is
         # unknown, not "Not logged in". Still return 1: the login was not confirmed.
         echo -e "${YELLOW}? Authentication state unknown - online-auth did not answer${NC}"
         AUTH_STATUS="${YELLOW}[Auth:?]${NC}"
@@ -1305,7 +1317,7 @@ setup_dnscrypt() {
         fi
     done
 
-    # Inspector pass 7: when the LAST attempt could not READ the DNS state (no nameservers
+    # When the LAST attempt could not READ the DNS state (no nameservers
     # from dns-switch status, or no service_active boolean from dns-switch dnscrypt), the
     # outcome is unknown, which is not the same as the configuration having failed.
     if [ -z "${NAMESERVERS:-}" ] || { [ "${SERVICE_ACTIVE:-}" != "true" ] && [ "${SERVICE_ACTIVE:-}" != "false" ]; }; then
@@ -1367,7 +1379,7 @@ verify_tor_dns_firewall() {
         ACTIVE_FIREWALL=$(parse_json "$FIREWALL_JSON" ".data.active_firewall" || echo "none")
         TOR_DNS_IPTABLES=$(parse_json "$FIREWALL_JSON" ".data.tor_dns_iptables" || echo "false")
         TOR_DNS_NFTABLES=$(parse_json "$FIREWALL_JSON" ".data.tor_dns_nftables" || echo "false")
-        # Inspector pass 7 (#7): parse_json without jq reads only top-level strings and
+        # parse_json without jq reads only top-level strings and
         # numbers, so both booleans above came back empty and RULESET_READABLE below
         # stayed "true", which turned every no-jq answer into "inactive". Read the two
         # booleans directly; a flag that is not a real boolean stays empty.
@@ -1377,7 +1389,7 @@ verify_tor_dns_firewall() {
         [ -n "$_fw_active" ] && ACTIVE_FIREWALL="$_fw_active"
     fi
 
-    # C4 (2026-09-30): tor-switch F7 answers a caller that cannot read the
+    # tor-switch answers a caller that cannot read the
     # firewall with null flags and ruleset_readable false, and the `// false`
     # defaults above turn that into "inactive". An empty answer is the same
     # failed read. Keep both UNKNOWN unless the independent check below can
@@ -1386,8 +1398,8 @@ verify_tor_dns_firewall() {
     if [ -z "$FIREWALL_JSON" ]; then
         RULESET_READABLE="false"
     elif check_jq; then
-        # An unparseable answer or a missing Tor DNS flag is a failed read too
-        # (inspector pass 6): only a parsed answer that carries both flags as booleans
+        # An unparseable answer or a missing Tor DNS flag is a failed read too:
+        # only a parsed answer that carries both flags as booleans
         # is readable, and anything but "true" from jq means unreadable.
         RULESET_READABLE=$(echo "$FIREWALL_JSON" | jq -r 'if (.data.ruleset_readable == false) or ((.data.tor_dns_iptables | type) != "boolean") or ((.data.tor_dns_nftables | type) != "boolean") then "false" else "true" end' 2>/dev/null)
         [ "$RULESET_READABLE" = "true" ] || RULESET_READABLE="false"
@@ -1395,7 +1407,7 @@ verify_tor_dns_firewall() {
         RULESET_READABLE="false"
     elif ! printf '%s' "$FIREWALL_JSON" | grep -Eq '"tor_dns_iptables"[[:space:]]*:[[:space:]]*(true|false)' \
         || ! printf '%s' "$FIREWALL_JSON" | grep -Eq '"tor_dns_nftables"[[:space:]]*:[[:space:]]*(true|false)'; then
-        # Inspector pass 7 (#7): without jq the answer is readable only when BOTH Tor DNS
+        # Without jq the answer is readable only when BOTH Tor DNS
         # flags are real booleans, the same rule the jq branch applies.
         RULESET_READABLE="false"
     fi
@@ -1459,7 +1471,7 @@ verify_tor_dns_firewall() {
 
     TOR_DNS_FIREWALL_VERIFIED="false"
     if [ "$RULESET_READABLE" = "false" ]; then
-        # Nothing could read the firewall: unknown, not inactive (C4).
+        # Nothing could read the firewall: unknown, not inactive.
         TOR_DNS_FIREWALL_STATUS="unknown"
         return 1
     fi
@@ -1606,7 +1618,7 @@ count_binaries() {
         # Count executable binary files in hooks directory (actual deployed binaries)
         local count=$(find "$HOOKS_DIR" -maxdepth 1 -type f -executable ! -name "*.sh" ! -name ".*" 2>/dev/null | wc -l)
         # The OS release and the hook binaries can carry different versions on an
-        # updated install (measured 2026-09-06: 9.0.1 OS with <lab-host> hooks), so show
+        # updated install (for example a 9.0.1 OS with <lab-host> hooks), so show
         # the binary version here where the count already comes from the hooks dir.
         local hook_version=""
         if [ -x "$HOOKS_DIR/health-control" ]; then
@@ -1631,7 +1643,7 @@ check_permission_guard() {
     if [ "$STATUS" = "ok" ]; then
         PERM_GUARD_STATUS="${GREEN}[PermG:+]${NC}"
     elif [ -z "$STATUS" ] || [ "$STATUS" = "null" ]; then
-        # Inspector pass 7: permission-guard did not answer; unknown, not stopped.
+        # Permission-guard did not answer; unknown, not stopped.
         PERM_GUARD_STATUS="${YELLOW}[PermG:?]${NC}"
     else
         PERM_GUARD_STATUS="${RED}[PermG:-]${NC}"
@@ -1661,6 +1673,7 @@ fetch_latest_version() {
     esac
     local MAIN_VERSION=$(parse_json "$RELEASE_JSON" ".${release_section}.main_version" || echo "N/A")
     local NIGHTLY_VERSION=$(parse_json "$RELEASE_JSON" ".${release_section}.nightly_version" || echo "")
+    MAIN_VERSION="$(autoshield_clean_remote "$MAIN_VERSION")"; NIGHTLY_VERSION="$(autoshield_clean_remote "$NIGHTLY_VERSION")"
 
     # Local vs Remote comparison
     local LOCAL_BUILD="$(image_build_string)"  # the image ("<lab-host>"), or the packed SCRIPT_VERSION off-image
@@ -1727,8 +1740,10 @@ fetch_crypto_prices() {
 
         # Format AZERO to 2 decimal places if numeric
         if [[ "$AZERO" =~ ^[0-9]+\.?[0-9]*$ ]]; then
-            AZERO=$(printf "%.2f" "$AZERO")
+            AZERO=$(LC_ALL=C printf "%.2f" "$AZERO")   # C: a comma-decimal locale refuses "0.37"
         fi
+        BTC="$(autoshield_clean_remote "$BTC")"; ETH="$(autoshield_clean_remote "$ETH")"
+        XMR="$(autoshield_clean_remote "$XMR")"; AZERO="$(autoshield_clean_remote "$AZERO")"
 
         CRYPTO_PRICES="${BOLD}BTC:${NC} ${GREEN}\$${BTC}${NC} | ${BOLD}ETH:${NC} ${GREEN}\$${ETH}${NC} | ${BOLD}XMR:${NC} ${GREEN}\$${XMR}${NC} | ${BOLD}AZERO:${NC} ${GREEN}\$${AZERO}${NC}"
     else
@@ -1737,6 +1752,18 @@ fetch_crypto_prices() {
 }
 
 # Function to fetch news headlines
+# ONE cleaner for every value this banner prints that came from outside the machine: news headlines
+# (third-party RSS), the address, country, city and flag a geo provider returned, crypto prices and the
+# release versions the servers report. The banner prints them with `echo -e`, so raw control bytes
+# (C0, DEL, and the UTF-8 C1 range U+0080..U+009F, which VTE accepts as ESC [ / OSC: U+009D 52;c;...
+# U+009C writes the clipboard) or backslash sequences such as \033]52;... would drive the terminal.
+# Keep only printable text and double every backslash so `echo -e` prints it literally.
+autoshield_clean_remote() {
+    local text="${1-}"
+    text="$(printf '%s' "$text" | LC_ALL=C tr -d '\000-\037\177' | LC_ALL=C sed 's/\xc2[\x80-\x9f]//g')"
+    printf '%s' "${text//\\/\\\\}"
+}
+
 fetch_news_headlines() {
     local MAX_RETRIES=3
     local retry_count=0
@@ -1751,7 +1778,9 @@ fetch_news_headlines() {
         if check_jq && [ -n "$NEWS_JSON" ]; then
             # Get first 2 headlines and add ellipsis if truncated (max 71 chars + "...")
             HEADLINE1=$(echo "$NEWS_JSON" | jq -r '.items[0].title' 2>/dev/null || echo "")
+            HEADLINE1="$(autoshield_clean_remote "$HEADLINE1")"
             HEADLINE2=$(echo "$NEWS_JSON" | jq -r '.items[1].title' 2>/dev/null || echo "")
+            HEADLINE2="$(autoshield_clean_remote "$HEADLINE2")"
 
             # Truncate with ellipsis if too long
             if [ -n "$HEADLINE1" ] && [ "$HEADLINE1" != "null" ]; then
@@ -1805,9 +1834,11 @@ fetch_system_info() {
         COUNTRY=$(parse_json "$IP_JSON" ".data.records[0].country_name" || echo "N/A")
         CITY=$(parse_json "$IP_JSON" ".data.records[0].city" || echo "N/A")
         FLAG=$(parse_json "$IP_JSON" ".data.records[0].flag" || echo "")
+        IP_ADDR="$(autoshield_clean_remote "$IP_ADDR")"; COUNTRY="$(autoshield_clean_remote "$COUNTRY")"
+        CITY="$(autoshield_clean_remote "$CITY")"; FLAG="$(autoshield_clean_remote "$FLAG")"
         end_timer
         if [ -z "$IP_ADDR" ] || [ "$IP_ADDR" = "N/A" ] || [ "$IP_ADDR" = "null" ]; then
-            # Inspector pass 7: ip-fetch did not answer; say so instead of "retrieved".
+            # ip-fetch did not answer; say so instead of "retrieved".
             echo -e " ${YELLOW}? IP location unknown (ip-fetch did not answer)${NC} ${CYAN}(took $(format_duration $OPERATION_TIME))${NC}"
         else
             echo -e " ${GREEN}+ IP location retrieved${NC} ${CYAN}(took $(format_duration $OPERATION_TIME))${NC}"
@@ -1818,7 +1849,7 @@ fetch_system_info() {
         start_timer
         TOR_CHECK=$(run_command ip-fetch 60 check-tor --json 2>/dev/null)
         IS_TOR=$(parse_json "$TOR_CHECK" ".IsTor" || echo "")
-        # Inspector 2026-09-30 (C4 class): ip-fetch's contract (lib.rs is_conclusive)
+        # ip-fetch's contract (lib.rs is_conclusive)
         # is an allowlist, only High or Authoritative confidence is a definitive
         # answer. An inconclusive, low-confidence or missing answer is Unknown, not a
         # red "Direct".
@@ -1849,7 +1880,7 @@ fetch_system_info() {
         start_timer
         ROUTING_JSON=$(run_command routing-switch 50 status --json 2>/dev/null)
         CONNECTED=$(parse_json "$ROUTING_JSON" ".data.connected" || echo "false")
-        # Inspector pass 7 (#1): an empty, unparseable or {"status":"error"} answer is a
+        # An empty, unparseable or {"status":"error"} answer is a
         # read that did not happen, so the VPN state is unknown, never a red "No VPN".
         # Only a real true/false from a non-error answer decides.
         VPN_READ_STATUS=$(parse_json "$ROUTING_JSON" ".status" || echo "")
@@ -1857,14 +1888,14 @@ fetch_system_info() {
             CONNECTED="unknown"
         fi
         PROTOCOL=$(parse_json "$ROUTING_JSON" ".data.protocol" || echo "none")
-        # 2026-05-24: routing-switch status now also carries provider_name
+        # routing-switch status also carries provider_name
         # (Mullvad / IVPN / NordVPN / etc.) and connection_source
         # (kodachi | provider:<id>) when the active tunnel was raised via
         # the providers panel. Surface the source so this script's status
         # line shows "wireguard via Mullvad" instead of just "wireguard".
         VPN_SOURCE=$(parse_json "$ROUTING_JSON" ".data.connection_source" || echo "")
         VPN_PROVIDER_NAME=$(parse_json "$ROUTING_JSON" ".data.provider_name" || echo "")
-        # Round 12 (2026-10-06): routing-switch keeps `connected` true while a connect is still waiting for
+        # routing-switch keeps `connected` true while a connect is still waiting for
         # the server and verification (`connecting`) and after a connect whose process died before it was
         # verified (`connect_unfinished`). Neither is a working VPN, so neither is green.
         VPN_CONNECTING=$(parse_json "$ROUTING_JSON" ".data.connecting" || echo "false")
@@ -1905,7 +1936,7 @@ fetch_system_info() {
         KNET_JSON=$(curl -s --max-time 5 "${curl_cert_args[@]}" "https://kodachi.cloud/apps/ip-extract.php" 2>/dev/null)
         IS_KODACHI=$(parse_json "$KNET_JSON" ".is_kodachi" || echo "")
         # Only a real answer is + or -: no answer (curl failed, no JSON, no
-        # is_kodachi) is [KNet:?], never a red "not on KNet" (inspector pass 6).
+        # is_kodachi) is [KNet:?], never a red "not on KNet".
         if [ "$IS_KODACHI" = "true" ]; then
             KNET_STATUS="${GREEN}[KNet:+]${NC}"
         elif [ "$IS_KODACHI" = "false" ]; then
@@ -1945,11 +1976,16 @@ fetch_system_info() {
     if check_jq; then
         HARDENED=$(echo "$HARDENING_JSON" | jq '[.data.modules[] | select(.hardening_status == "hardened")] | length' 2>/dev/null || echo "?")
         TOTAL=$(echo "$HARDENING_JSON" | jq '.data.modules | length' 2>/dev/null || echo "?")
+        # security-verify prints "unknown" for a module whose verdict could not be
+        # read; it is counted apart and named, never shown as simply not hardened.
+        UNKNOWN_MODULES=$(echo "$HARDENING_JSON" | jq '[.data.modules[] | select(.hardening_status == "unknown")] | length' 2>/dev/null || echo "0")
     else
         HARDENED="?"
         TOTAL="?"
+        UNKNOWN_MODULES=0
     fi
-    # Inspector pass 8 (#3), corrected in pass 9: an empty answer gave "/ Modules" and a
+    [[ "$UNKNOWN_MODULES" =~ ^[0-9]+$ ]] || UNKNOWN_MODULES=0
+    # An empty answer used to give "/ Modules" and a
     # missing .data.modules gave "?/0 Modules", both in green after "+ Hardening
     # verified". health-control security-verify publishes .data.modules as an OBJECT
     # keyed by module name, each value carrying hardening_status "hardened" or
@@ -1965,11 +2001,13 @@ fetch_system_info() {
     end_timer
     if [ "$HARDENING_KNOWN" = "true" ]; then
         HARDENING_STATUS="${HARDENED}/${TOTAL} Modules"
-        # Colour by how many modules are hardened (inspector pass 10): a read "0/7" is a
-        # real negative and was drawn green like "7/7".
+        [ "$UNKNOWN_MODULES" -gt 0 ] && HARDENING_STATUS="${HARDENING_STATUS}, ${UNKNOWN_MODULES} unknown"
+        # Colour by how many modules are hardened: a read "0/7" is a
+        # real negative and was drawn green like "7/7". Modules whose state
+        # could not be read are not a red negative either.
         if [ "$HARDENED" -ge "$TOTAL" ]; then
             HARDENING_COLOR="${GREEN}"
-        elif [ "$HARDENED" -gt 0 ]; then
+        elif [ "$HARDENED" -gt 0 ] || [ "$UNKNOWN_MODULES" -gt 0 ]; then
             HARDENING_COLOR="${YELLOW}"
         else
             HARDENING_COLOR="${RED}"
@@ -1980,7 +2018,7 @@ fetch_system_info() {
         HARDENING_COLOR="${YELLOW}"
         echo -e " ${YELLOW}? Hardening state unknown${NC} ${CYAN}(took $(format_duration $OPERATION_TIME))${NC}"
     fi
-    # end of hardening read (inspector pass 8)
+    # end of hardening read
 
     # Fetch security score (50s timeout)
     echo -ne "${YELLOW}▸ Calculating security score...${NC}"
@@ -2000,7 +2038,7 @@ fetch_system_info() {
     fi
     SEC_STATUS=$(parse_json "$SCORE_JSON" ".data.security_level" || echo "UNKNOWN")
     end_timer
-    # Inspector pass 8 (#2): a failed or unparseable score read printed a critical red
+    # A failed or unparseable score read used to print a critical red
     # "null/100 [null]" or "/100 []" after "+ Score calculated". Only a number is a score.
     if [[ "$SEC_SCORE" =~ ^[0-9]+\.?[0-9]*$ ]]; then
         if [ -z "$SEC_STATUS" ] || [ "$SEC_STATUS" = "null" ]; then
@@ -2012,7 +2050,7 @@ fetch_system_info() {
         SEC_STATUS="status unknown"
         echo -e " ${YELLOW}? Security score unknown (health-control did not answer)${NC} ${CYAN}(took $(format_duration $OPERATION_TIME))${NC}"
     fi
-    # end of security score read (inspector pass 8)
+    # end of security score read
 
     # Fetch hostname, timezone, and MAC (30s timeout - local calls)
     echo -ne "${YELLOW}▸ Reading system configuration...${NC}"
@@ -2026,7 +2064,7 @@ fetch_system_info() {
     MAC_JSON=$(run_command health-control 30 mac-show-macs --json 2>/dev/null)
     MAC_ADDR=$(parse_json "$MAC_JSON" ".data.interfaces[0].mac_address" || echo "N/A")
     end_timer
-    # Inspector pass 8 (#4): an empty, "null" or "N/A" read printed blank or "null" in
+    # An empty, "null" or "N/A" read used to print blank or "null" in
     # green after "+ Configuration loaded". Each unread field is a yellow "?", like
     # IP_ADDR, and the progress line says when something did not answer.
     CONFIG_UNKNOWN=0
@@ -2040,7 +2078,7 @@ fetch_system_info() {
     else
         echo -e " ${YELLOW}? Configuration partly unknown ($CONFIG_UNKNOWN of 3 fields, health-control did not answer)${NC} ${CYAN}(took $(format_duration $OPERATION_TIME))${NC}"
     fi
-    # end of configuration read (inspector pass 8)
+    # end of configuration read
 
     # Store status. Three states, never one unconditional green: offline is reported as
     # offline with the same marker the auth and DNS pills use, a lookup that did not answer
@@ -2048,7 +2086,7 @@ fetch_system_info() {
     if [ "$HAS_INTERNET" != "true" ]; then
         INFO_STATUS="${YELLOW}[Net:⊘]${NC}"
     elif [ -z "$IP_ADDR" ] || [ "$IP_ADDR" = "N/A" ] || [ "$IP_ADDR" = "null" ]; then
-        # Inspector pass 7: online but ip-fetch did not answer. That is an unread address,
+        # Online but ip-fetch did not answer. That is an unread address,
         # not a network failure, so it is a yellow "?", and the summary row says "?"
         # instead of printing an empty or "null" address in green.
         INFO_STATUS="${YELLOW}[Net:?]${NC}"
@@ -2057,13 +2095,13 @@ fetch_system_info() {
         if [ -z "$CITY" ] || [ "$CITY" = "null" ] || [ "$CITY" = "N/A" ]; then CITY="${YELLOW}?${NC}"; fi
     else
         INFO_STATUS="${GREEN}[Net:+]${NC}"
-        # Inspector pass 9 (#4): the address was read, but ip-fetch leaves city (and can
+        # The address was read, but ip-fetch leaves city (and can
         # leave country) as "" when the geolocation lacks it. Blank in green is not a
         # place; an unread field is a yellow "?", the same rule as the arm above.
         if [ -z "$COUNTRY" ] || [ "$COUNTRY" = "null" ] || [ "$COUNTRY" = "N/A" ]; then COUNTRY="${YELLOW}?${NC}"; fi
         if [ -z "$CITY" ] || [ "$CITY" = "null" ] || [ "$CITY" = "N/A" ]; then CITY="${YELLOW}?${NC}"; fi
     fi
-    # end of Net status (inspector pass 9)
+    # end of Net status
 }
 
 # Function to detect boot mode (UEFI or Legacy BIOS)
@@ -2206,12 +2244,18 @@ display_info() {
         else
             SCORE_COLOR="${RED}"      # Red (critical)
         fi
+        # "Incomplete" means a check the score cannot do
+        # without (firewall, kill switch, Tor routing or DNS leak protection) could not be read,
+        # and the percentage covers only the checks that were read: a warning, never green.
+        if [ "$SEC_STATUS" = "Incomplete" ]; then
+            SCORE_COLOR="${YELLOW}"
+        fi
     else
-        # Inspector pass 8 (#2): a score that could not be read is "?", unknown, not
+        # A score that could not be read is "?", unknown, not
         # critical.
         SCORE_COLOR="${YELLOW}"  # unread score
     fi
-    # end of score colour (inspector pass 8)
+    # end of score colour
 
     # Show ACTUAL DNS mode (verified, not hardcoded)
     # Truncate DNS mode if too long (allow space for [Direct:+ Port:+])
@@ -2221,8 +2265,8 @@ display_info() {
     if [[ "$ACTUAL_DNS_MODE" == *"[Direct:+ Port:+]"* ]]; then
         DNS_COLOR="${GREEN}"  # Bright green for Tor DNS with both methods successful
     elif [[ "$ACTUAL_DNS_MODE" == *"state unknown"* ]] || [[ "$ACTUAL_DNS_MODE" == Unknown* ]]; then
-        # Inspector pass 8 (#1): "127.0.0.1 (DNSCrypt state unknown)" (pass 7 #8) matched the
-        # *"DNSCrypt"* arm below and drew GREEN. An unread DNS state is yellow.
+        # "127.0.0.1 (DNSCrypt state unknown)" used to match the
+        # *"DNSCrypt"* arm below and draw GREEN. An unread DNS state is yellow.
         DNS_COLOR="${YELLOW}"
     elif [[ "$ACTUAL_DNS_MODE" == *"DNSCrypt stopped"* ]]; then
         DNS_COLOR="${RED}"  # Red for DNSCrypt stopped (broken DNS)
@@ -2233,7 +2277,7 @@ display_info() {
     else
         DNS_COLOR="${YELLOW}"  # Yellow for direct DNS or anything else
     fi
-    # end of DNS colour (inspector pass 8)
+    # end of DNS colour
 
     # Line 1: Security Score | Hardening | Torrified Status
     echo -e "${BOLD}Security:${NC} ${SCORE_COLOR}${SEC_SCORE}/100 [${SEC_STATUS}]${NC} | ${BOLD}Hardening:${NC} ${HARDENING_COLOR:-${GREEN}}${HARDENING_STATUS}${NC} | ${BOLD}Torrified:${NC} ${TOR_STATUS}"
@@ -2968,7 +3012,7 @@ main() {
     # build stamped into /etc/kodachi-version ("Version: <lab-host> (build 1)", "Build Date:
     # 2026-09-12"); the BUILD_VERSION/BUILD_NUM/BUILD_DATE literals above are rewritten only
     # by pack-kodachi.sh and read "9.0.1.179 | 2026-06-26" on the first <lab-host> terminal ISO
-    # (measured 2026-09-12). So print the image's own numbers when they exist and keep the
+    # build. So print the image's own numbers when they exist and keep the
     # packed literals only for a binaries-pack install on a plain Debian host, where they are
     # the only identity there is.
     local image_version="" image_build_date=""
@@ -3042,7 +3086,7 @@ main() {
                 print_dns_setup_result
             else
                 end_timer
-                # Inspector pass 7: print_dns_setup_result tells an unread state ([SDNS:?])
+                # print_dns_setup_result tells an unread state ([SDNS:?])
                 # from a failure; for a failure it prints the same red line as before.
                 print_dns_setup_result
             fi
@@ -3069,7 +3113,7 @@ main() {
                     print_dns_setup_result
                 else
                     end_timer
-                    # Inspector pass 7: same as above, unknown is not "setup failed".
+                    # Same as above, unknown is not "setup failed".
                     print_dns_setup_result
                 fi
             else
@@ -3118,7 +3162,7 @@ main() {
                 # Could be Tor DNS - simplified check without full verification
                 ACTUAL_DNS_MODE="127.0.0.1 (Local)"
             else
-                # Inspector pass 7 (#8): dns-switch did not answer (or answered without the
+                # dns-switch did not answer (or answered without the
                 # flag), so the resolver behind 127.0.0.1 is not known; never "Local".
                 ACTUAL_DNS_MODE="127.0.0.1 (DNSCrypt state unknown)"
             fi
@@ -3128,7 +3172,7 @@ main() {
 
         end_timer
         if [ -z "$NAMESERVERS" ]; then
-            # Inspector pass 7: an empty dns-switch answer detected nothing.
+            # An empty dns-switch answer detected nothing.
             ACTUAL_DNS_MODE="Unknown (dns-switch did not answer)"
             echo -e " ${YELLOW}? DNS not detected (dns-switch did not answer)${NC} ${CYAN}(took $(format_duration $OPERATION_TIME))${NC}"
         else
@@ -3228,15 +3272,15 @@ main() {
             # RECORD IT WHERE THE STATUS FIELD CAN SEE IT. any_sync_succeeded is a local;
             # nothing outside this function could ever read it, which is why conky-status
             # reported "NTP Off" on a machine this very code had just synced to sub-second
-            # accuracy (measured on a live <lab-host> image, 2026-09-27). Kodachi disables
+            # accuracy (on a live <lab-host> image). Kodachi disables
             # ntpsec and systemd-timesyncd on purpose and syncs with a one-shot ntpdig,
             # which steps via settimeofday and leaves the kernel STA_UNSYNC bit set, so
             # `timedatectl NTPSynchronized` stays "no" after a perfectly good sync.
             #
-            # THIS FILE IS THE SOURCE THE PACK AND THE ISO BUILD STAMP THE OVERLAY FROM.
-            # The same line was added to the overlay copy alone on 2026-09-27 and the next
-            # build regenerated that copy from here and silently dropped it, so three ISOs
-            # shipped with two of the three marker writers. Edit HERE, never the overlay.
+            # THIS FILE IS THE SOURCE THE OVERLAY COPY IS STAMPED FROM.
+            # An edit made to the overlay copy alone is dropped by the next regeneration,
+            # which leaves the marker writers incomplete.
+            # Edit HERE, never the overlay.
             run_privileged_command sh -c 'mkdir -p /run/kodachi && printf "%s autoshield\n" "$(date +%s)" > /run/kodachi/ntp-synced && chmod 0644 /run/kodachi/ntp-synced' >/dev/null 2>&1 || true
             echo -e " ${GREEN}+ Time sync completed${NC} ${CYAN}(took $(format_duration $OPERATION_TIME))${NC}"
             TIME_SYNC_STATUS="${GREEN}[TSync:+]${NC}"
@@ -3587,7 +3631,7 @@ force_dns_setup_main() {
 # The sourced path (a login shell through /etc/profile.d, or `welcome`, which runs
 # `bash -i -c 'source ...'`) cannot `exit` from a signal handler without killing the
 # user's shell, and a handler that merely `return`s does not stop anything: bash runs
-# the trap and carries on with the next statement. Measured 2026-09-06 on a test VM:
+# the trap and carries on with the next statement. On a Kodachi system:
 # Ctrl+C during "Waiting for network" printed "took 1788693539s", then continued into the
 # connectivity check, the auth check and the DNSCrypt configuration with the runtime
 # temp directory already deleted, so every later log redirect pointed at "". Running

@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 
 # card-info-block.sh
 # ===========================================================
@@ -23,7 +23,17 @@
 
 set -u
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# SCRIPT_DIR with no process when the script path is absolute and already canonical (conky
+# and the lua gauges call ~/.config/kodachi/conky/scripts/<name>, expanded): that directory
+# is exactly what `cd "$(dirname ...)" && pwd` prints. Any other path takes that form.
+_kd_sd="${BASH_SOURCE[0]%/*}"
+if [[ "${BASH_SOURCE[0]}" == /*/* && "$_kd_sd" != *//* && "$_kd_sd" != */. && "$_kd_sd" != */.. \
+      && "$_kd_sd" != */./* && "$_kd_sd" != */../* && "$_kd_sd" != *$'\n'* && -d "$_kd_sd" && -x "$_kd_sd" ]]; then
+    SCRIPT_DIR="$_kd_sd"
+else
+    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+fi
+unset _kd_sd
 CARD_SCRIPT="$SCRIPT_DIR/card-info.sh"
 
 # No output means no visual gap in conky when card data is unavailable.
@@ -31,7 +41,7 @@ if [[ ! -x "$CARD_SCRIPT" ]]; then
     exit 0
 fi
 
-# F19 (2026-09-30): ask card-info.sh for the WHOLE block with literal values, from one
+# Ask card-info.sh for the WHOLE block with literal values, from one
 # process. The heredoc below printed nine ${exec card-info.sh <field>} objects, and an
 # ${exec} re-runs on every panel update (20 s), so this block alone started card-info.sh
 # 27 times a minute. `block` prints the same rows from the same per-field rules, or

@@ -49,7 +49,7 @@
     {
       "id": 2,
       "type": "command",
-      "cmd": "tor-switch which-is-active",
+      "cmd": "sudo tor-switch which-is-active",
       "description": "Check active firewall system",
       "condition": {
         "type": "always"
@@ -61,8 +61,8 @@
       "score_impact": 0,
       "colonyops_safety": {
         "danger_level": "safe",
-        "requires_auth": false,
-        "needs_sudo": false,
+        "requires_auth": true,
+        "needs_sudo": true,
         "execution_kind": "tauri-service",
         "destructive": false,
         "workflow_safe": true,
@@ -72,6 +72,8 @@
       },
       "command_id": "rust.tor-switch.which-is-active",
       "argv": [
+        "/usr/bin/sudo",
+        "-n",
         "/opt/kodachi/dashboard/hooks/tor-switch",
         "which-is-active"
       ]

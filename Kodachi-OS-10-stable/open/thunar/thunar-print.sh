@@ -84,7 +84,7 @@ case "$SCHED" in
     *)
         # SAY WHAT THE UNIT ACTUALLY IS, DO NOT ASSERT WHAT THE IMAGE INTENDED.
         # This used to state flatly that "Kodachi's minimal boot profile masks it
-        # deliberately". Measured on the <lab-host> live ISO:
+        # deliberately". On the <lab-host> live ISO:
         #     systemctl is-enabled cups  ->  disabled     NOT masked
         #     systemctl is-active  cups  ->  inactive
         # Only a COMMENT in gui-xfce.list.chroot claims cups is masked; nothing in
@@ -92,6 +92,10 @@ case "$SCHED" in
         # about this build that is not true of it, and `unmask` is a no-op on a
         # merely disabled unit. The remedy still worked, which is why nobody
         # noticed. Read the state and word both the claim and the remedy from it.
+        # An EMPTY answer (no bus, systemctl missing) is its own state. It used
+        # to become "unknown" and share the "disabled" arm, so the dialog claimed "Kodachi
+        # ships it installed but not enabled" on a guess. Keep systemctl's error as the reason.
+        CUPS_STATE_ERR="$(systemctl is-enabled cups 2>&1 >/dev/null | head -n 1 || true)"
         CUPS_STATE="$(systemctl is-enabled cups 2>/dev/null || true)"
         [ -n "$CUPS_STATE" ] || CUPS_STATE="unknown"
         case "$CUPS_STATE" in
@@ -99,8 +103,12 @@ case "$SCHED" in
                 WHY="Kodachi masks it deliberately, because a print daemon listens on the network and advertises this machine."
                 REMEDY="sudo systemctl unmask cups\nsudo systemctl start cups"
                 ;;
-            disabled|unknown)
+            disabled)
                 WHY="Kodachi ships it installed but not enabled, because a print daemon listens on the network and advertises this machine."
+                REMEDY="sudo systemctl start cups"
+                ;;
+            unknown)
+                WHY="Kodachi could not read whether the print service is enabled (systemctl gave no answer: <tt>$(esc "${CUPS_STATE_ERR:-no output}")</tt>)."
                 REMEDY="sudo systemctl start cups"
                 ;;
             *)
@@ -172,13 +180,12 @@ for f in "$@"; do
     # here is an absolute path rather than a `--` marker, because an absolute path
     # is uniform across BOTH branches below while `--` is not.
     #
-    # CORRECTION, 2026-08-26: an earlier version of this comment asserted as a
-    # measured fact that `lp` rejects `--`. That is FALSE and was refuted with
+    # `lp` accepts `--`, as checked with
     # controls: `lp -- <file>` passes option parsing and reaches the destination
     # check, and lp's own usage line reads `lp [options] [--] [file(s)]`. What IS
     # measured is that the guard is needed at all: `lp -weird.txt` dies with
-    # `unknown option "e"`. libreoffice's `--` handling was NEVER MEASURED by
-    # anyone here, so the absolute path is what keeps both branches correct
+    # `unknown option "e"`. libreoffice's `--` handling is unverified,
+    # so the absolute path is what keeps both branches correct
     # without resting on an unproven claim about either one.
     ABS="$(readlink -f -- "$f" 2>/dev/null || printf '%s' "$f")"
     case "$ABS" in /*) : ;; *) ABS="./$ABS" ;; esac

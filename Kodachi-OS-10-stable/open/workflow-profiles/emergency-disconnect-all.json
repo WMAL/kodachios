@@ -147,9 +147,9 @@
     {
       "id": 5,
       "type": "command",
-      "cmd": "echo 'All connections disconnected - clean state'",
+      "cmd": "echo 'Disconnect all finished: each step above shows its own result'",
       "condition": {
-        "type": "if_success"
+        "type": "always"
       },
       "timeout": 10,
       "confirm": false,
@@ -167,12 +167,12 @@
         "confirm_copy": "",
         "rollback_hint": "Review the step result and restore the prior state before continuing if the command changed system state."
       },
-      "command_id": "workflow.argv.echo.7bbb09e42d707d1d",
+      "command_id": "workflow.argv.echo.b82a5fdcd262544b",
       "argv": [
         "echo",
-        "All connections disconnected - clean state"
+        "Disconnect all finished: each step above shows its own result"
       ],
-      "description": "Run the typed workflow command 'echo 'All connections disconnected - clean state''."
+      "description": "Run the typed workflow command 'echo 'Disconnect all finished: each step above shows its own result''."
     }
   ]
 }

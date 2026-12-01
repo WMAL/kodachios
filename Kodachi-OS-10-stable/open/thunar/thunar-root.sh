@@ -25,7 +25,7 @@
 #     sudo -n thunar %F
 #     sudo -n mousepad %F
 #
-# and BOTH DID NOTHING AT ALL. Measured on the live ISO 2026-08-26:
+# and BOTH DID NOTHING AT ALL. On the live ISO:
 #
 #     sudo -n /usr/bin/env | grep -E '^(DISPLAY|XAUTHORITY)='
 #     -> neither variable is present
@@ -35,14 +35,14 @@
 # thunar-uca does not show it. The user clicks and observes nothing: no window,
 # no error, no notification.
 #
-# WHY `env` IS NO LONGER THE PRIMARY FORM (2026-08-26, a reviewer's class
-# sweep). Passing the variables as arguments to `env` does get them past
+# WHY `env` IS NO LONGER THE PRIMARY FORM.
+# Passing the variables as arguments to `env` does get them past
 # env_reset, but sudo matches its rules on argv[0], which is then `env`. The four
 # shipped sudoers.d files grant `/usr/bin/thunar` and `/usr/bin/mousepad`
 # (kodachi-binaries:128-129) and grant `/usr/bin/env` NOWHERE, so the env form is
 # MUTUALLY EXCLUSIVE with the only rule that authorises this action. It works on
 # a live ISO purely because live-config adds a blanket `(ALL) NOPASSWD: ALL` that
-# the product does not ship, which is why no VM run can show the defect.
+# the product does not ship, which is why no live-session run can show the defect.
 #
 # The primary form now calls the granted binary directly and relies on
 #     Defaults!/usr/bin/thunar   env_keep += "DISPLAY XAUTHORITY"
@@ -50,6 +50,14 @@
 # which grant no new command and use the idiom already at kodachi-binaries:22-23.
 # The `env` form is kept as a FALLBACK for a machine whose sudoers predates those
 # two lines, and is attempted only when sudoers actually permits `env`.
+#
+# THE PASSWORD PATH (2026-11-01). An installed Kodachi no longer grants thunar
+# or mousepad through sudo without a password: the two kodachi-binaries rules
+# named above are gone, because a root file manager or editor is a root shell
+# one click away. When sudo refuses, run_with_polkit() below asks for the
+# password through pkexec instead. The live session never gets that far:
+# live-config's blanket sudo rule answers the probe, so it still opens with no
+# prompt, through the sudo path exactly as before.
 #
 # Usage: thunar-root.sh -m thunar|mousepad <path> [<path> ...]
 
@@ -124,7 +132,7 @@ XAUTH="${XAUTHORITY:-$HOME/.Xauthority}"
 # list, so this is exactly the "cannot open display" that killed both Open as
 # Root and Edit as Root on the <lab-host> live ISO.
 #
-# MEASURED 2026-09-07 on a test VM, four arms, same binary, same display,
+# On a Kodachi system, four arms, same binary, same display,
 # SAME cookie value, with the X grant for root removed for the test and restored
 # after (with it in place every arm connects and the run is vacuous, which is
 # how the first attempt went):
@@ -137,22 +145,32 @@ XAUTH="${XAUTHORITY:-$HOME/.Xauthority}"
 # re-randomised at any time from the dock, so a boot-time repair goes stale. The
 # helper is idempotent and additive (proven: three runs, entry count unchanged),
 # and it grants nothing new, it copies a value already in the caller's own file.
-# Reported in review from a test VM, reproduced independently.
+# Reproduced on more than one system.
 if [ -n "$XAUTH" ] && command -v kodachi-xauth-hostname-repair.sh >/dev/null 2>&1; then
     XAUTHORITY="$XAUTH" kodachi-xauth-hostname-repair.sh --quiet >/dev/null 2>&1 || true
 fi
 
 # ---------------------------------------------------------------------------
-# ASK SUDOERS ABOUT THE COMMAND WE ARE ACTUALLY GOING TO RUN.
-# `sudo -n true` was the old probe and it answers a question about `true`. On an
-# installed system whose sudoers names exact commands, `true` is granted nowhere
-# either, so it produced the right refusal for the wrong reason; on any machine
-# with a blanket rule both answer yes and the probe proves nothing at all.
-# `sudo -n -l <cmd>` asks whether THIS command is permitted, needs no tty, and
-# does not run it. Verified in both directions on this host: a granted path and a
-# nonexistent one return different exit codes.
+# ASK SUDOERS WHETHER IT WOULD RUN THE EXACT COMMAND WITHOUT A PASSWORD.
+# `sudo -n true` was the first probe and it answered a question about `true`
+# (which has a NOPASSWD rule of its own). `sudo -n -l -- <cmd>` was the second
+# and it asked the wrong question about the right command: it succeeds for any
+# PERMITTED command, and an installed Kodachi permits the sudo group everything
+# WITH a password (/etc/sudoers.d/10-installer), so it said yes, the sudo -n run
+# then failed with "a password is required", and the polkit path below never ran (seen on the installed
+# Kodachi system as a plain %sudo member). `sudo -n -ll -- <cmd>` prints
+# the rule that matched, and only a passwordless rule lists the option
+# `!authenticate`. It needs no tty and runs nothing.
+# THE SAME PREDICATE lives in thunar-wipe.sh, the rofi lib.sh,
+# kodachi-browser-profile, the dock's kodachi_direct.py and the dashboard's
+# src-tauri/src/sudo_policy.rs, and this file has an identical twin in the
+# gui-xfce overlay; keep them all in step.
 # ---------------------------------------------------------------------------
-sudo_permits() { sudo -n -l -- "$@" >/dev/null 2>&1; }
+sudo_runs_without_password() {
+    local listing
+    listing="$(LC_ALL=C sudo -n -ll "$@" 2>/dev/null)" || return 1
+    grep -Eq '^[[:space:]]*Options:(.*[ ,])?!authenticate([ ,]|$)' <<<"$listing"
+}
 
 APP_BIN="$(command -v "$APP" 2>/dev/null)"
 [ -n "$APP_BIN" ] || die "$(esc "$APP") is not installed."
@@ -163,8 +181,14 @@ APP_BIN="$(command -v "$APP" 2>/dev/null)"
 # defensible `NOPASSWD: /usr/bin/thunar /home/*` rule is invisible to a probe of
 # the bare path, which then reports "no rule permits it" for a command sudo would
 # happily run. The safest sudoers rule must not be the one this script misreads.
-if ! sudo_permits "$APP_BIN" "$@"; then
-    die "Administrator rights for <tt>$(esc "$APP_BIN")</tt> are not granted.\n\nsudo refused it without a password and no rule permits it for your account with these arguments.\n\nNothing was opened. An administrator can grant it in /etc/sudoers.d/."
+#
+# A REFUSAL IS NO LONGER THE END (2026-11-01). It is the normal answer on an
+# installed system, which now asks for the password through polkit instead, so
+# the refusal only selects that path. It runs further down, once announce() and
+# APP_NAME exist.
+USE_POLKIT=0
+if ! sudo_runs_without_password -- "$APP_BIN" "$@"; then
+    USE_POLKIT=1
 fi
 
 # ---------------------------------------------------------------------------
@@ -177,18 +201,18 @@ fi
 # programs: asked to open a path while another instance of the same UID already
 # runs, they hand the request over and exit 0 immediately, which is a SUCCESS.
 # A misconfigured one that cannot reach the display can also print to stderr and
-# exit 0, which is a FAILURE, and it is exactly the "nothing loads" the operator
+# exit 0, which is a FAILURE, and it is exactly the "nothing loads" the user
 # reported. Inverting the test would turn every legitimate second click into a
 # false alarm, so the death case needs a real question instead: AFTER the child
 # is gone, is there an instance of this program running as root?
 #
 # `pgrep -x` MATCHES `comm`, NOT THE PATH, AND comm IS NOT basename($APP_BIN).
-# Measured on this host: /usr/bin/thunar runs with comm `Thunar`, so
+# On Kodachi, /usr/bin/thunar runs with comm `Thunar`, so
 # `pgrep -x thunar` returns EMPTY for a live Thunar while `pgrep -x -i thunar`
 # finds it. A basename-derived matcher would have reported failure in EVERY
 # world, including the working one, which is the "instrument that reads the same
 # in two worlds" shape wearing the opposite sign. Hence `-i`, and hence the
-# positive control in the test harness that asserts this matcher can see a real
+# positive control in the tests that asserts this matcher can see a real
 # process at all.
 # ---------------------------------------------------------------------------
 APP_NAME="$(basename -- "$APP_BIN")"
@@ -197,6 +221,99 @@ root_instances() { pgrep -u 0 -x -i -- "$APP_NAME" 2>/dev/null | tr '\n' ' '; }
 announce() {
     notify-send -i "$ICON" "Open as Root" "$(esc "$APP_NAME") opened as root" 2>/dev/null || true
 }
+
+# ---------------------------------------------------------------------------
+# THE POLKIT PATH (2026-11-01): what an installed system uses once sudo refuses.
+#
+# pkexec runs the org.xfce.thunar or org.xfce.mousepad action that the Debian
+# thunar and mousepad packages ship in /usr/share/polkit-1/actions/. Its
+# exec.path is the binary, allow_gui=true is what keeps DISPLAY and XAUTHORITY
+# across pkexec's environment reset, and auth_admin asks for the password of a
+# member of the sudo group. lxpolkit, the session's agent, shows the prompt.
+# No Kodachi action file is added on purpose: a second action naming the same
+# exec.path would leave pkexec to pick one of the two.
+#
+# THE ORACLE. pkexec exits 126 when the user cancels or the password is refused
+# and 127 when no authentication agent answered. While it waits for the
+# password its comm is `pkexec`; once authorised it EXECS the program in place,
+# so the SAME pid's comm stops being `pkexec` (it becomes `Thunar`, `mousepad`).
+# That change, read from /proc, is the success signal. It is tested as "no longer
+# pkexec" rather than "equals the program's name", because pkexec execs only
+# after authorisation and a program that itself execs on would never match. `kill -0` cannot stand in for
+# liveness here: the program then runs as root and kill -0 answers EPERM, which
+# reads as dead, so liveness is read from /proc as well.
+# ---------------------------------------------------------------------------
+run_with_polkit() {
+    command -v pkexec >/dev/null 2>&1 || die "Administrator rights for <tt>$(esc "$APP_BIN")</tt> are not granted without a password, and pkexec is not installed to ask for one.\n\nNothing was opened."
+    local perr pid comm rc msg waited=0 self_comm
+    # Right after the fork, until pkexec is executed, the child still shows THIS script's
+    # name in /proc/<pid>/comm, which is "not pkexec" too. Reading that as "authorised and
+    # started" announced a root window while the password prompt was still open, and a
+    # cancel then opened nothing (seen in 2 of 40 runs at load 3-10).
+    self_comm="$(cat "/proc/$$/comm" 2>/dev/null || true)"
+    perr="$(mktemp)"
+    if [ -n "$XAUTH" ]; then
+        XAUTHORITY="$XAUTH" pkexec "$APP_BIN" "$@" >/dev/null 2>"$perr" &
+    else
+        pkexec "$APP_BIN" "$@" >/dev/null 2>"$perr" &
+    fi
+    pid=$!
+    # Typing a password takes time: wait up to ten minutes (1200 half-second polls).
+    while [ -d "/proc/$pid" ]; do
+        comm="$(cat "/proc/$pid/comm" 2>/dev/null || true)"
+        if [ -n "$comm" ] && [ "$comm" != "pkexec" ] && [ "$comm" != "$self_comm" ]; then
+            # Authorised and started. A GUI that cannot open the display dies at
+            # once, so give it the same moment the sudo path gives it.
+            sleep 1.5
+            if [ -d "/proc/$pid" ]; then
+                unlink "$perr" 2>/dev/null || true
+                announce
+                exit 0
+            fi
+            break
+        fi
+        if [ "$waited" -ge 1200 ]; then
+            kill "$pid" 2>/dev/null || true
+            unlink "$perr" 2>/dev/null || true
+            die "The password prompt for $(esc "$APP_NAME") was not answered within ten minutes.\n\nNothing was opened."
+        fi
+        sleep 0.5
+        waited=$((waited + 1))
+    done
+    wait "$pid" 2>/dev/null
+    rc=$?
+    msg="$(head -c 400 "$perr" 2>/dev/null)"
+    unlink "$perr" 2>/dev/null || true
+    case "$rc" in
+        0)
+            # Authorised and exited 0 at once: the single-instance hand-off to a
+            # root window that is already open, exactly as on the sudo path. A
+            # quiet exit is that hand-off; one that talked is reported.
+            if [ -z "$msg" ]; then
+                announce
+                exit 0
+            fi
+            die "$(esc "$APP") exited immediately as root after the password was accepted.\n\n$(esc "$msg")"
+            ;;
+        126)
+            # Cancelled, or the password was not accepted. The user did that
+            # themselves, so a notification is enough; no error dialog.
+            notify-send -i "$ICON" "$(entry_label)" "Cancelled. Nothing was opened." 2>/dev/null || true
+            printf 'Cancelled or not authorised: %s was not opened.\n' "$APP_NAME" >&2
+            exit 1
+            ;;
+        127)
+            die "No polkit authentication agent answered, so the password for <tt>$(esc "$APP_BIN")</tt> could not be asked for.\n\nNothing was opened. The desktop session normally runs lxpolkit for this.\n\n$(esc "${msg:-pkexec printed nothing.}")"
+            ;;
+        *)
+            die "$(esc "$APP") exited immediately as root (status $rc) after the password prompt.\n\n$(esc "${msg:-No error output was produced.}")"
+            ;;
+    esac
+}
+
+if [ "$USE_POLKIT" -eq 1 ]; then
+    run_with_polkit "$@"
+fi
 
 ERR="$(mktemp)"
 # `XAUTHORITY` IS EXPORTED INTO THE PRIMARY CALL, not merely computed. It was
@@ -218,29 +335,28 @@ sleep 1.5
 if ! kill -0 "$CHILD" 2>/dev/null; then
     wait "$CHILD" 2>/dev/null
     RC=$?
-    # THE STALE-INSTANCE RESIDUAL, AND WHY THE F2 REMEDY IS THE WRONG ONE HERE.
+    # THE STALE-INSTANCE RESIDUAL, AND WHY THE SANDBOX REMEDY IS THE WRONG ONE HERE.
     # root_instances() is EXISTENCE-based with no BEFORE-sample, which is the
-    # defect fixed on the sandbox path in F2. It is NOT fixable the same way.
-    # MEASURED on a test VM, 2026-08-26: a genuine root hand-off leaves the
+    # defect fixed on the sandbox path. It is NOT fixable the same way.
+    # On a Kodachi system, a genuine root hand-off leaves the
     # root instance at the SAME pid it had before the click (3840108 before and
     # after), because the new process talks to the live instance and exits. So a
     # "must be a NEW pid" guard would make every legitimate second click fail,
     # which is the false alarm this script already refused once by not inverting
     # the exit-status test.
     # The discriminator that does work is stderr, which is captured above and was
-    # being discarded on this branch. MEASURED in both directions on the same
+    # being discarded on this branch. CHECKED in both directions on the same
     # host: a true hand-off wrote 0 bytes (user-level and root), and a launch that
     # could not reach the display wrote 321 bytes. So the added condition cannot
     # break a hand-off and it strictly narrows the quiet-success branch.
-    # STATED PLAINLY, because this does not close the hole: the display failure I
-    # measured exited rc=1, which the code below already catches. I did NOT
-    # reproduce a failure that is rc=0 AND talking, so the world this guard
-    # defends against is unreproduced on this hardware rather than proven. A
+    # STATED PLAINLY, because this does not close the hole: the display failure
+    # seen exited rc=1, which the code below already catches. No failure has been
+    # seen that is rc=0 AND talking, so the case this guard
+    # defends against is unreproduced rather than proven. A
     # failure that is simultaneously rc=0, silent, and accompanied by a
     # pre-existing root instance remains indistinguishable from a hand-off by
-    # process inspection alone; separating those needs a window oracle, and per
-    # Kodachi-Dock-Playbook 25.2 wmctrl is installed on none of this PC, .198 or
-    # .173, so it is not measurable today.
+    # process inspection alone; separating those needs a window oracle, and
+    # wmctrl is not installed by default, so it cannot be checked here.
     if [ "$RC" -eq 0 ] && [ ! -s "$ERR" ] && [ -n "$(root_instances)" ]; then
         # Died at once, status 0, said nothing, and a root instance of this
         # program is running: the single-instance hand-off. Quiet success, and no
@@ -257,13 +373,14 @@ if ! kill -0 "$CHILD" 2>/dev/null; then
     # display", so retry through `env` ONLY when sudoers actually permits
     # `env`. On the shipped product it does not, and this branch is skipped
     # rather than producing a second silent failure.
-    if sudo_permits /usr/bin/env; then
+    # The probe asks about the exact argv the retry runs, `env` and its
+    # assignments included.
+    ENV_ARGV=(/usr/bin/env "DISPLAY=$DISPLAY")
+    [ -n "$XAUTH" ] && ENV_ARGV+=("XAUTHORITY=$XAUTH")
+    ENV_ARGV+=("$APP_BIN" "$@")
+    if sudo_runs_without_password -- "${ENV_ARGV[@]}"; then
         ERR2="$(mktemp)"
-        if [ -n "$XAUTH" ]; then
-            sudo -n /usr/bin/env DISPLAY="$DISPLAY" XAUTHORITY="$XAUTH" "$APP_BIN" "$@" >/dev/null 2>"$ERR2" &
-        else
-            sudo -n /usr/bin/env DISPLAY="$DISPLAY" "$APP_BIN" "$@" >/dev/null 2>"$ERR2" &
-        fi
+        sudo -n "${ENV_ARGV[@]}" >/dev/null 2>"$ERR2" &
         CHILD2=$!
         sleep 1.5
         if kill -0 "$CHILD2" 2>/dev/null; then
@@ -306,7 +423,7 @@ if ! kill -0 "$CHILD" 2>/dev/null; then
     #     STALE root instance from an earlier click. Process inspection cannot
     #     separate those: the hand-off reuses the SAME pid, so a before/after
     #     sample is identical in both worlds, and the window oracle that could
-    #     separate them needs wmctrl, absent on this PC, .198 and .173.
+    #     separate them needs wmctrl, which is not installed by default.
     #
     # The previous wording asserted "no <app> is running as root" on BOTH, which
     # is a claim this branch never evaluated. It is re-sampled here rather than

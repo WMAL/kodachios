@@ -15,8 +15,8 @@
 #
 # Author: Warith Al Maawali
 # Version: <lab-host>
-# Last updated: 2026-10-19
-# Collector version: 1.12
+# Last updated: 2026-11-23
+# Collector version: 1.16
 #
 # Description:
 # Collects comprehensive system diagnostics for remote troubleshooting
@@ -69,12 +69,12 @@ set -Eo pipefail
 # the rest of the stream. Any child that reads stdin therefore eats the rest of
 # the script and bash exits 0 at the spot it stopped, with no error at all.
 #
-# Measured 2026-09-06 on an installed Kodachi VM: the served
+# On an installed Kodachi system the served
 # copy stopped after step [5/16] "Collecting Tor information" with exit 0 and no
 # zip. The culprit was `ausearch -m AVC,USER_AVC -ts today` in that step, which
 # reads its input from stdin whenever stdin is not a tty. Kodachi ships auditd,
 # so EVERY user who followed the documented command got nothing, silently, and
-# the EXIT trap then removed the staging directory. Proven with a control:
+# the EXIT trap then removed the staging directory. For example:
 #   printf 'a\nb\n' | { ausearch -m AVC -ts today; cat | wc -l; }   -> 0 lines
 #   ...            | { ausearch ...   </dev/null; cat | wc -l; }   -> 2 lines
 #
@@ -93,7 +93,7 @@ fi
 
 main() {
 
-COLLECTOR_VERSION="1.12"
+COLLECTOR_VERSION="1.16"
 INVOKED_AS="$0"
 INVOKED_ARGS="$*"
 if [[ -f "$0" ]]; then
@@ -104,11 +104,11 @@ fi
 RUN_T0=$(date +%s)
 RUN_STARTED=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
 
-# B2 (round 11, 2026-10-03): the collector must not destroy the audit history
+# The collector must not destroy the audit history
 # it is collecting. Kodachi audits every root exec by a logged-in user
 # (10-kodachi.rules, key privileged_exec: euid=0, auid>=1000, auid!=-1), and
 # this script runs as `sudo bash` and execs a few thousand commands, about
-# 2 KB of audit records each. Measured in a real user bundle: auditd rotated
+# 2 KB of audit records each. In a real user bundle auditd rotated
 # its whole 8 MB x 5 history 26 times in 2 minutes during one collector run
 # and 10 more times during the next, so 04-tor/apparmor-denials.txt came back
 # empty. The collector drops its OWN login uid to unset (root holds
@@ -231,16 +231,16 @@ TEMP_DIR=$(mktemp -d -t kodachi-debug-XXXXXX)
 [[ -n "$TEMP_DIR" && -d "$TEMP_DIR" ]] || { echo "Cannot create a staging directory under ${TMPDIR:-/tmp} (full?)" >&2; exit 1; }
 
 # v1.7: every collected command and every step is timed into these two files,
-# which land in 00-metadata/. When a run hangs or takes 26 minutes (measured
-# 2026-09-06, the redactor on a 1.1 MB single-line catalog), the timing file is
+# which land in 00-metadata/. When a run hangs or takes 26 minutes (as the
+# redactor once did on a 1.1 MB single-line catalog), the timing file is
 # what says WHICH command, without anyone having to reproduce it.
 CMD_TIMING_LOG="${TEMP_DIR}/.command-timing.txt"
 STEP_TIMING_LOG="${TEMP_DIR}/.step-timing.txt"
 : > "$CMD_TIMING_LOG"
 : > "$STEP_TIMING_LOG"
 
-# Remove the staging tree on ANY exit, not only the happy path. Observed
-# 2026-08-19: a run interrupted by a dropped SSH session left
+# Remove the staging tree on ANY exit, not only the happy path.
+# A run interrupted by a dropped SSH session left
 # /tmp/kodachi-debug-XXXXXX behind holding the whole partially-collected
 # tree, which on an installed machine reaches ~150 MB. Repeated support
 # sessions therefore filled /tmp, and on a live ISO /tmp is RAM.
@@ -315,7 +315,7 @@ progress() {
 # Every helper below already writes its output THROUGH redact_secrets, and the
 # final sweep then redacted all of it a SECOND time. On an ordinary installed
 # machine that means re-processing the whole boot journal, auth.log and syslog
-# for no change at all. Measured 2026-08-19 on an installed VM: 148 MB of
+# for no change at all. On one installed system: 148 MB of
 # collected text and the run had still not finished after 15 minutes.
 #
 # The manifest records each file's size at the moment it was redacted. The
@@ -344,16 +344,16 @@ mark_redacted() {
 # if some earlier RAW write had already put unredacted bytes in the same file,
 # marking it afterwards would skip those bytes forever.
 #
-# A source audit on 2026-08-19 found exactly one path written both ways
+# Exactly one path is written both ways
 # (03-network/resolvectl.txt) and its two writers are mutually exclusive
 # if/else branches, so the hole is not reachable today. This guard makes that
-# a property of the CODE rather than of that audit: the file is marked only
+# a property of the CODE rather than of that reading: the file is marked only
 # when it was empty before the append, or when the size it had before the
 # append is exactly the size this run last recorded as fully redacted.
 #
-# Round 2 (inspector F9): the guard originally covered 2 of the 5 places that
+# The guard originally covered 2 of the 5 places that
 # mark a file, and the other 3 were argued safe because each is preceded by a
-# truncating ">". That is the same audit-shaped reasoning this guard exists to
+# truncating ">". That is the same reasoning this guard exists to
 # replace, and it silently stops being true the day someone changes a ">" to a
 # ">>". All 5 now go through should_mark. The failure mode is fail-CLOSED and
 # costs only work: an unmarked file is swept again, never skipped wrongly.
@@ -366,7 +366,7 @@ should_mark() {
 
 # Safe command execution with error handling.
 # The output is streamed through a spool file instead of being captured into a
-# shell variable: `journalctl -b` alone produced 30 MB on the measurement VM,
+# shell variable: `journalctl -b` alone produced 30 MB on one machine,
 # and $(...) holds a full copy of that in the shell's heap before redaction
 # even starts, then a second copy for the redacted result.
 safe_exec() {
@@ -398,7 +398,9 @@ safe_exec() {
 
     local redacted_cmd
     redacted_cmd=$(printf '%s\n' "$cmd" | redact_secrets)
-    [[ -n "${CMD_TIMING_LOG:-}" ]] && printf '%8.2fs rc=%-3s %s\n' "$(awk -v a="$t0" -v b="$t1" 'BEGIN{print b-a}')" "$rc" "$redacted_cmd" >> "$CMD_TIMING_LOG" 2>/dev/null
+    # v1.15: awk formats the seconds under LC_ALL=C and bash prints them as a string; with a decimal-comma
+    # locale (LC_NUMERIC=is_IS.UTF-8, for one) bash's own %8.2f refused awk's "1.50426" and the timing file read "1,00s"
+    [[ -n "${CMD_TIMING_LOG:-}" ]] && printf '%s rc=%-3s %s\n' "$(LC_ALL=C awk -v a="$t0" -v b="$t1" 'BEGIN{printf "%8.2fs", b-a}')" "$rc" "$redacted_cmd" >> "$CMD_TIMING_LOG" 2>/dev/null
 
     if [[ $rc -eq 124 ]] || [[ $rc -eq 137 ]]; then
         echo "[TIMEOUT after ${KDC_CMD_TIMEOUT:-180}s, killed] Command: $redacted_cmd" >> "$output_file"
@@ -443,10 +445,10 @@ safe_copy() {
         should_mark "${dest}/$(basename "$src")" "$_pc" && mark_redacted "${dest}/$(basename "$src")"
     fi
     _ct1=$(date +%s.%N)
-    [[ -n "${CMD_TIMING_LOG:-}" ]] && printf '%8.2fs rc=%-3s [copy %s bytes] %s\n' "$(awk -v a="$_ct0" -v b="$_ct1" 'BEGIN{print b-a}')" "0" "$file_size" "$src" >> "$CMD_TIMING_LOG" 2>/dev/null
+    [[ -n "${CMD_TIMING_LOG:-}" ]] && printf '%s rc=%-3s [copy %s bytes] %s\n' "$(LC_ALL=C awk -v a="$_ct0" -v b="$_ct1" 'BEGIN{printf "%8.2fs", b-a}')" "0" "$file_size" "$src" >> "$CMD_TIMING_LOG" 2>/dev/null
 }
 
-# v1.11 (inspector, 2026-10-15): `systemctl is-active X` PRINTS the state AND exits non-zero for
+# v1.11: `systemctl is-active X` PRINTS the state AND exits non-zero for
 # every state but active, so `$(systemctl is-active X || echo unknown)` produced
 # "inactive<newline>unknown" exactly in the states the summary exists to report (journald
 # masked, tor@default stopped by torrify). Print the state once, and "unknown" only when
@@ -459,8 +461,8 @@ kdc_unit_state() {
 
 # Is system logging off? ONE answer for every place in this script that reports it, and the SAME
 # predicate health-control uses (classify_journal_liveness in offline_actions.rs): Kodachi's manager
-# drop-in present, OR systemd-journald masked, OR journald not active/reloading. v1.12 (bundle 05cd0a,
-# 2026-10-19): an older health-control masked journald without writing the drop-in, and the summary
+# drop-in present, OR systemd-journald masked, OR journald not active/reloading. v1.12:
+# an older health-control masked journald without writing the drop-in, and the summary
 # printed "System Logs: enabled" while nothing had been logged for four days.
 # Prints "DISABLED ...", "enabled" or "unknown (...)".
 kdc_logs_state() {
@@ -490,22 +492,22 @@ kdc_logs_state() {
     printf '%s' "enabled"
 }
 
-# Count the problem lines of a text file for TRIAGE. v1.12 (bundle 05cd0a): a healthy summary such as
+# Count the problem lines of a text file for TRIAGE. v1.12: a healthy summary such as
 # "corrected: 0, failed: 0" or "errors: 0" matched "fail|error" and ranked a clean log near the top.
 # A line whose only problem word carries a zero count is not a problem line.
-# Round 2 (step-0 inspector row 7): a line that merely CONTAINED a zero-count phrase was dropped
+# A line that merely CONTAINED a zero-count phrase was dropped
 # whole, so "errors: 0, failed: 3 units", "write failed with error=0x1f", "error: none of the
 # configured DNS servers responded" and "WARN: null pointer" all vanished from TRIAGE. Now each
 # zero-count PHRASE is removed and the REST of the line is tested again; a zero value only counts
 # when a delimiter or the end of the line follows it, so "error=0x1f" and "none of" are not zero.
-# Round 4 (step-0 inspector items 2 and 10): the phrases "0 errors" and "no warnings" are matched by
+# The phrases "0 errors" and "no warnings" are matched by
 # this regex; a "key: value" count is judged by kdc_issue_lines on what FOLLOWS the value, because
 # "errors=0 warnings=0" and "failures: 0 (ok)" are zero counts while "Error: 0 is not a valid port"
 # is a problem line and "errors=0 failed=3" still carries "failed=3".
 KDC_ZERO_COUNT_RE='(^|[^0-9.])0 (errors?|failed|failures?|warnings?)([^a-z]|$)|no (errors?|failures?|warnings?)( found)?([^a-z]|$)'
 kdc_issue_lines() { # <file>: the problem lines, judged on what is left after zero-count phrases
     # grep -a: a log with a NUL byte (syslog after an unclean shutdown) is still read as text; without
-    # it GNU grep prints "binary file matches" and the file vanished from TRIAGE (round 4, item 2).
+    # it GNU grep prints "binary file matches" and the file vanished from TRIAGE.
     LC_ALL=C grep -a -iE 'error|fail|panic|denied|warn|traceback|segfault|oom-kill' "$1" 2>/dev/null \
         | LC_ALL=C awk -v z="$KDC_ZERO_COUNT_RE" '
             # A key with a zero value is blanked only when what follows ends the count: the end of the
@@ -526,7 +528,7 @@ kdc_issue_lines() { # <file>: the problem lines, judged on what is left after ze
 }
 
 # ---- Credential redaction (defense-in-depth) ----
-# audit 2026-05-17 (Conference-Room-A bundle): hooks-results/hooks-config/
+# hooks-results/hooks-config/
 # hooks-logs were copied with NO or incomplete redaction, leaking live
 # routing secrets (cached_card_*.json contained an OpenVPN private key,
 # WireGuard keys, a password, and hysteria2:// / ss:// URIs). This filter
@@ -538,10 +540,10 @@ kdc_issue_lines() { # <file>: the problem lines, judged on what is left after ze
 # WireGuard keys, auth-user-pass, and credential-bearing proxy URIs.
 # Patterns avoid gawk-only IGNORECASE so this works under Debian's mawk.
 redact_secrets() {
-    # v1.7 (2026-09-06): every stage runs under LC_ALL=C. In a UTF-8 locale GNU
+    # v1.7: every stage runs under LC_ALL=C. In a UTF-8 locale GNU
     # sed and gawk treat the record as multibyte CHARACTERS, so on a long single
     # line every substr/length/regex step re-walks the bytes from the start and
-    # the cost goes quadratic. Measured on a 1.39 MB one-line JSON (the
+    # the cost goes quadratic. On a 1.39 MB one-line JSON (the
     # kodachi-soc snapshot): sed 50.5s -> 0.25s, gawk 12.1s -> 0.36s, output
     # byte-identical (checked with cmp on that file, on a 43 MB journal, and on
     # a synthetic set with 24,000 addresses). Every rule below is ASCII, so the
@@ -556,7 +558,7 @@ redact_secrets() {
             }
             blocklines++
             if (blocklines <= 200) { print "[REDACTED]"; next }
-            # audit 2026-08-19: an UNTERMINATED block used to redact every
+            # An UNTERMINATED block used to redact every
             # remaining line of the file. safe_copy produces exactly that
             # shape routinely (tail -c 50M can start mid-key), so one
             # truncated key destroyed the whole diagnostic tail instead of
@@ -589,7 +591,7 @@ redact_secrets() {
         s/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[^"]*-----END [A-Z0-9 ]*PRIVATE KEY-----/[REDACTED-KEY-BLOCK]/Ig
         s/-----BEGIN OpenVPN Static key[^"]*-----END OpenVPN Static key[A-Za-z0-9 ]*-----/[REDACTED-KEY-BLOCK]/Ig
         s#<(key|tls-crypt|tls-crypt-v2|tls-auth|static|cert|ca)>[^"]*</(key|tls-crypt|tls-crypt-v2|tls-auth|static|cert|ca)>#<\1>[REDACTED]</\1>#Ig
-        # Credential key/value. audit 2026-08-19: the value class used to be
+        # Credential key/value. The value class used to be
         # [^",}[:space:]]+, i.e. it stopped at the FIRST SPACE, so
         #   password = correct horse battery staple
         # published everything after "correct" and
@@ -598,7 +600,7 @@ redact_secrets() {
         # passphrase with a space in it leaked. The class now allows spaces
         # and stops only at " { } , so a JSON/object boundary is still never
         # crossed and the rest of the record stays readable.
-        # passphrase/master-password/recovery-code/mnemonic added 2026-08-19:
+        # passphrase/master-password/recovery-code/mnemonic added:
         # the alternation carried "pass" but nothing that could match
         # "passphrase: <value>", because after "pass" the regex requires
         # a separator and finds "phrase". A bare "passphrase:" line leaked
@@ -606,7 +608,7 @@ redact_secrets() {
         # authorization/cookie/session added: a Bearer or Basic header in a
         # service log or a curl trace is a live credential and was not
         # matched by any rule.
-        # audit 2026-08-19 round 2, inspector F4/F5. Two separate defects in
+        # Two separate defects in
         # the single rule this replaces.
         #
         # (a) NO LEFT WORD BOUNDARY. The alternation carries "key", "pass",
@@ -630,15 +632,15 @@ redact_secrets() {
         #     A quoted value is handled first in both cases and may contain
         #     anything except the closing quote.
         #
-        # v1.7 (2026-09-06): THE BARE VALUE MAY NOT START WITH `{` OR `[`.
+        # v1.7: THE BARE VALUE MAY NOT START WITH `{` OR `[`.
         # the kodachi-soc cpath baseline is a compact JSON map KEYED BY PATH, so
         # it contains `"/usr/bin/passwd":{"size":118168,...}`. The rule matched
         # `passwd"` as a credential key and replaced the opening brace of the
         # object, and that single character made a 676 KB file stop parsing
         # while the original on the machine parsed fine. A secret never starts
         # with a structural character.
-        # v1.7 (inspector round 2 follow-up, 2026-09-06): A BARE JSON LITERAL
-        # UNDER A REDACTED KEY BROKE THE FILE. Measured on the live ISO:
+        # v1.7: A BARE JSON LITERAL
+        # UNDER A REDACTED KEY BROKE THE FILE. On the live ISO:
         # tor-switch-config.json carries `"hashed_control_password": null` three
         # times; the credential rule below matches a bare value with [^"}]*, so
         # it consumed `null,` INCLUDING the comma and the file stopped parsing
@@ -646,7 +648,7 @@ redact_secrets() {
         # never secrets and never locations, so they are protected here with a
         # token no rule can match, and restored immediately after the three
         # families that would otherwise eat them.
-        # v1.12 (bundle 05cd0a, 2026-10-19): the kodachi-soc posture rows carry "key":"Tor" and eleven
+        # v1.12: the kodachi-soc posture rows carry "key":"Tor" and eleven
         # more FIXED words (the pkey values in kodachi-soc snapshot.rs), and the key rule below
         # redacted all twelve, so the snapshot no longer said WHICH posture row was off. Only those
         # exact words (and the producer default "-") are protected; any other value under "key" is
@@ -664,9 +666,6 @@ redact_secrets() {
         # Anchored and base64-terminated so the ordinary word "peer" is never touched.
         s/^([[:space:]]*peer:[[:space:]]*)[A-Za-z0-9+/]+=/\1[REDACTED]/
         s/(auth-user-pass[[:space:]])[^"]*/\1[REDACTED]/Ig
-        # audit 2026-08-19 round 3, F21. Confirmed independently by
-        # two reviewers, with a live producer.
-        #
         # EVERY credential rule above requires a `:` or `=` after the key
         # name, because they were written for config files and JSON. An
         # ARGV line is KEY <SPACE> VALUE by construction, so a command line
@@ -691,7 +690,7 @@ redact_secrets() {
         # actually takes a secret there, and ONLY the flags that carry one:
         # microsocks -p is the PORT and stays readable, -P is the password.
         #
-        # F21 SECOND MEMBER, 2026-08-19. The trailing class used to be
+        # SECOND MEMBER OF THIS CLASS. The trailing class used to be
         # [^A-Za-z0-9_-], which EXCLUDES a hyphen, so the address did not match
         #     sudo routing-switch microsocks-enable -u <user> -p <password>
         # the Kodachi CLI that starts the proxy. That line IS captured, because the
@@ -705,7 +704,7 @@ redact_secrets() {
         # "microsocks -P" and MEANS "any -P on any line that mentions microsocks".
         # A sed address is scoped to the LINE, not to the command that owns the
         # flag, so program-gating bounds WHICH LINES a rule considers and says
-        # nothing about WHICH TOKENS on them it rewrites. Measured on this host,
+        # nothing about WHICH TOKENS on them it rewrites. In practice
         # that form destroyed real output through three separate gates:
         #     find /var/lib/mysql -name "*.err" -print  ->  -p[REDACTED]
         #     cp -pr /var/lib/mysql /backup             ->  -p[REDACTED]
@@ -722,8 +721,7 @@ redact_secrets() {
         #     sshpass -p SECRET ssh -p 2222 host  ->  the PORT was redacted and
         #                                             the password shipped in clear
         # That is the canonical sshpass invocation against a non-default port, not
-        # an edge case. Found by a reviewer, who applied the leftmost-longest
-        # argument below back to the bridge itself.
+        # an edge case.
         # So each bridge is a repetition over WHOLE TOKENS, and the token
         # alternation cannot match a token that begins with the flag being bound.
         # The walk therefore physically cannot step over the first such flag, and
@@ -738,8 +736,6 @@ redact_secrets() {
         # redacts its port: `sshpass -f /run/pw ssh -p 2222 host` lost the 2222.
         # That is destruction rather than a leak, and narrowing here cannot
         # create a leak because the excluded tokens exclude -p by definition.
-        # Residual raised by a reviewer, who judged it acceptable; it was
-        # three characters to close, so it is closed.
         # THE CONTINUATION TOKEN ALSO STOPS AT `<` AND `>`. Without that, the walk
         # eats a shell REDIRECT and leaves a dangling fragment:
         #   -P My Pass > /var/log/ms.log 2>&1   ->   -P [REDACTED]&1
@@ -749,7 +745,6 @@ redact_secrets() {
         # FIRST character of a continuation token only: excluding <> from the
         # second class too would break a spaced password whose later word contains
         # `>` (`-P My Pa>ss`), which is a real shape and is tested.
-        # Found in review, 2026-08-20.
         # THE VALUE IS MULTI-TOKEN ON THE FOUR microsocks GATES AND SINGLE-TOKEN
         # EVERYWHERE ELSE, and that asymmetry is load-bearing. A one-token value
         # ([^[:space:]]+) leaks everything after the first SPACE in a password,
@@ -764,7 +759,7 @@ redact_secrets() {
         # rather than unknown: routing-switch starts ss-local with a CONFIG FILE
         # (protocols/clients/shadowsocks.rs:200, CONFIG_ARG plus a path), so this
         # product never emits `ss-local -k` at all and nothing establishes what
-        # follows the key on a hand-typed line. Found in review.
+        # follows the key on a hand-typed line.
         # KNOWN RESIDUAL, deliberate: a flag REPEATED on one command line is
         # redacted only on its first occurrence, because /g resumes past the
         # program name. Closing it needs a :label + t loop, whose termination
@@ -776,7 +771,6 @@ redact_secrets() {
         # `mysql` is a directory name (/var/lib/mysql), a service name and a log
         # path, so it is a common token by the same test, and this product has no
         # mysql client producer at all (the only repo hit is this file).
-        # Found by a reviewer applying my own rule back to a rule I kept.
         #
         # microsocks daemon: -P is the password, -u the user, and -p is the PORT
         # and must stay readable. microsocks.rs:192-197 is the producer.
@@ -808,20 +802,20 @@ redact_secrets() {
         # and the daemon rule above cannot reach it: the trailing boundary excludes
         # a hyphen, so `microsocks-enable` does not match `microsocks`. The two
         # addresses are therefore disjoint, which is what makes this safe, because
-        # the flag meanings INVERT between them. Found in review.
+        # the flag meanings INVERT between them.
         #   daemon:  microsocks        -P password   -p PORT
         #   CLI:     microsocks-enable -p password   --port PORT  (long only)
         # routing-switch/src/main.rs:374-387 declares -u/--username, -p/--password
         # and a long-only --port, so lowercase -p here is unambiguously the secret
         # and there is no short port flag to protect.
-        # audit 2026-08-19 round 4, F23. A reviewer measured the rules above
+        # The rules above were checked
         # against five argv grammars. Grammars 4 and 5 put the separator INSIDE one
         # argv token (curl -u user:pass, smbclient -U user%pass, 7z -pSECRET, and the
         # attached -PSECRET), so no whitespace-anchored rule can reach them.
         #
-        # I WROTE RULES FOR ALL OF THEM AND THEN REMOVED FOUR, because a sed address is
-        # scoped to the LINE, not to the command that owns the flag. Measured against
-        # 40,565 real lines of ps auxww + journal on the dev host, a curl or a .zip
+        # RULES FOR ALL OF THEM WERE WRITTEN AND FOUR WERE REMOVED, because a sed address is
+        # scoped to the LINE, not to the command that owns the flag. Across
+        # 40,565 real lines of ps auxww + journal, a curl or a .zip
         # ANYWHERE on a line armed the flag rule against every unrelated flag on it:
         #     find /var -name "*.zip" -print    ->  -p[REDACTED]   (twice)
         #     ls kodachi-debug.zip && pwd -P    ->  -P[REDACTED]
@@ -831,8 +825,7 @@ redact_secrets() {
         # collector writes its own .zip name into its own logs, so those rules would
         # have corrupted real diagnostics on nearly every run. curl, smbclient, 7z and
         # zip have no client-side producer in this product (the single curl case is
-        # server-side, in server-side-vps-setup-master-node-hosts/root/setup-scripts/
-        # optional/netdata_setup.sh), so they closed a grammar nothing here emits at
+        # server-side, in a server setup script), so they closed a grammar nothing here emits at
         # the cost of destroying output everything here emits. Widening a rule to close
         # a leak opens a destruction class, and when the leak has no producer the trade
         # is strictly negative.
@@ -853,26 +846,26 @@ redact_secrets() {
         # home SSID locates a user as precisely as a MAC does (wardriving
         # databases are public). NM system-connections, wpa_supplicant.conf
         # and iwconfig/iw output all carry them and none was redacted.
-        # v1.7 (2026-09-06): THE SSID RULE HAD NO LEFT WORD BOUNDARY, the same
+        # v1.7: THE SSID RULE HAD NO LEFT WORD BOUNDARY, the same
         # defect this file already records for the credential rule. It matched
         # the tail of any word ending in "ssid", so the kodachi-soc cpath
         # baseline, a JSON map keyed by path, had a token INSERTED in front of
         # a structural brace at "/sbin/linssid":{...} and a 676 KB file stopped
-        # parsing. Found by parsing every JSON in a real bundle, not by reading.
+        # parsing.
         s/(^|[^A-Za-z0-9_-])("?e?ssid"?[[:space:]]*[:=][[:space:]]*"?)[^"{},]*/\1\2[REDACTED-SSID]/Ig
-        # v1.10 (user debug bundle 70730c, 2026-10-15): NetworkManager names the Wi-Fi
+        # v1.10: NetworkManager names the Wi-Fi
         # network in its own journal and syslog lines, which carry no ssid= key, so the
         # rule above never saw them, while the wpa_supplicant SSID= lines it does see
-        # were redacted. That bundle, posted publicly, named the home network in the
+        # were redacted. A bundle posted publicly named the home network in the
         # journal, syslog and the routing-switch log. Each shape below is anchored on
         # the NetworkManager wording around the name (x27 is the single quote, which
         # this single-quoted script cannot spell).
         # An SSID may itself contain a quote (Bob\x27s iPhone, Cafe "Free" WiFi), so the
         # name is never matched as "anything but a quote", which stopped at the embedded
-        # quote and published the rest (inspector, round 2). Each rule instead runs to
+        # quote and published the rest. Each rule instead runs to
         # the fixed text NetworkManager prints AFTER the name, or the end of the line.
         #
-        # Round 3 (inspector): the round-2 rule knew only " has " after "(wifi)
+        # An earlier rule knew only " has " after "(wifi)
         # connection", so an open network ("connection X requires no security") passed
         # through. The suffix list below is every text NetworkManager 1.52 prints after
         # a quoted connection or access point name, taken from the format strings in
@@ -897,14 +890,14 @@ redact_secrets() {
         / args=/!s/(op="connection-[^"]*".* name=").*(" pid=)/\1[REDACTED-SSID]\2/Ig
         s/(NetworkManager is running and profile \x27).*(\x27 does NOT pin)/\1[REDACTED-SSID]\2/Ig
         s/(nmcli connection (modify|up|down|delete|show) \x27).*(\x27 ipv[46]\.)/\1[REDACTED-SSID]\3/Ig
-        # v1.10 (bundle 70730c): the LUKS mapper is named after the LUKS header UUID,
+        # v1.10: the LUKS mapper is named after the LUKS header UUID,
         # luks-<uuid>, and that name sits in /dev/mapper paths, root=, crypttab, fstab,
         # grub.cfg, /etc/default/grub and, hex-escaped as luks\x2d<uuid>, in systemd unit
         # names. The uuid key rule redacted root=UUID= and cryptdevice=UUID= but not
         # the mapper name carrying the same UUID.
         s/luks-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/luks-[REDACTED-UUID]/Ig
         s/luks\\x2d[0-9a-f]{8}\\x2d[0-9a-f]{4}\\x2d[0-9a-f]{4}\\x2d[0-9a-f]{4}\\x2d[0-9a-f]{12}/luks\\x2d[REDACTED-UUID]/Ig
-        # The same LUKS header UUID in its other shapes, measured in that bundle after
+        # The same LUKS header UUID in its other shapes, found in a bundle after
         # the two rules above: GRUB cryptomount -u and its cryptouuid/ hint (grub.cfg,
         # 20 lines), the early-retry journal line, the lsblk -f row of the LUKS
         # partition, the dm-uuid CRYPT-LUKS id (32 hex,
@@ -917,7 +910,7 @@ redact_secrets() {
         s/(LUKS container )[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}/\1[REDACTED-UUID]/Ig
         s/(CRYPT(-|\\x2d)LUKS[12](-|\\x2d))[0-9a-f]{32}/\1[REDACTED-UUID]/Ig
         s/(by(-|\\x2d)uuid[-\/])[0-9a-f]{8}(-|\\x2d)[0-9a-f]{4}(-|\\x2d)[0-9a-f]{4}(-|\\x2d)[0-9a-f]{4}(-|\\x2d)[0-9a-f]{12}/\1[REDACTED-UUID]/Ig
-        # v1.11 (bundle 70730c): the systemd machine-id, a persistent identifier of the
+        # v1.11: the systemd machine-id, a persistent identifier of the
         # installation that systemd documents as confidential, appeared 10 times in that
         # public bundle: in the journald storage paths and as dbus-launch --autolaunch.
         # These rules cover those shapes (systemd-cgls may cut the id short); the final
@@ -925,7 +918,7 @@ redact_secrets() {
         s/((\/run|\/var)\/log\/journal\/)[0-9a-f]{32}/\1[REDACTED-MACHINE-ID]/Ig
         s/(--autolaunch[= ])[0-9a-f]{6,32}/\1[REDACTED-MACHINE-ID]/Ig
         s/(machine[-_ ]?id[[:space:]]*[:=][[:space:]]*)[0-9a-f]{32}/\1[REDACTED-MACHINE-ID]/Ig
-        # v1.7 (inspector, 2026-09-06): a signed entitlement claim is a
+        # v1.7: a signed entitlement claim is a
         # credential and its keys are payload_b64 / signature_b64, which no
         # rule above matched ("signature" had to be the whole key). Any key
         # ending in _b64, plus payload / tier_claim / entitlement / license key,
@@ -933,7 +926,7 @@ redact_secrets() {
         #
         # The key class is [A-Za-z0-9_], not [A-Za-z_]: a digit in the key
         # (`sha256_b64`) made the `(^|[^A-Za-z0-9])` guard reject the match, so
-        # the comment claimed more than the rule did (inspector).
+        # the comment claimed more than the rule did.
         #
         # The bare value class is [^"{},] like every other bare rule in this
         # file, NOT [^"}]. The wider class ate the opening brace of
@@ -945,15 +938,15 @@ redact_secrets() {
         # them, and a structural token is never swallowed.
         s/(^|[^A-Za-z0-9])("?([A-Za-z0-9_]*_b64|payload|tier_claim|entitlement|licen[cs]e[-_]?key)"?[[:space:]]*[:=][[:space:]]*")[^"]*/\1\2[REDACTED]/Ig
         s/(^|[^A-Za-z0-9])("?([A-Za-z0-9_]*_b64|payload|tier_claim|entitlement|licen[cs]e[-_]?key)"?[[:space:]]*[:=][[:space:]]*)([^"{}[,@[:space:]][^"{},]*)/\1\2[REDACTED]/Ig
-        # v1.7 (inspector, 2026-09-06): IP redaction is defeated by the
+        # v1.7: IP redaction is defeated by the
         # geolocation stored NEXT to the address (city, region, coordinates,
         # ISP, ASN organisation), which ip-fetch caches per IP and conky-status
         # publishes. The header promises no location data, so these keys go too.
         #
         # THE BARE ARM RUNS TO THE STRUCTURAL BOUNDARY, NOT TO THE FIRST SPACE.
-        # Round 2 of this rule used [^"{},[:space:]]+ and therefore published
+        # An earlier version of this rule used [^"{},[:space:]]+ and therefore published
         # every multi-word value minus its first word, which is not a
-        # redaction at all (inspector, measured):
+        # redaction at all:
         #     City: Salt Lake City          -> City: [REDACTED-GEO] Lake City
         #     ISP: Etisalat Oman Telecom    -> ISP: [REDACTED-GEO] Oman Telecom
         #     Country: Oman <flag emoji>    -> the flag survived and names the
@@ -1001,34 +994,34 @@ redact_secrets() {
         # MAC addresses, colon form and the dash form ip/ethtool never emits
         # but Windows-exported profiles and some firmware dumps do.
         s/([[:xdigit:]]{2}:){5}[[:xdigit:]]{2}/[REDACTED-MAC]/Ig
-        # Round 4: an NVMe EUI-64 (8 dash-separated bytes) was cut by the 6-byte MAC rule below into
+        # An NVMe EUI-64 (8 dash-separated bytes) was cut by the 6-byte MAC rule below into
         # "[REDACTED-MAC]-90-11"; it is one identifier with its own label.
         s/([[:xdigit:]]{2}-){7}[[:xdigit:]]{2}/[REDACTED-EUI64]/Ig
         s/([[:xdigit:]]{2}-){5}[[:xdigit:]]{2}/[REDACTED-MAC]/Ig
-        # v1.12 (bundle 05cd0a, 2026-10-19), P1: nm-applet names the network between CURLY quotes,
+        # v1.12: nm-applet names the network between CURLY quotes,
         # "Wi-Fi network connection \xE2\x80\x9C<name>\xE2\x80\x9D active", and the XFCE panel stores
         # that tooltip in xfce4-panel.xml known-legacy-items, so the Wi-Fi name reached the bundle in
         # two files. Every rule above knows only straight quotes. The name runs to the LAST closing
         # curly quote on the line (an SSID may contain one), so text is lost before a name is kept.
-        # Typographic quotes are handled by an awk stage after the saved-name stage (rounds 4, 5).
-        # P2: predictable interface names spell the permanent MAC in hex (wlx001122334455,
+        # Typographic quotes are handled by an awk stage after the saved-name stage.
+        # Predictable interface names spell the permanent MAC in hex (wlx001122334455,
         # enx..., wwx...), and ip addr prints one as an altname. The colon rules above never see it.
-        # Round 2 (row 5): no boundary is consumed, so two names one character apart and a name
+        # No boundary is consumed, so two names one character apart and a name
         # glued to an underscore (dhclient_wlx...) are both redacted.
         s/(wlx|enx|wwx)[[:xdigit:]]{12}/\1[REDACTED-MAC]/Ig
-        # Round 2 (row 1): the underscore MAC form (bluez_output.0A_1B_2C_3D_4E_5F.1, Bluetooth
+        # The underscore MAC form (bluez_output.0A_1B_2C_3D_4E_5F.1, Bluetooth
         # node and card names) had no rule anywhere.
-        # Round 3 (item 12): bounded on both sides, or 2026_10_19_08_22_44 (a timestamp) lost
+        # Bounded on both sides, or 2026_10_19_08_22_44 (a timestamp) lost
         # its tail. Applied twice, because a match consumes the character between two MACs.
-        # Round 4 (item 1): an underscore after a NON-hex character is a separator too, so bluez
+        # An underscore after a NON-hex character is a separator too, so bluez
         # /org/bluez/hci0/dev_0A_1B_2C_3D_4E_5F is matched while 2026_10_19_08_22_44 is not.
         s/(^|[^[:xdigit:]_]|[^[:xdigit:]]_)([[:xdigit:]]{2}_){5}[[:xdigit:]]{2}([^[:xdigit:]_]|$)/\1[REDACTED-MAC]\3/Ig
         s/(^|[^[:xdigit:]_]|[^[:xdigit:]]_)([[:xdigit:]]{2}_){5}[[:xdigit:]]{2}([^[:xdigit:]_]|$)/\1[REDACTED-MAC]\3/Ig
-        # Round 2 (row 6): efibootmgr -v prints the boot partition GUID as HD(n,GPT,<guid>,...) and a
+        # efibootmgr -v prints the boot partition GUID as HD(n,GPT,<guid>,...) and a
         # NIC as MAC(<12 hex>,n).
         s/(HD\([0-9]+,(GPT|MBR),)(0x)?[0-9A-Fa-f-]+/\1[REDACTED-UUID]/g
         s/(MAC\()[[:xdigit:]]{12}/\1[REDACTED-MAC]/g
-        # P3: the partition UUID identifies the disk as well as the filesystem UUID does. The uuid key
+        # The partition UUID identifies the disk as well as the filesystem UUID does. The uuid key
         # rule needs a non-letter before "uuid", so PARTUUID= passed, and so did the by-partuuid
         # device links (plain or hex-escaped in unit names) and the Calamares PartUUID$ form.
         s/(^|[^A-Za-z0-9])((PART|PT)UUID[[:space:]]*[:=][[:space:]]*"?)[0-9a-f][0-9a-f-]*/\1\2[REDACTED-UUID]/Ig
@@ -1037,16 +1030,16 @@ redact_secrets() {
         s/"@@KDCPOSTURE@@"/"key"/g
     ' | LC_ALL=C awk '
     # ---- Network identifiers -------------------------------------------
-    # Both families are SELECTIVE, for the reason recorded in the 2026-07-02
-    # audit: a blanket rule gutted the very service logs this bundle exists
+    # Both families are SELECTIVE, for one reason:
+    # a blanket rule gutted the very service logs this bundle exists
     # for. Loopback / RFC1918 / link-local / ULA are kept because Kodachi
     # diagnostics are ABOUT them (127.0.0.1 binds, 10.x DNS, fe80:: leak
     # checks); routable addresses are redacted.
     #
-    # audit 2026-08-19, IPv6: the old single sed rule was
+    # IPv6: the old single sed rule was
     #   ([[:xdigit:]]{0,4}:){3,7}[[:xdigit:]]{0,4}
     # whose {0,4} matched EMPTY groups, so any run of three colons with short
-    # fields between them was replaced. Measured casualties:
+    # fields between them was replaced. Casualties:
     #   root:x:0:0:root:/root:/bin/bash  ->  root:x[REDACTED-IPV6]root:...
     #   19000:0:99999:7:::               ->  ...:9[REDACTED-IPV6]
     # i.e. passwd/shadow-shaped and any colon-delimited numeric record was
@@ -1068,7 +1061,7 @@ redact_secrets() {
     # one of the most diagnostically valuable lines in the whole bundle, was
     # replaced with a placeholder. The eight-hextet form is worse: a 5-digit
     # port fails the 4-character hextet test, so the WHOLE token was rejected
-    # as "not an address" and a routable address survived (inspector F3).
+    # as "not an address" and a routable address survived.
     #
     # So: if the token ends in a decimal group, classify the part before it
     # first. If that is a real address the tail was a port. If it is not, fall
@@ -1143,14 +1136,14 @@ redact_secrets() {
         while (length(rest) > 0) v4pass(nextchunk())
         print out
     }
-    # v1.7 (2026-09-06): the two passes above used to run
+    # v1.7: the two passes above used to run
     #     while (match(rest, ...)) { ...; rest = substr(rest, RSTART + RLENGTH) }
     # over the WHOLE record, and every iteration copies the remainder, so the
     # cost is O(length x matches). The IPv6 tokeniser matches every hex-looking
     # run ("a", "e", "10", "cafe"), so on a compact 1.4 MB single-line JSON
     # (kodachi-soc snapshot, the SOC cpath baseline, a language catalog) that is
-    # tens of thousands of copies of a megabyte each: the 26-minute hang measured
-    # on en.json and the 6-minute step 7 measured after it was excluded.
+    # tens of thousands of copies of a megabyte each: the 26-minute hang
+    # on en.json and the 6-minute step 7 after it was excluded.
     #
     # Now the record is cut into chunks of at least 4096 characters, each pass
     # runs per chunk, and a remainder copy can never exceed one chunk (the
@@ -1190,7 +1183,7 @@ redact_secrets() {
                 # RunEvent::Exit. Two colons is enough for the classifier, so
                 # the tokeniser grabbed "d::na" out of "standard::name" and
                 # the first cut of this rule destroyed 2153 lines per 60,000
-                # of real syslog, none of them addresses (inspector F1).
+                # of real syslog, none of them addresses.
                 #
                 # A real address is always delimited: space, tab, "/", "[",
                 # "]", "=", ",", quote, or the line edge. Requiring a
@@ -1220,9 +1213,9 @@ redact_secrets() {
                     (o[1] == 169 && o[2] == 254) || \
                     (o[1] == 255 && o[2] == 255) || \
                     (o[1] >= 224 && o[1] <= 239))
-            # v1.12 (bundle 05cd0a): 224.0.0.0/4 is multicast (mDNS 224.0.0.251, the routing
+            # v1.12: 224.0.0.0/4 is multicast (mDNS 224.0.0.251, the routing
             # table entry 224.0.0.0/4). A group address names no machine, so it is kept.
-            # audit 2026-08-19: a four-part VERSION is a valid dotted quad, so
+            # A four-part VERSION is a valid dotted quad, so
             # the collector was redacting the fields support reads first.
             #   NIGHTLY_VERSION=9.8.4.183   ->  NIGHTLY_VERSION=[REDACTED-IPV4]
             #   ii tor 0.4.8.12-1           ->  ii tor [REDACTED-IPV4]-1
@@ -1232,11 +1225,11 @@ redact_secrets() {
             # Only the last 40 characters are ever read, so only the last 60 of
             # `out` are taken. `ctx = out pre` copied the WHOLE accumulated
             # record on every match, which left this pass superlinear after the
-            # chunking (inspector, 2026-09-06: 4.1 MB IPv4-dense line 145s ->
+            # chunking (4.1 MB IPv4-dense line 145s ->
             # 2.3s with this line alone, output byte-identical).
             ctx  = substr(out, (length(out) > 60 ? length(out) - 59 : 1)) pre
             tail = tolower(substr(ctx, length(ctx) - 39))
-            # audit 2026-08-19 round 2, inspector F2: the first cut of this
+            # The first cut of this
             # guard had FOUR ways for a routable address to survive, and two
             # of them are the commonest shapes in real logs.
             #   after == "."   kept every address ending a sentence
@@ -1259,14 +1252,14 @@ redact_secrets() {
             #     with "=", ":" or a quote, which is what stops "build ".
             if (tail ~ /(version|release|revision)[^0-9a-z]?[^0-9a-z]?[^0-9a-z]?$/) isver = 1
             else if (tail ~ /(build|nightly|pack|kernel|firmware|uname)[=:"'"'"']$/) isver = 1
-            # v1.12 (bundle 05cd0a), three more structural tells, each a shape an address never takes:
+            # v1.12: three more structural tells, each a shape an address never takes:
             #   Xorg        "compiled for 1.20.14.0, module version = 1.0.0"
             #   .deb name   "debsums_3.0.2.1_all.deb"  (underscore both sides, then arch and .deb)
             #   dkms status "rtl8814au/5.8.5.1, 6.12.111+deb13-amd64, x86_64" (whole line prefix is
             #               one module name and a slash, a comma follows)
             else if (tail ~ /compiled for $/) isver = 1
             else if (after == "_" && pre ~ /[A-Za-z0-9+.~-]_$/ && substr(r, RSTART + RLENGTH) ~ /^_[a-z0-9]+\.u?deb/) isver = 1
-            # Round 2 (row 3): "<word>/<IPv4>," alone also matched "tcp/203.0.113.7, peer reset";
+            # "<word>/<IPv4>," alone also matched "tcp/203.0.113.7, peer reset";
             # dkms prints ", <kernel release>, <arch>" after the version, so that is required too.
             else if (after == "," && length(out) == 0 && pre ~ /^[A-Za-z0-9_.+-]+\/$/ && substr(r, RSTART + RLENGTH) ~ /^, [0-9]+\.[0-9]+[^ ,]*, (x86_64|amd64|i[3-6]86|aarch64|arm64|armv7l|riscv64|ppc64le|s390x)([:, ]|$)/) isver = 1
             # (2) a Debian revision or vendor suffix follows (0.4.8.12-1,
@@ -1281,7 +1274,7 @@ redact_secrets() {
         }
         out = out r
     }' | LC_ALL=C awk '
-    # v1.8 (NA-Central-Hub bundle, 2026-09-17): addresses were redacted but
+    # v1.8: addresses were redacted but
     # hostnames and account names were not. Kodachi rotates the hostname, so
     # every journal, syslog and auth.log line carried the CURRENT name and each
     # PREVIOUS one, and the login name appeared in about 79,000 places (sudo
@@ -1463,23 +1456,23 @@ redact_secrets() {
             if (M[m] == "C") HASC[kind] = 1
             # ps truncates a long USER column to 7 characters plus "+".
             TR[m] = (kind == "U" && length(H[m]) > 8) ? substr(H[m], 1, 7) "+" : ""
-            # B1 (round 11, 2026-10-03): last(1), w(1) and lastlog cut a long
-            # account name to its first 8 characters with NO marker. Measured in
-            # a real user bundle: 7 lines in last.txt, w.txt and last-logins.txt
+            # last(1), w(1) and lastlog cut a long
+            # account name to its first 8 characters with NO marker. In
+            # a real user bundle 7 lines in last.txt, w.txt and last-logins.txt
             # carried the first 8 of 11 characters. Replaced on a word boundary,
             # after the full name, so it never cuts into the full name.
             TR8[m] = (kind == "U" && length(H[m]) > 8) ? substr(H[m], 1, 8) : ""
         }
     }
-    # Context test (v1.8, inspector N5; rounds 6 and 7, re-inspection items R5 and N1). A
+    # Context test (v1.8). A
     # context-mode name is replaced where the at most 100 characters before it END in a context
     # (KEND) and no word goes on after it, or, for its FIRST occurrence, where everything before it
     # matches the list line-start form (KANC: the syslog host column, the numbered user list, the
     # start of an nmcli line) and, when the list sets one, what follows matches KAFT.
-    # Round 7: the segment is split on the name ONCE, each hit tests only its own window, and the
+    # The segment is split on the name ONCE, each hit tests only its own window, and the
     # pieces are joined pairwise (cjoin), so the cost is linear in the segment whatever the number
-    # of hits, in every awk. Visiting hits by copying the rest of the line (round 5) or by a regex
-    # search over the rest of the line (round 6) was quadratic: mawk took 75 s for 20000
+    # of hits, in every awk. Visiting hits by copying the rest of the line or by a regex
+    # search over the rest of the line was quadratic: mawk took 75 s for 20000
     # "connection \x27home\x27" hits, and over 200 s for 40000 /home/<user> paths, because its regex
     # search scans to the end of the line once per match.
     function ctxpass(seg, kind,   j, hl, e, a, head, n, i, k, w, nx, PC, DC) {
@@ -1567,7 +1560,7 @@ redact_secrets() {
         if (HASC["S"] && hasc(seg, "S")) seg = ctxpass(seg, "S")
         return seg
     }
-    # v1.8 (inspector N7): location data. The installer records the chosen
+    # v1.8: location data. The installer records the chosen
     # country, time zone and locale, and ip-fetch logs the time zone of the
     # exit address. The time zone region and the country part of a locale
     # are replaced; the UTC offset and the character set are kept, because
@@ -1622,7 +1615,7 @@ redact_secrets() {
         ALIASCTX = "\"aliases\"[ \t]*:[ \t]*\\[(\"[^\"]*\"[ \t]*,[ \t]*)*\""
         NSP = 5
         SPRE[5] = "User "; SSUF[5] = " is new"
-        # B1 (round 11): disk serials, one "token:form" entry per FORM
+        # Disk serials, one "token:form" entry per FORM
         # (kdc_build_serial_list), longest form first. A serial is a
         # high-entropy hardware identifier, so it is replaced anywhere, with
         # no word boundary: it sits glued inside by-id unit names
@@ -1642,10 +1635,10 @@ redact_secrets() {
         load(ENVIRON["KDC_REDACT_HOSTNAMES"], "H", "HOSTNAME", HANCH, HCTX, "[A-Za-z0-9]")
         load(ENVIRON["KDC_REDACT_USERS"], "U", "USER", "^[ \t]*[0-9]+ - ", UCTX, "[A-Za-z0-9_]")
         load(ENVIRON["KDC_REDACT_FULLNAMES"], "F", "FULLNAME", "", FCTX, "[A-Za-z0-9]")
-        # v1.12 round 3: the machine own network names (kdc_build_ssid_list). Round 5 (step-0
-        # re-inspection item 1): a name that is an ordinary lowercase word comes in CONTEXT mode and
+        # v1.12: the machine own network names (kdc_build_ssid_list).
+        # A name that is an ordinary lowercase word comes in CONTEXT mode and
         # is replaced only where the text marks it as a network name.
-        # Round 6 (re-inspection items R3, R4): a quote alone is not such a mark (it took JSON keys
+        # A quote alone is not such a mark (it took JSON keys
         # and values: "dst":"default", "mode":"default"), and a line START alone is not either (a
         # network named "default" took every "default via" route). The marks are: SSID= SSID: and
         # SSID \x27 or \x22 (wpa_supplicant, iwd), keyfile id=, Network: and Network name:, the keyfile
@@ -1733,7 +1726,7 @@ redact_secrets() {
         }
         print line
     }' | LC_ALL=C awk '
-    # ---- Typographic quotes (v1.12 round 4, step-0 inspector item 9; rounds 5 and 6) ---------
+    # ---- Typographic quotes (v1.12) ---------
     # Text between typographic quotes is redacted with a NEUTRAL label: network names (nm-applet
     # quotes them in seven styles across its catalogs) and also URIs and paths, which GLib and GIO
     # quote the same way. An opener is paired with the FIRST closer of its own style; an opener
@@ -1742,7 +1735,7 @@ redact_secrets() {
     # corner brackets. This stage runs AFTER the saved-name stage, so a saved name holding a
     # quote character ("The Smiths’ Net") is replaced whole before any pairing. A right single
     # quote followed by a letter is an apostrophe (it’s, Anna’s), never a closer.
-    # Round 6 (step-0 re-inspection of round 5, items R1, R2, R6): every pass pairs on RESERVED
+    # Every pass pairs on RESERVED
     # SINGLE BYTES. The style opener becomes \004 and its closer(s) \003 (and \005), so a body is
     # [^\003]* and nothing but the closer can stop it: a multi-byte "not the closer" body was
     # blocked by the other low-9 closer or by an invalid lead byte, and each opener then rescanned
@@ -1778,10 +1771,10 @@ redact_secrets() {
         if (index(line, "\005") > 0) gsub("\005", "\001H\002", line)
         if (index(line, SR) > 0) { gsub(APOS, "\001A&", line); gsub("\001A" SR, "\001A\002", line) }
         # 1. low-9 opener with either curly close (de, cs, ...): one pass, the closer kind is not kept,
-        #    and the pair ends at the last curly close before the next low-9 opener (round 7)
+        #    and the pair ends at the last curly close before the next low-9 opener
         if (index(line, LO) > 0) {
             gsub(LQ, "\003", line); gsub(RQ, "\005", line); gsub(LO, "\004", line)
-            # Round 7 (re-inspection item N5): a body runs to the LAST closer before the next low-9
+            # A body runs to the LAST closer before the next low-9
             # opener, so English quotes nested inside („a “b” c“) stay inside the pair.
             line = pairpass(line, 1, "\004", "\004[^\004]*[\003\005]", "[\003\005][^\003\005]*$")
             gsub("\004", LO, line); gsub("\003", LQ, line); gsub("\005", RQ, line)
@@ -1876,7 +1869,7 @@ kdc_norm_hostname() {
 # text ("kodachi" is the default hostname AND the product name). The current
 # name is tagged CURRENT, the rest are numbered. Output entries are
 # token:mode:name, longest name first (see the awk stage for W and C).
-# v1.8 (inspector N6): each list source runs under its own timeout, and a
+# v1.8: each list source runs under its own timeout, and a
 # source that hit it is recorded here so redaction-sweep.txt can say which
 # names may be missing from the list. It lives in TEMP_DIR, never in the zip.
 KDC_LIST_TIMEOUTS="${TEMP_DIR}/.list-timeouts"
@@ -1943,7 +1936,7 @@ kdc_build_hostname_list() {
             # The machine's own current name is the identifier the bundle most
             # needs to lose, and as context-only it survived wherever no
             # hostname keyword preceded it: uname -a, hostname.txt, the iostat
-            # header, collection-info (measured on a VM named Serenity, 12 hits).
+            # header, collection-info.
             # A current name of 5+ characters is replaced anywhere.
             if [[ "$n" == "$cur" ]] && [[ ${#n} -ge 5 ]]; then
                 mode="W"
@@ -2009,7 +2002,7 @@ kdc_build_user_list() {
 KDC_REDACT_USERS=$(kdc_build_user_list)
 export KDC_REDACT_USERS
 
-# B1 (round 11, 2026-10-03): disk serial numbers and device identifiers. A
+# Disk serial numbers and device identifiers. A
 # real user bundle carried the NVMe serial in 7 files: the smartd "S/N:" line
 # (journal, syslog), efibootmgr, systemd /dev/disk/by-id unit names (system
 # and user unit lists, the systemd-analyze plot) and HEX-encoded inside the
@@ -2075,7 +2068,7 @@ kdc_build_serial_list() {
 KDC_REDACT_SERIALS=$(kdc_build_serial_list)
 export KDC_REDACT_SERIALS
 
-# v1.8 (inspector N1): the full name of each human account (GECOS field 5,
+# v1.8: the full name of each human account (GECOS field 5,
 # up to the first comma). The installer log and debconf questions.dat carried
 # it verbatim. Entries are token:mode:name with space, colon and percent
 # percent-encoded, because a full name usually contains a space. Mode C (only
@@ -2114,7 +2107,7 @@ kdc_build_fullname_list() {
 KDC_REDACT_FULLNAMES=$(kdc_build_fullname_list)
 export KDC_REDACT_FULLNAMES
 
-# v1.12 round 3 (step-0 inspector item 1): the network NAMES themselves. Every quote rule is a guess
+# v1.12: the network NAMES themselves. Every quote rule is a guess
 # about wording, and nm-applet alone quotes the name in at least seven styles across its 37 catalogs
 # (German and Slovenian with guillemets pointing inwards, Swedish with two closing quotes, Dutch with
 # single curly quotes, Chinese with corner brackets, and plain ASCII quotes in pt, id, be, gd, kk, is
@@ -2123,12 +2116,12 @@ export KDC_REDACT_FULLNAMES
 # network files) and replaced wherever they occur, on word boundaries, like the hostnames above.
 # Names shorter than 4 characters, interface names and NetworkManager's generic "Wired connection N"
 # are not listed: they identify no one and appear in every diagnostic line.
-# Round 4 (step-0 inspector items 4, 5, 6, 8): the core reads "<source><TAB><name>" lines on stdin,
+# The core reads "<source><TAB><name>" lines on stdin,
 # K = NetworkManager keyfile value (GKeyFile escapes \s \t \n \\ \;), N = nmcli -t name (escapes \:
 # and \\), R = a raw name, or an iwd file name, where "=<hex>" is the hex of the name. It skips the
 # live interface names, interface-SHAPED names, names under 4 characters and NetworkManager's
 # generic "Wired connection N". Tab is encoded as %09.
-# Round 5 (step-0 re-inspection items 1, 3, 8):
+# Name handling:
 #  - an ordinary word is no longer dropped (dropping it left the name in the bundle). A name that is
 #    all lowercase letters and a lowercase word of the built-in list or /usr/share/dict/words
 #    ("home", "default") is listed in CONTEXT mode (C), replaced only where the text marks it as a
@@ -2222,11 +2215,11 @@ export -f redact_secrets
 # which is the normal state of every oneshot that already finished and every
 # unit whose Condition*= skipped it. safe_exec recorded that as
 # "[EXIT CODE: 3] Command failed", so TRIAGE listed six healthy Kodachi units
-# as failed probes (NA-Central-Hub bundle), and `status X || echo 'not found'`
+# as failed probes, and `status X || echo 'not found'`
 # printed BOTH the status and "not found" for an inactive unit. Exit 3 now
 # returns 0 and appends the properties that say WHY the unit is inactive.
 # Every other status (4 = no such unit) is passed through unchanged.
-# B8 (round 11): a text file (empty counts as text); grep -I treats a file
+# A text file (empty counts as text); grep -I treats a file
 # with NUL bytes as binary and does not match it.
 kdc_is_text_file() {
     [[ -f "$1" ]] || return 1
@@ -2238,7 +2231,7 @@ kdc_unit_status() {
     local rc out
     out=$(systemctl status "$@" --no-pager -l 2>&1)
     rc=$?
-    # B8 (round 11): a pattern that matches no LOADED unit (wg-quick@*, awg-quick@*
+    # A pattern that matches no LOADED unit (wg-quick@*, awg-quick@*
     # when the tunnel is not a unit) prints nothing and exits 0, so the bundle
     # said "Command produced no output" and the || fallback never fired. Say so,
     # and list the unit files that match, which is what triage needs.
@@ -2258,11 +2251,80 @@ kdc_unit_status() {
 }
 export -f kdc_unit_status kdc_is_text_file
 
+# v1.13: the first microphone check on a fresh install said DEGRADED ("policy evidence and
+# available readbacks disagree") and the bundle had no ALSA side, so the capture switch that disagreed with the
+# PipeWire sources could not be read. Each card's capture-capable controls with their switch state only: the card
+# line keeps its index and ALSA id, control names are fixed ALSA vocabulary.
+kdc_alsa_capture_switches() {
+    local c id
+    [ -r /proc/asound/cards ] || { echo "no /proc/asound/cards"; return 0; }
+    command -v amixer >/dev/null 2>&1 || { echo "amixer not installed"; return 0; }
+    for c in $(awk '$1 ~ /^[0-9]+$/ {print $1}' /proc/asound/cards); do
+        id=$(sed -n "s/^ *$c \[\([^]]*\)\].*/\1/p" /proc/asound/cards | tr -d ' ')
+        echo "card $c $id"
+        amixer -c "$c" scontents 2>&1 | awk '/^Simple mixer control/{n=substr($0, index($0, "control ") + 8)}
+            /Capabilities:/{cap=($0 ~ /cswitch|cvolume/)}
+            cap && /Capture/ && /\[(on|off)\]/{sub(/^ +/, ""); print "  " n " | " $0}'
+    done
+}
+export -f kdc_alsa_capture_switches
+
+# v1.16: whether each earlier boot ENDED CLEANLY. A boot whose journal holds no shutdown sequence ended in a power
+# loss, a forced power-off, a freeze or a crash, and its last seconds are usually missing from every log. A user's
+# report ("the touchpad stopped, I had to restart") turned on exactly that question, and it could only be read by
+# hand from the syslog's NUL tail. One line per boot, newest first, the current boot and at most 6 earlier ones.
+kdc_boot_endings() {
+    local idx tail late mass last shown=0
+    command -v journalctl >/dev/null 2>&1 || { echo "journalctl not available"; return 0; }
+    journalctl --list-boots --no-pager 2>/dev/null | awk '$1 ~ /^-?[0-9]+$/ { print $1 }' | sort -n -r | while read -r idx; do
+        if [ "$idx" = "0" ]; then
+            echo "boot 0: the current boot (running while this bundle was collected)"
+            continue
+        fi
+        shown=$((shown + 1))
+        [ "$shown" -gt 6 ] && break
+        # Two signs of a shutdown in the boot's last 400 lines. LATE markers (Journal stopped, the final targets) often
+        # never reach a log, so the MASS STOP counts too: 20 or more units stopped by PID 1 itself. A logout or a
+        # greeter session ending stops only 2 to 4 units through PID 1 (the rest are the user manager's own lines), so
+        # neither reads clean. Calibrated 2026-11-23 on real boots: a clean shutdown had 81 PID-1 stops in its tail;
+        # tails of boots known to have ended abruptly had 6, 0, 0 and 0; a whole running boot with two AutoShield
+        # runs had 9.
+        tail=$(journalctl -b "$idx" --no-pager -o short-iso -n 400 2>/dev/null)
+        late=$(printf '%s\n' "$tail" | grep -c -E 'Journal stopped|Reached target .*(Power-Off|Final Step|System Shutdown|System Halt)|System is (powering down|rebooting|halting)')
+        mass=$(printf '%s\n' "$tail" | grep -c -E 'systemd\[1\]: (Stopping|Stopped) ')
+        last=$(printf '%s\n' "$tail" | tail -1 | cut -c1-25)
+        if [ "${late:-0}" -gt 0 ] || [ "${mass:-0}" -ge 20 ]; then
+            echo "boot $idx: ended cleanly (shutdown markers ${late:-0}, units stopped by PID 1 ${mass:-0}; last entry ${last:-unknown})"
+        else
+            echo "boot $idx: ENDED ABRUPTLY (no shutdown sequence: shutdown markers 0, units stopped by PID 1 ${mass:-0}; last entry ${last:-unknown}): a power loss, a forced power-off, a freeze or a crash; its last seconds may be missing from every log"
+        fi
+    done
+}
+export -f kdc_boot_endings
+
+# v1.16: what holds the shared-memory tmpfs. A user's bundle showed /dev/shm at 2.0 GB five minutes after a boot, with
+# nothing to say whose files they were (a RAM-wipe fill left behind by a killed child, Pi-hole FTL objects, a browser).
+# Sizes and names only. The name prefix is the name up to its first digit, so FTL-<pid> objects group together; a dot
+# name keeps its prefix up to its second dot, so every .coldboot_defense.<random> fill groups as one line.
+kdc_dev_shm_summary() {
+    [ -d /dev/shm ] || { echo "no /dev/shm"; return 0; }
+    df -h /dev/shm 2>&1 | tail -1
+    echo "files: $(find /dev/shm -mindepth 1 -maxdepth 1 2>/dev/null | wc -l)"
+    echo "-- by name prefix (up to the first digit, or to the second dot of a dot name): size, count, prefix"
+    find /dev/shm -mindepth 1 -maxdepth 1 -type f -printf '%s %f\n' 2>/dev/null \
+        | awk '{ p = $2; if (match(p, /^\.[^.]+\./)) p = substr(p, 1, RLENGTH); else sub(/[0-9].*$/, "", p)
+                 if (p == "") p = "(starts with a digit)"; s[p] += $1; n[p]++ }
+               END { for (k in s) printf "%10.1f MB %6d  %s\n", s[k] / 1048576, n[k], k }' | sort -rn | head -30
+    echo "-- largest 25: bytes, modified, name"
+    find /dev/shm -mindepth 1 -maxdepth 1 -type f -printf '%s %TY-%Tm-%TdT%TH:%TM %f\n' 2>/dev/null | sort -rn | head -25
+}
+export -f kdc_dev_shm_summary
+
 # v1.7: every FILE that goes through the redactor goes through this instead.
 # safe_exec bounds the producer with `timeout`, but the redaction of its
 # output and every copied file was unbounded, so a single multi-megabyte
 # single-line record could still stall the run with no [TIMEOUT] row, and the
-# INT trap then deleted the staging tree (inspector, 2026-09-06). On expiry
+# INT trap then deleted the staging tree. On expiry
 # the destination holds whatever was redacted so far plus a visible marker:
 # nothing unredacted is ever written, and the timing log names the file.
 redact_bounded() {
@@ -2270,7 +2332,7 @@ redact_bounded() {
     # `set -o pipefail` inside the child: without it the pipeline's status is
     # the last awk's, so a failure of the awk or sed stage before it was
     # invisible and the sweep below would then have shipped a truncated file
-    # believing it was complete (inspector).
+    # believing it was complete.
     timeout -k 10 "${KDC_REDACT_TIMEOUT:-300}" bash -c 'set -o pipefail; redact_secrets'
     rc=$?
     if [[ $rc -eq 124 ]] || [[ $rc -eq 137 ]]; then
@@ -2280,7 +2342,7 @@ redact_bounded() {
         #     redact_bounded < src > dest || echo "Failed to copy..." > dest.error
         # so a non-zero here wrote a `.error` sibling claiming the copy failed
         # NEXT TO a file that is present, correctly redacted and merely
-        # truncated at a visible marker (inspector measured 2,560,068 good
+        # truncated at a visible marker (one case: 2,560,068 good
         # bytes beside a "Failed to copy" note). The marker in the file and
         # the row in command-timing.txt are the report; a false error is not.
         return 0
@@ -2323,7 +2385,7 @@ safe_copy_redacted() {
     _t1=$(date +%s.%N)
     # v1.7: file copies are timed like commands, so a slow redaction on one
     # large single-line file shows up by name in command-timing-slowest.txt.
-    [[ -n "${CMD_TIMING_LOG:-}" ]] && printf '%8.2fs rc=%-3s [copy %s bytes] %s\n' "$(awk -v a="$_t0" -v b="$_t1" 'BEGIN{print b-a}')" "0" "$fsz" "$src" >> "$CMD_TIMING_LOG" 2>/dev/null
+    [[ -n "${CMD_TIMING_LOG:-}" ]] && printf '%s rc=%-3s [copy %s bytes] %s\n' "$(LC_ALL=C awk -v a="$_t0" -v b="$_t1" 'BEGIN{printf "%8.2fs", b-a}')" "0" "$fsz" "$src" >> "$CMD_TIMING_LOG" 2>/dev/null
     should_mark "$dest" "$_pd" && mark_redacted "$dest"
 }
 
@@ -2331,7 +2393,7 @@ safe_copy_redacted() {
 # that systemctl --user, journalctl --user, xfconf-query, xrandr, dconf, etc.
 # all reach the right session bus and runtime directory. We do not assume the
 # user is root, if collector is run as the user already, fall back to plain
-# eval. audit 2026-05-07 (login-stall investigation): without this helper,
+# eval. Without this helper,
 # user-systemd state and ~/.xsession-errors were never captured, so xfce4
 # session hangs were undiagnosable.
 REAL_UID=$(id -u "${REAL_USER}" 2>/dev/null || echo "")
@@ -2533,20 +2595,20 @@ show_banner() {
     echo "deps-checker verdicts, apt channel state, Kodachi /etc and per-user"
     echo "state, and the exact command that produced every file."
     echo ""
-    echo "v1.6 (audit 2026-08-19): redaction hardened AND made non-destructive."
+    echo "v1.6 (2026-08-19): redaction hardened AND made non-destructive."
     echo "Now redacted: passphrases containing spaces, Authorization/Cookie"
     echo "headers, WiFi SSIDs, Tor HashedControlPassword, dash-form MACs."
     echo "No longer destroyed: version strings, dpkg rows, /etc/passwd lines,"
     echo "log timestamps, loopback/link-local/ULA IPv6. Large command output"
     echo "streams to disk and is redacted once instead of two or three times."
     echo ""
-    echo "v1.5 (audit 2026-05-08): autostart Phase= summary table, dbus alias"
+    echo "v1.5 (2026-05-08): autostart Phase= summary table, dbus alias"
     echo "state, masked-services list, install-method detect (Calamares vs"
     echo "debian-installer), live xfce4-session pid strace/wchan, /etc/X11/"
     echo "Xsession + /usr/bin/startxfce4 + /etc/xdg/xfce4/xinitrc capture,"
     echo "pcscd state, pkcs11-register inspect, opensc autostart triage."
     echo ""
-    echo "v1.4 (audit 2026-05-07): user-systemd, ~/.xsession-errors, xfconf,"
+    echo "v1.4 (2026-05-07): user-systemd, ~/.xsession-errors, xfconf,"
     echo "autostart, Calamares, kodachi-* logs, prev-boot journals, ordering"
     echo "cycles, cgroup hierarchy."
     echo ""
@@ -2835,7 +2897,7 @@ echo "----------------------------------------------"
 NUKE_STATUS="NOT DETECTED"
 
 # Check if cryptsetup-nuke-password package is installed.
-# audit 2026-05-10: dpkg -l | grep proved unreliable, observed bundle had
+# dpkg -l | grep proved unreliable, one bundle had
 # "ii cryptsetup-nuke-password 8" in dpkg-list.txt yet the collector
 # reported NOT INSTALLED. Likely cause: dpkg-query column wrap on narrow
 # COLUMNS env in the collector context, where the package name was split
@@ -2888,7 +2950,7 @@ if command -v cryptsetup &>/dev/null && [[ "$LUKS_ACTIVE" == "YES" ]]; then
             echo "    LUKS version: ${_ver:-unknown}"
             echo "    Active key slots: $ACTIVE_SLOTS"
             echo "$DUMP" | grep -E "(Key Slot|ENABLED|DISABLED|^[[:space:]]+[0-9]+: luks2)" | head -16 | sed 's/^/    /'
-            # v1.8 (inspector N4): no inference from the slot count. A second
+            # v1.8: no inference from the slot count. A second
             # slot is just as often a recovery passphrase or a keyfile, and a
             # guess about a nuke password does not belong in a shared bundle.
         fi
@@ -3057,9 +3119,9 @@ else
 fi
 echo ""
 
-# System logging state. v1.11 (bundle 70730c, 2026-10-15): that user had run Kodachi's
+# System logging state. v1.11: one user had run Kodachi's
 # "Disable system logs" 41 minutes before collecting, so the journal and syslog in the bundle
-# simply stop at that moment. Without this block a reviewer reads the silence as "nothing
+# simply stop at that moment. Without this block a reader takes the silence as "nothing
 # happened". Kodachi's disable masks systemd-journald and writes the 90-kodachi-logs-disabled
 # drop-ins; the manager drop-in's mtime is when it was switched off.
 echo "System Logging:"
@@ -3067,7 +3129,7 @@ JOURNALD_LOAD=$(systemctl show -p LoadState --value systemd-journald.service 2>/
 echo "  systemd-journald: load=${JOURNALD_LOAD:-unknown} active=$(kdc_unit_state is-active systemd-journald.service)"
 echo "  rsyslog: active=$(kdc_unit_state is-active rsyslog.service) syslog.socket=$(kdc_unit_state is-active syslog.socket)"
 echo "  manager LogTarget: $(systemctl show -p LogTarget --value 2>/dev/null || echo unknown)"
-# v1.12 (bundle 05cd0a): the drop-in alone missed a journald masked by an older health-control.
+# v1.12: the drop-in alone missed a journald masked by an older health-control.
 echo "  System logs: $(kdc_logs_state)"
 echo ""
 
@@ -3092,7 +3154,7 @@ echo "  Nuke Status:        ${NUKE_STATUS}"
 echo "  Root Filesystem:    ${ROOT_FS} (${ROOT_SOURCE})"
 echo "  Boot Mode:          $(if [[ -d /sys/firmware/efi ]]; then echo 'UEFI'; else echo 'Legacy BIOS'; fi)"
 # tor@default.service is the real daemon; tor.service is the /bin/true master.
-# v1.11 (bundle 70730c): torrify STOPS tor@default on purpose and routes through the Kodachi
+# v1.11: torrify STOPS tor@default on purpose and routes through the Kodachi
 # Tor pool, plain tor processes reading /etc/tor/kodachi_tor_data/kodachi_tor_inst_N/torrc. That
 # bundle's box said "Tor Running: inactive" while nine pool instances were up. Both are shown.
 TOR_POOL_UP=$(pgrep -fc 'kodachi_tor_data/kodachi_tor_inst_' 2>/dev/null || true)
@@ -3212,7 +3274,7 @@ safe_exec "$COLLECTION_DIR/01-system-boot/systemd-analyze-blame.txt" "systemd-an
 safe_exec "$COLLECTION_DIR/01-system-boot/systemd-analyze-critical.txt" "systemd-analyze critical-chain"
 safe_exec "$COLLECTION_DIR/01-system-boot/kernel-taint.txt" "cat /proc/sys/kernel/tainted"
 
-# audit 2026-05-07: extra system-side data that helps when symptoms only
+# Extra system-side data that helps when symptoms only
 # manifest "this morning" / "after a few reboots". Without these we can't
 # correlate the slow boot to anything that changed across boots.
 safe_exec "$COLLECTION_DIR/01-system-boot/journalctl-prev-boot.txt" \
@@ -3221,11 +3283,12 @@ safe_exec "$COLLECTION_DIR/01-system-boot/journalctl-prev-boot-errors.txt" \
     "journalctl -b -1 -p err --no-pager || echo '(no previous boot in the journal: the journal is not persistent, or System Logs are off)'"
 safe_exec "$COLLECTION_DIR/01-system-boot/journalctl-list-boots.txt" \
     "journalctl --list-boots --no-pager"
+safe_exec "$COLLECTION_DIR/01-system-boot/boot-endings.txt" "kdc_boot_endings"
 safe_exec "$COLLECTION_DIR/01-system-boot/systemd-analyze-plot.svg" \
     "systemd-analyze plot"
 safe_exec "$COLLECTION_DIR/01-system-boot/systemd-cgls.txt" \
     "systemd-cgls --no-pager"
-# B8 (round 11): the old filter anchored "Unit" at column 0, but the dump
+# The old filter anchored "Unit" at column 0, but the dump
 # prints every unit header as "-> Unit NAME:", so the file was always empty.
 # systemd 253 and later dump only the named units; older ones fall back to
 # the unit header lines of the full dump.
@@ -3237,7 +3300,7 @@ safe_exec "$COLLECTION_DIR/01-system-boot/systemd-analyze-units-multi-user.txt" 
     "systemd-analyze critical-chain multi-user.target"
 
 # Cycle-detection helper, surfaces any "Found ordering cycle" lines from
-# THIS boot together with the units involved so reviewers don't have to
+# THIS boot together with the units involved so readers don't have to
 # grep journalctl-full.txt by hand.
 safe_exec "$COLLECTION_DIR/01-system-boot/ordering-cycles.txt" \
     "journalctl -b --no-pager | grep -E 'ordering cycle|deleted to break|Found dependency on' || echo 'No ordering cycles detected this boot.'"
@@ -3246,8 +3309,8 @@ safe_exec "$COLLECTION_DIR/01-system-boot/ordering-cycles.txt" \
 safe_copy "/var/log/syslog" "$COLLECTION_DIR/01-system-boot"
 safe_copy "/var/log/kern.log" "$COLLECTION_DIR/01-system-boot"
 safe_copy "/var/log/boot.log" "$COLLECTION_DIR/01-system-boot"
-# auth.log. audit 2026-08-19: this was the LARGEST file in a real bundle
-# (32.5 MB on the measurement VM) and the only large capture that bypassed
+# auth.log. This was the LARGEST file in a real bundle
+# (32.5 MB on one machine) and the only large capture that bypassed
 # redact_secrets completely. A four-key sed ran in its place, matching only
 # password=/credential=/secret=/token= in the `key=value` form, so an
 # `Authorization:` header, a `passphrase: <value>` echo, an SSID or a public
@@ -3328,7 +3391,7 @@ fi
 
 # S.M.A.R.T disk health
 if command -v smartctl &> /dev/null; then
-    # B8 (round 11): probe the disks that exist, not a fixed /dev/sda first.
+    # Probe the disks that exist, not a fixed /dev/sda first.
     safe_exec "$COLLECTION_DIR/02-hardware-drivers/smart-health.txt" "_kd=\$(lsblk -dno NAME,TYPE 2>/dev/null | awk '\$2==\"disk\" && \$1 !~ /^(loop|zram|ram|sr)/ {print \$1}'); [ -n \"\$_kd\" ] || echo 'No disk found by lsblk'; for _d in \$_kd; do echo \"=== /dev/\$_d\"; smartctl -H /dev/\$_d 2>&1 | grep -vE '^(smartctl |Copyright|$)'; done"
 fi
 
@@ -3363,7 +3426,7 @@ safe_exec "$COLLECTION_DIR/03-network/nftables.txt" "nft list ruleset"
 # all traffic redirected to ports with no listener. `health-control
 # recover-internet` clears the LIVE ruleset and never rewrites this file, so the
 # black hole returns on the next boot and a live-only capture cannot see why.
-# Field case 2026-08-19 (dedicated-server user, release binaries): diagnosed from
+# A user case on a dedicated server had to be diagnosed from
 # source because the bundle carried no copy of this file.
 safe_copy "/etc/nftables.conf" "$COLLECTION_DIR/03-network"
 safe_copy "/etc/nftables.conf.kodachi-baseline" "$COLLECTION_DIR/03-network"
@@ -3405,7 +3468,7 @@ safe_exec "$COLLECTION_DIR/03-network/nm-dispatcher-scripts.txt" "ls -la /etc/Ne
 # NetworkManager
 if command -v nmcli &> /dev/null; then
     safe_exec "$COLLECTION_DIR/03-network/nmcli-general.txt" "nmcli general status"
-    # v1.10 (bundle 70730c): the NAME column of a Wi-Fi profile is the SSID and no
+    # v1.10: the NAME column of a Wi-Fi profile is the SSID and no
     # line-based rule can tell it from any other name in a table, so the table is
     # collected without it. UUID, TYPE, DEVICE and ACTIVE still tie each profile to
     # the journal lines, whose own names are redacted.
@@ -3420,7 +3483,7 @@ if [[ -d "/etc/NetworkManager" ]]; then
     find /etc/NetworkManager -type f 2>/dev/null | while read -r nm_file; do
         dest_file="$COLLECTION_DIR/03-network/NetworkManager-config/${nm_file#/etc/NetworkManager/}"
         if echo "$nm_file" | grep -qE "(system-connections|secrets)"; then
-            # v1.7 (inspector, 2026-09-06): an NM profile is NAMED after the
+            # v1.7: an NM profile is NAMED after the
             # network, so copying it under its own name published the SSID as
             # a path and as a zip entry name, where no line-based redactor can
             # ever reach it. The SSID rule at the top of redact_secrets exists
@@ -3436,7 +3499,7 @@ if [[ -d "/etc/NetworkManager" ]]; then
             # NM-specific narrow pass THEN the general redactor, which also
             # covers WireGuard-in-NM private-key=/preshared-key=, inline PEM
             # and credential URIs the narrow sed missed.
-            # v1.10 (bundle 70730c): id= is the profile name, which NetworkManager sets to
+            # v1.10: id= is the profile name, which NetworkManager sets to
             # the SSID for a Wi-Fi network; the comment above said it was redacted and the
             # bundle shipped id=<home network> in clear.
             sed -E 's/^(id=).*/\1[REDACTED-SSID]/; s/(psk=).*/\1[REDACTED]/g; s/(password=).*/\1[REDACTED]/g; s/(secret=).*/\1[REDACTED]/g; s/(wep-key[0-9]*=).*/\1[REDACTED]/g; s/(leap-password=).*/\1[REDACTED]/g; s/(pin=).*/\1[REDACTED]/g; s/(private-key-password=).*/\1[REDACTED]/g' \
@@ -3499,9 +3562,9 @@ if [[ -f "/etc/tor/torrc" ]]; then
 fi
 
 # ---------------------------------------------------------------------------
-# tor-switch INSTANCE POOL (added 2026-08-16 after user "mattrim"'s bundle)
+# tor-switch INSTANCE POOL (added after a user bundle)
 #
-# The bundle above could not answer "why did the pool exit 1". Everything the
+# A bundle could not answer "why did the pool exit 1". Everything the
 # collector gathered described tor@default and /etc/tor/torrc, while the six
 # failing instances live under /etc/tor/kodachi_tor_data/<tag>/ and log through
 # a path nothing here captured. The tor-switch log that DOES name the reason
@@ -3541,6 +3604,24 @@ if [[ -d /etc/tor/kodachi_tor_data ]]; then
         # Directory listing only: never copy keys/ or the control auth cookie.
         ls -la "$_inst_dir" \
             > "$COLLECTION_DIR/04-tor/instances/${_inst_tag}.listing.txt" 2>&1 || true
+        # v1.14: tor-switch now gives every pool
+        # instance `Log notice file <DataDirectory>/notices.log` (rotated once
+        # to notices.log.1), because two instances exited two seconds after
+        # starting and left no reason anywhere. The last 200 lines of each,
+        # relay fingerprints, Ed25519 relay ids, guard and bridge nicknames
+        # removed (a long-lived guard choice links one user's sessions, and a
+        # bridge's nickname or id names the user's bridge), then the shared redactor for
+        # addresses and secrets like every other file in 04-tor. Tor's own
+        # SafeLogging 1 already scrubs client addresses in these lines.
+        for _log in notices.log notices.log.1; do
+            [[ -f "$_inst_dir/$_log" ]] || continue
+            tail -n 200 "$_inst_dir/$_log" 2>/dev/null \
+                | LC_ALL=C sed -E 's/[$]?[0-9A-Fa-f]{40}([~=][A-Za-z0-9]{1,19})?/[REDACTED-RELAY-FP]/g; s/(ID=)?[A-Za-z0-9+\/]{43,}=*/[REDACTED-RELAY-ID]/g; s/(Guard )[A-Za-z0-9]{1,19}( [(])/\1[REDACTED-RELAY]\2/g; s/((bridge descriptor|Bridge) )'"'"'[^'"'"']{1,19}'"'"'/\1'"'"'[REDACTED-BRIDGE]'"'"'/g' \
+                | redact_bounded \
+                > "$COLLECTION_DIR/04-tor/instances/${_inst_tag}.${_log}.tail.txt" 2>/dev/null \
+                || echo "Failed to copy $_inst_dir/$_log" \
+                    > "$COLLECTION_DIR/04-tor/instances/${_inst_tag}.${_log}.tail.txt.error"
+        done
     done
 
     # Which instance ports are actually bound right now. "Configured but no
@@ -3620,8 +3701,8 @@ KODACHI_HOOKS_DIRS=(
 
 # v1.7: the three patterns above overlap ("/opt/kodachi/dashboard/hooks" is
 # also matched by "/opt/*/dashboard/hooks"), and this loop had no memory, so
-# every hook log and result file was copied and redacted TWICE. Measured
-# 2026-09-06: 496 duplicate copies, 26.6s of redaction plus the per-file
+# every hook log and result file was copied and redacted TWICE:
+# 496 duplicate copies, 26.6s of redaction plus the per-file
 # overhead, for bytes already in the bundle. Each real directory is now
 # visited once.
 declare -A _seen_hooks_dir=()
@@ -3656,7 +3737,7 @@ for hooks_pattern in "${KODACHI_HOOKS_DIRS[@]}"; do
                             continue
                             ;;
                     esac
-                    # v1.10 (bundle 70730c): the detached signature files (60 in that bundle)
+                    # v1.10: the detached signature files (60 in one bundle)
                     # are collected as a listing with sizes and hashes below, which is what a
                     # diagnosis compares; the files themselves add nothing.
                     case "$rfile" in
@@ -3759,15 +3840,15 @@ for hooks_pattern in "/opt/kodachi/dashboard/hooks" "${REAL_HOME}/dashboard/hook
             mkdir -p "$COLLECTION_DIR/06-kodachi/hooks-config"
             # Copy config files but skip signkeys and any credential files.
             #
-            # languages/ is excluded for a MEASURED reason, not tidiness. Audit
-            # 2026-09-06 on the live ISO <lab-host> build 8: `--all` sat at step
+            # languages/ is excluded for a real reason, not tidiness. On
+            # the <lab-host> live ISO `--all` sat at step
             # [7/16] for over 15 minutes, and the stuck process was this
             # bundle's own IPv6/IPv4 redaction awk, at 97.7% CPU with 15m19s of
             # CPU time consumed, writing 06-kodachi/hooks-config/languages/en.json.
             #
             # Cause: that redactor walks each RECORD with
             #   while (match(rest, ...)) { ...; rest = substr(rest, RSTART+RLENGTH) }
-            # which is O(n^2) in the record length. Measured on this loop shape:
+            # which is O(n^2) in the record length. On this loop shape:
             # 6.6 KB 0.028s, 26 KB 0.183s, 53 KB 0.642s, 106 KB 2.719s, i.e.
             # doubling the input quadruples the time.
             #
@@ -3780,7 +3861,7 @@ for hooks_pattern in "/opt/kodachi/dashboard/hooks" "${REAL_HOME}/dashboard/hook
             # shipped product data, byte-identical on every install, carry no
             # user state, and are 16 MB of the config tree's 17 MB.
             #
-            # v1.7 (2026-09-06) made the redactor linear (LC_ALL=C, chunking,
+            # v1.7 made the redactor linear (LC_ALL=C, chunking,
             # a bounded lookback), so the catalogs would no longer hang it;
             # they stay excluded because they carry no state and cost 16 MB.
             #
@@ -3788,7 +3869,7 @@ for hooks_pattern in "/opt/kodachi/dashboard/hooks" "${REAL_HOME}/dashboard/hook
             # for the same reason plus a second one. They are SHIPPED public
             # catalogs, byte-identical on every install, and they are almost
             # entirely country/city fields: the geolocation rules therefore
-            # rewrote 285 of their lines (inspector measured 262 + 23) while
+            # rewrote 285 of their lines (262 + 23) while
             # protecting nothing, because none of it is the user's location.
             # What the machine actually SELECTED is in dns-switch status,
             # dns-mode.json and the routing-switch state, all still collected.
@@ -3856,7 +3937,7 @@ for hooks_pattern in "/opt/kodachi/dashboard/hooks" "${REAL_HOME}/dashboard/hook
             # cache/ip-fetch/ips/<ip>.json is one geolocation record per
             # address the machine has had (city, coordinates, ISP); it is
             # exactly what the results loop already excludes as ip_history.
-            # v1.10 (bundle 70730c): flags/ holds the 200 country flag PNGs the panels
+            # v1.10: flags/ holds the 200 country flag PNGs the panels
             # draw, which used up this loop's whole 200-file cap and carry no diagnostic
             # value; images are skipped so the cap goes to state files.
             find "$hooks_dir/$sdir" -type f -size -2M -not -path '*/ip-fetch/ips/*' -not -name '*ip_history*' \
@@ -3881,7 +3962,7 @@ done
 
 # Health-control diagnostics (read-only commands, safe to run)
 # v1.8: each probe used to end in `|| echo 'X unavailable'`, so a binary that
-# is present and exited non-zero (dns-switch status exit 1 on NA-Central-Hub)
+# is present and exited non-zero (dns-switch status exit 1 in one user bundle)
 # was recorded as exit 0 plus a false "unavailable". The probe now keeps its
 # real exit code, which safe_exec writes as [EXIT CODE: n] and TRIAGE lists.
 if command -v health-control &> /dev/null; then
@@ -3889,6 +3970,8 @@ if command -v health-control &> /dev/null; then
     safe_exec "$COLLECTION_DIR/06-kodachi/health-control-net-check.txt" "health-control net-check --json 2>/dev/null"
     safe_exec "$COLLECTION_DIR/06-kodachi/health-control-ipv6-status.txt" "health-control ipv6-status --json 2>/dev/null"
     safe_exec "$COLLECTION_DIR/06-kodachi/health-control-swap-status.txt" "health-control swap-status --json 2>/dev/null"
+    # v1.13: what the microphone check says, beside alsa-capture-switches.txt and audio-sources.txt (read-only)
+    safe_exec "$COLLECTION_DIR/06-kodachi/health-control-microphone-check.txt" "health-control offline-microphone --action check --json 2>/dev/null"
 fi
 
 # DNS-switch status
@@ -3904,10 +3987,10 @@ fi
 # Kodachi SOC host-security telemetry snapshot (read-only collector)
 if command -v kodachi-soc &> /dev/null; then
     safe_exec "$COLLECTION_DIR/06-kodachi/kodachi-soc-snapshot.json" "kodachi-soc snapshot --json 2>/dev/null"
-    # Round 11i (2026-10-04): WHY the SOC watcher is "NOT AVAILABLE HERE". A user's laptop
+    # WHY the SOC watcher is "NOT AVAILABLE HERE". A user's laptop
     # went from qualified to target_unqualified overnight and the bundle could not say what
     # changed. The first file is the signed decision exactly as the dashboard copy tells users
-    # to run it (and the shape an operator turns into a registry row); the second is the
+    # to run it (and the shape of a qualification registry row); the second is the
     # read-only explanation: the nearest signed row and every differing field with both
     # values, plus the host's masked boot command line. The binary itself never prints the raw
     # command line or its per-install hash; the redaction pass still runs over both files.
@@ -3984,7 +4067,7 @@ if [[ -n "$KDC_HOOKS" ]]; then
             | sed -E 's/^.*_v//; s/\.sig(\.info)?$//' | sort | uniq -c \
             || echo "  (no signatures directory)"
     } > "$COLLECTION_DIR/06-kodachi/binary-inventory.txt" 2>&1
-    printf '%8.2fs rc=0   [phase] binary-inventory (md5 + --version of every hook binary)\n' "$(awk -v a="$_ph0" -v b="$(date +%s.%N)" 'BEGIN{print b-a}')" >> "$CMD_TIMING_LOG" 2>/dev/null
+    printf '%s rc=0   [phase] binary-inventory (md5 + --version of every hook binary)\n' "$(LC_ALL=C awk -v a="$_ph0" -v b="$(date +%s.%N)" 'BEGIN{printf "%8.2fs", b-a}')" >> "$CMD_TIMING_LOG" 2>/dev/null
 
     # Ownership and permissions of the hooks tree, two levels deep. A root-owned
     # cache or results file written by a sudo run is a recurring bug class here
@@ -4021,7 +4104,7 @@ fi
 _oa=$(kbin online-auth)
 if [[ -n "$_oa" ]]; then
     KDC_CMD_TIMEOUT=60 safe_exec "$COLLECTION_DIR/06-kodachi/online-auth-check-login.txt" "'$_oa' check-login --json"
-    # license-status is NOT copied whole: measured 2026-09-06, its JSON carries
+    # license-status is NOT copied whole: its JSON carries
     # tier_claim.payload_b64 / signature, a signed entitlement claim, which is a
     # credential. Only the scalar facts support needs survive, by name.
     KDC_CMD_TIMEOUT=60 safe_exec "$COLLECTION_DIR/06-kodachi/online-auth-license-status.txt" \
@@ -4061,6 +4144,41 @@ for _ep in /etc/kodachi* /etc/default/kodachi* /etc/tmpfiles.d/kodachi* \
         safe_copy_redacted "$_ep" "$COLLECTION_DIR/06-kodachi/etc" "$_tag"
     fi
 done
+# v1.14: the files the loop above never reached. The microphone guard's
+# user unit, udev rule and helper (the -50 upgrade left an earlier release's unit on the user's
+# machine and the report could only show systemd's warning, not WHICH text was installed), and the
+# units the Kodachi packages ship under /usr/lib (conky's root reader was SIGKILLed 5 times and its
+# TimeoutStartSec was not in the report). Plain unit and rule text, nothing secret.
+for _ep in /etc/systemd/user/kodachi* /etc/udev/rules.d/*kodachi* \
+           /usr/lib/systemd/system/kodachi* /usr/lib/systemd/user/kodachi* \
+           /usr/local/libexec/kodachi/health-control-microphone-guard; do
+    [[ -f "$_ep" ]] || continue
+    _tag=$(printf '%s' "${_ep#/}" | tr '/' '_')
+    safe_copy_redacted "$_ep" "$COLLECTION_DIR/06-kodachi/etc" "$_tag"
+done
+# v1.16: every udev rule that RUNS a Kodachi program, whatever its file name. Cold-Boot Defense writes
+# 99-coldboot-defense.rules, which the *kodachi* glob above never reached, and a user's report needed exactly that
+# rule. Also the ACPI event handlers and the scripts they run, the record of which trigger started a RAM wipe
+# (written before the wipe, so it survives a wipe that ends in a power-off), and kloak's unit, whose ExecStart names
+# the one input device it grabs.
+for _ep in /etc/udev/rules.d/*.rules /etc/acpi/events/* /etc/acpi/coldboot-*.sh /var/log/kodachi/coldboot-events.log; do
+    [[ -f "$_ep" ]] || continue
+    case "$_ep" in
+        /etc/udev/rules.d/*kodachi*) continue ;;
+        /etc/udev/rules.d/*) grep -qE 'kodachi|health-control|coldboot' "$_ep" 2>/dev/null || continue ;;
+    esac
+    _tag=$(printf '%s' "${_ep#/}" | tr '/' '_')
+    safe_copy_redacted "$_ep" "$COLLECTION_DIR/06-kodachi/etc" "$_tag"
+done
+safe_exec "$COLLECTION_DIR/06-kodachi/etc/kloak.service-cat.txt" "systemctl cat kloak.service"
+safe_exec "$COLLECTION_DIR/06-kodachi/etc/kloak.service-show.txt" \
+    "systemctl show kloak.service -p ActiveState -p SubState -p ExecMainStartTimestamp -p NRestarts -p FragmentPath"
+safe_exec "$COLLECTION_DIR/06-kodachi/microphone-guard-files.txt" \
+    "sha256sum /usr/local/libexec/kodachi/health-control-microphone-guard /etc/systemd/user/kodachi-microphone-guard.service /etc/udev/rules.d/72-kodachi-microphone-capture.rules /etc/kodachi/microphone-guard-state.json 2>&1; systemctl --global is-enabled kodachi-microphone-guard.service 2>&1"
+# Which package owns the desktop files an ISO install relies on (rofi menu, Thunar custom actions,
+# launchers): a file no package owns came from the ISO overlay or the user, and the report must say which.
+safe_exec "$COLLECTION_DIR/06-kodachi/desktop-files-owners.txt" \
+    "for p in /etc/xdg/Thunar/uca.xml /etc/xdg/rofi /usr/share/rofi /usr/share/applications/kodachi* /usr/local/bin/kodachi*; do [ -e \"\$p\" ] && { dpkg -S \"\$p\" 2>&1 || echo \"\$p: no package owns it\"; }; done; ls -la '$REAL_HOME/.config/rofi' '$REAL_HOME/.config/Thunar' 2>&1"
 
 # Per-user Kodachi state: the conky watchdog and error logs, the launcher's
 # cache, the AI subsystem's logs, and the dashboard's own app-data directory
@@ -4095,7 +4213,7 @@ mkdir -p "$COLLECTION_DIR/07-installation-packages"
 # Calamares installer logs (check all known locations)
 # v1.8: /var/log/installer is the DEBIAN-INSTALLER log directory and is
 # copied once, below, into debian-installer/. Listing it here too shipped the
-# same files twice (14.8 MB on NA-Central-Hub) under a misleading calamares/.
+# same files twice (14.8 MB in one user bundle) under a misleading calamares/.
 CALAMARES_DIRS=(
     "/var/log/calamares"
     "${REAL_HOME}/.cache/calamares"
@@ -4109,7 +4227,7 @@ for calamares_dir in "${CALAMARES_DIRS[@]}"; do
         echo "Found: $calamares_dir" >> "$COLLECTION_DIR/07-installation-packages/calamares/sources.txt"
     fi
 done
-# Single-file Calamares log. B8 (round 11): Kodachi Calamares preserves its
+# Single-file Calamares log. Kodachi Calamares preserves its
 # session log as /var/log/installer/calamares-session.log (preservefiles.conf),
 # copied with debian-installer/ below; /var/log/Calamares.log is only probed
 # when it exists, so a bundle no longer carries a Calamares.log.missing marker.
@@ -4199,7 +4317,7 @@ done
 # EFI boot entries (critical for UEFI boot debugging)
 mkdir -p "$COLLECTION_DIR/07-installation-packages/efi-boot"
 if command -v efibootmgr &>/dev/null; then
-    # v1.12 (05cd0a class sweep, measured on VM .140): on a legacy-BIOS boot efibootmgr exits 2 with
+    # v1.12: on a legacy-BIOS boot efibootmgr exits 2 with
     # "EFI variables are not supported", which TRIAGE listed as a failed probe.
     safe_exec "$COLLECTION_DIR/07-installation-packages/efi-boot/efibootmgr.txt" "if [ -d /sys/firmware/efi ]; then efibootmgr -v; else echo 'legacy BIOS boot: no EFI variables to list'; fi"
 fi
@@ -4254,9 +4372,9 @@ fi # end CATEGORY 7
 
 # ============================================================================
 # CATEGORY 8: Display & Desktop Environment + User-session diagnostics
-# audit 2026-05-07: massively expanded to capture user-systemd, xsession-errors,
+# Massively expanded to capture user-systemd, xsession-errors,
 # xfconf state, autostart entries, and session timing, without these the
-# 135 s post-login stall on the CentOS-Stream-9 / GLaDOS bundles was
+# 135 s post-login stall seen in user bundles was
 # undiagnosable from the collected data alone.
 # ============================================================================
 if [[ "${CAT_ENABLED[8]}" == "1" ]]; then
@@ -4279,9 +4397,9 @@ for dm_dir in "/var/log/lightdm" "/var/log/sddm" "/var/log/gdm3"; do
 done
 
 # Basic display info
-# v1.12 (measured on VM .140): run as root, xrandr has no access to the desktop X server and the
+# v1.12: run as root, xrandr has no access to the desktop X server and the
 # file only ever said "Can't open display". It runs in the desktop user's session now.
-# Round 2 (step-0 inspector row 2): --verbose prints each monitor's EDID, whose serial descriptor
+# --verbose prints each monitor's EDID, whose serial descriptor
 # identifies the monitor; --query gives the outputs, modes and geometry without it.
 safe_exec_user "$COLLECTION_DIR/08-display-desktop/xrandr.txt" "xrandr --query"
 safe_exec "$COLLECTION_DIR/08-display-desktop/session-type.txt" "echo \${XDG_SESSION_TYPE:-not_set}"
@@ -4303,21 +4421,30 @@ safe_exec_user "$COLLECTION_DIR/08-display-desktop/user-session/systemctl-user-f
     "systemctl --user --failed --no-pager"
 safe_exec_user "$COLLECTION_DIR/08-display-desktop/user-session/systemctl-user-timers.txt" \
     "systemctl --user list-timers --all --no-pager"
-# v1.12 (bundle 05cd0a, 2026-10-19): "disable microphone" failed with "1 of 2 current non-monitor
+# v1.12: "disable microphone" failed with "1 of 2 current non-monitor
 # desktop microphone sources did not hold mute=yes" and the bundle had NO audio inventory, so what
 # that source was could not be read. The desktop session's sources with their CLASS and mute state
 # only: the Name and description lines are dropped (hardware and user text, a Bluetooth headset
 # carries its owner's name), the class properties are fixed PipeWire vocabulary.
 safe_exec_user "$COLLECTION_DIR/08-display-desktop/user-session/audio-sources.txt" \
     "pactl list sources 2>&1 | grep -E '^Source #|^[[:space:]]+(State|Mute|Driver|Active Port):|^[[:space:]]+(media[.]class|device[.]api|device[.]class|factory[.]name|node[.]virtual|device[.]bus|api[.]alsa[.]pcm[.]stream) = ' || echo '(pactl lists no source in the desktop session, or pactl is not installed)'"
+safe_exec "$COLLECTION_DIR/08-display-desktop/user-session/alsa-capture-switches.txt" "kdc_alsa_capture_switches"
 substep "user journal, XFCE config, autostart entries"
 safe_exec_user "$COLLECTION_DIR/08-display-desktop/user-session/journalctl-user-current-boot.txt" \
     "journalctl --user -b --no-pager"
 safe_exec_user "$COLLECTION_DIR/08-display-desktop/user-session/journalctl-user-warnings.txt" \
     "journalctl --user -b -p warning --no-pager"
+# v1.16: the input devices as the kernel and the X server see them, so a "the touchpad (or keyboard) stopped" report
+# can be read from the bundle: which handlers hold each kernel device (a kloak grab shows as its own virtual keyboard),
+# and each pointer's Device Enabled, tapping and disable-while-typing state at collection time.
+safe_exec "$COLLECTION_DIR/02-hardware-drivers/proc-bus-input-devices.txt" "cat /proc/bus/input/devices"
+safe_exec "$COLLECTION_DIR/02-hardware-drivers/dev-shm.txt" "kdc_dev_shm_summary"
+safe_exec_user "$COLLECTION_DIR/08-display-desktop/user-session/xinput-list.txt" "xinput list"
+safe_exec_user "$COLLECTION_DIR/08-display-desktop/user-session/xinput-pointer-props.txt" \
+    "for id in \$(xinput list --id-only 2>/dev/null); do t=\$(xinput list --short \"\$id\" 2>/dev/null); case \"\$t\" in *pointer*) echo \"== \$t\"; xinput list-props \"\$id\" 2>/dev/null | grep -E 'Device Enabled|Tapping Enabled \\(|Disable While Typing Enabled \\(|Send Events Mode Enabled \\(';; esac; done"
 # v1.8: this is the FALLBACK for when the user journal above could not be
 # read. Run unconditionally it duplicated journalctl-user-current-boot.txt
-# (1.1 MB each on NA-Central-Hub).
+# (1.1 MB each in one user bundle).
 _ujf="$COLLECTION_DIR/08-display-desktop/user-session/journalctl-user-current-boot.txt"
 # "Readable" also excludes the two replies journalctl gives when it could
 # not see the user journal at all, which are not a journal.
@@ -4330,7 +4457,7 @@ safe_exec "$COLLECTION_DIR/08-display-desktop/user-session/loginctl-sessions.txt
     "loginctl list-sessions --no-pager && echo '---' && loginctl list-users --no-pager"
 safe_exec "$COLLECTION_DIR/08-display-desktop/user-session/loginctl-session-status.txt" \
     "for s in \$(loginctl list-sessions --no-legend | awk '{print \$1}'); do echo '=== Session '\$s' ==='; loginctl session-status \$s --no-pager; echo; done"
-# audit 2026-05-10: last(1) and lastlog(1) were dropped from the default
+# last(1) and lastlog(1) were dropped from the default
 # Trixie install (replaced by lastlog2 / wtmpdb). Probe several backends
 # in order so the bundle keeps producing useful login history regardless
 # of which tools the host actually ships.
@@ -4405,7 +4532,7 @@ fi
 # v1.5: also produce a Phase= / Hidden= / Exec= SUMMARY TABLE so root cause
 # is identifiable without parsing each .desktop by hand. Phase=Initialization
 # entries are the ones that BLOCK xfce4-session, they are the prime suspects
-# in any post-login stall. Reproduces the macOS-Ventura bundle finding where
+# in any post-login stall. Covers a case seen in a user bundle where
 # pkcs11-register's Phase=Initialization caused a 60-90 s pcscd stall.
 for d in /etc/xdg/autostart "${REAL_HOME}/.config/autostart"; do
     if [[ -d "$d" ]]; then
@@ -4420,7 +4547,7 @@ for d in /etc/xdg/autostart "${REAL_HOME}/.config/autostart"; do
         if [[ "$d" == /etc/* ]]; then
             cp -r "$d"/*.desktop "$COLLECTION_DIR/08-display-desktop/autostart/${rel}/" 2>/dev/null || true
         else
-            # B8 (round 11): the copy used to run AS the user, writing into the
+            # The copy used to run AS the user, writing into the
             # root-only collection directory, so it failed under 2>/dev/null
             # and the user autostart folder of every bundle was empty. Read as
             # the user, write as root (the same split as the config copy above).
@@ -4535,7 +4662,7 @@ for src in \
         elif kdc_is_text_file "$src"; then
             cp -L "$src" "$dst" 2>/dev/null || true
         else
-            # B8 (round 11): a binary (the 272 KB xfce4-session ELF was copied
+            # A binary (the 272 KB xfce4-session ELF was copied
             # into every bundle) is described in INSPECT.txt, never copied.
             echo "$src: binary, not copied (see INSPECT.txt)" >> "$COLLECTION_DIR/08-display-desktop/xfce4-startup-chain/SKIPPED.txt"
         fi
@@ -4549,14 +4676,14 @@ done
     # environment xfce4-session re-executes itself under
     # `dbus-launch --exit-with-session`, and with no X session to exit, the
     # root dbus-daemon it started was left running after every collector run
-    # (seen in ps-tree.txt of the NA-Central-Hub bundle). Read the package.
+    # (seen in the ps-tree.txt of a user bundle). Read the package.
     dpkg-query -W -f='xfce4-session package version ${Version}\n' xfce4-session 2>/dev/null || echo "xfce4-session: not installed as a package"
     echo ""
     echo "=== /etc/xdg/xfce4/ tree ==="
     find /etc/xdg/xfce4 -maxdepth 3 -type f 2>/dev/null | head -20
 } > "$COLLECTION_DIR/08-display-desktop/xfce4-startup-chain/INSPECT.txt" 2>/dev/null
 
-# v1.5: dbus alias state, the bug discovered in the macOS-Ventura bundle
+# v1.5: dbus alias state, the bug seen in a user bundle
 # was 12 dbus-org.freedesktop.resolve1.service "File exists" failures because
 # the alias symlink survived `systemctl mask systemd-resolved`. Capture the
 # full state of every dbus-* alias unit so this regression is detectable.
@@ -4588,7 +4715,7 @@ done
 
 # v1.5: list of all MASKED services (those that were /dev/null-symlinked).
 # This is essential for verifying the install hook actually applied, when
-# the macOS-Ventura bundle's mask was incomplete, the mask state was
+# one user bundle's mask was incomplete, the mask state was
 # invisible without explicit listing.
 {
     echo "=== Masked system units (/etc/systemd/system → /dev/null) ==="
@@ -4609,8 +4736,8 @@ done
     done
 } > "$COLLECTION_DIR/08-display-desktop/masked-services.txt" 2>/dev/null
 
-# B8 (round 11): the method line, from a log root (a parameter so the
-# regression test can point it at a fixture tree). Kodachi Calamares writes
+# The method line, from a log root (a parameter so the
+# caller can point it at another tree). Kodachi Calamares writes
 # installer/calamares-session.log INTO the d-i log directory, so testing for
 # installer/ first reported "DEBIAN-INSTALLER (d-i)" for every Calamares install.
 kdc_install_method_line() {
@@ -4703,7 +4830,7 @@ safe_exec "$COLLECTION_DIR/08-display-desktop/user-session/wchan-user.txt" \
     "ps -o pid,user,stat,wchan:30,cmd -u ${REAL_USER}"
 
 # v1.5: deep inspection of xfce4-session if it's still running. The
-# macOS-Ventura bundle proved that when xfce4-session stalls for 134 s
+# collected data showed that when xfce4-session stalls for 134 s
 # during login, NONE of the existing data captures what it's blocked on.
 # /proc/$pid/stack + status + io + a 5-second strace gives us syscalls
 # visible at collection time, enough to prove "blocked on read() of
@@ -4717,7 +4844,7 @@ if [[ -n "$XFCE_PIDS" ]]; then
         ppath="$COLLECTION_DIR/08-display-desktop/user-session/xfce4-session-pid-inspect/pid-${pid}"
         mkdir -p "$ppath"
         # /proc snapshots, read once, no syscall trace
-        # audit 2026-08-19, F22. `cmdline` and `environ` are NUL-SEPARATED, not
+        # `cmdline` and `environ` are NUL-SEPARATED, not
         # newline-separated, so a raw `cat` writes one enormous unbroken line.
         # Two consequences, and the second is the one that matters: the file is
         # unreadable, AND every redaction rule in this script is line-oriented
@@ -4775,7 +4902,7 @@ for pname in lightdm startxfce4 ssh-agent; do
     for pid in $pids; do
         ppath="$COLLECTION_DIR/08-display-desktop/user-session/${pname}-pid-${pid}"
         mkdir -p "$ppath"
-        # F22, same NUL-separator problem as the xfce4-session capture above.
+        # Same NUL-separator problem as the xfce4-session capture above.
         for f in status stat wchan stack syscall comm cmdline; do
             [[ -r "/proc/$pid/$f" ]] || continue
             if [[ "$f" == "cmdline" ]]; then
@@ -4830,7 +4957,7 @@ mkdir -p "$COLLECTION_DIR/10-security-permissions"
 
 safe_exec "$COLLECTION_DIR/10-security-permissions/id.txt" "id"
 safe_exec "$COLLECTION_DIR/10-security-permissions/who.txt" "who"
-# B1 (round 11): full-width user columns, so the account-name redaction sees
+# Full-width user columns, so the account-name redaction sees
 # the whole name (w and last cut it to 8 characters with no marker otherwise).
 safe_exec "$COLLECTION_DIR/10-security-permissions/w.txt" "PROCPS_USERLEN=32 w"
 safe_exec "$COLLECTION_DIR/10-security-permissions/last.txt" "if command -v last >/dev/null 2>&1; then last -w -20 2>/dev/null || last -20; elif command -v wtmpdb >/dev/null 2>&1; then wtmpdb last 2>/dev/null | head -20; else echo 'last/wtmpdb unavailable (no wtmp login history on this system)'; fi"
@@ -4880,7 +5007,7 @@ safe_exec "$COLLECTION_DIR/10-security-permissions/sudoers-files.txt" "ls -la /e
 
 # v1.9: WHAT THE FRAGMENTS ACTUALLY GRANT, not just that they exist.
 #
-# WHY, measured 2026-09-18 from a user debug bundle (Ubuntu-Studio, installed <lab-host>):
+# WHY, from a user debug bundle (installed <lab-host>):
 # /etc/sudoers.d/10-installer survived onto the installed system, 20 bytes, created at
 # install time, while its sibling kodachi-calamares-wrapper was correctly removed by the
 # post-install cleanup. Whether that is a leftover privilege grant or a legitimate rule
@@ -5011,7 +5138,7 @@ mkdir -p "$COLLECTION_DIR/00-metadata"
 
 # v1.7: the run record and the timing files are written TWICE. Once before the
 # triage index, because TRIAGE.txt reads command-timing-slowest.txt and that
-# section was empty when these files were produced after it (inspector), and
+# section was empty when these files were produced after it, and
 # once after the final redaction sweep, so the triage and sweep phases are
 # themselves timed. The second write passes through the (bounded) redactor,
 # because the sweep has already run by then.
@@ -5111,16 +5238,15 @@ final_redaction_sweep() {
         # while its own gate skipped hundreds is an overstated claim, and this
         # script exists to be trusted about exactly that.
         #
-        # THE ORDERING MATTERS AND I GOT IT WRONG ONCE. With the manifest
+        # THE ORDERING MATTERS AND WAS WRONG ONCE. With the manifest
         # `continue` placed above this block, these two counters only saw files
         # that were NOT in the manifest, so a real bundle reported "not text: 1"
-        # and then NAMED 255 non-text files in the next paragraph. Independently
-        # re-derived over that bundle: 25 empty, 260 non-text, 861 text.
+        # and then NAMED 255 non-text files in the next paragraph. Counted again
+        # over that bundle: 25 empty, 260 non-text, 861 text.
         # Classifying first makes the four populations mutually exclusive and
         # exhaustive, so the printed total can be checked against a plain
         # `find "$COLLECTION_DIR" -type f | wc -l`. There is no behavioural
         # change: a binary or empty file is never swept under either ordering.
-        # Measured 2026-08-19.
         if [[ ! -s "$file" ]]; then
             empty=$((empty + 1))
             continue
@@ -5150,7 +5276,7 @@ final_redaction_sweep() {
         # file; on a timeout it is the partial output plus its marker; on a
         # genuine failure it is whatever was redacted plus the FAILED marker
         # the function appends. Leaving the raw file in place on an error was
-        # the one outcome that could ship unredacted bytes (inspector).
+        # the one outcome that could ship unredacted bytes.
         redact_bounded < "$file" > "$tmp" 2>/dev/null
         sweep_rc=$?
         if [[ -s "$tmp" ]]; then
@@ -5362,8 +5488,13 @@ _ph0=$(date +%s.%N)
         echo "  dns-switch status: ${_dsrc:-exit 0}"
     fi
     echo ""
+    # v1.16: which earlier boot ended without a shutdown sequence, so a report about a freeze or a forced restart
+    # starts from the right boot.
+    echo "== Boot endings (01-system-boot/boot-endings.txt)"
+    sed 's/^/  /' "$COLLECTION_DIR/01-system-boot/boot-endings.txt" 2>/dev/null | cut -c1-240
+    echo ""
     echo "== Installer failures (07-installation-packages: d-i syslog and Kodachi installer logs)"
-    # Round 5 (item 7): -a, the d-i syslog carries NUL bytes and GNU grep then printed only
+    # -a: the d-i syslog carries NUL bytes and GNU grep then printed only
     # "binary file matches" (to stderr), so every installer failure vanished from TRIAGE.
     grep -ahE 'kodachi[^ ]* returned error code|ERROR:' \
         "$COLLECTION_DIR/07-installation-packages/debian-installer/syslog" \
@@ -5409,11 +5540,11 @@ _ph0=$(date +%s.%N)
     echo "  07-installation-packages/apt-channels which apt channel, which kodachi-* versions"
     echo "  08-display-desktop/user-session/      ~/.xsession-errors, user journal, autostart phases"
 } > "$COLLECTION_DIR/00-metadata/TRIAGE.txt" 2>/dev/null || true
-printf '%8.2fs rc=0   [phase] triage-index\n' "$(awk -v a="$_ph0" -v b="$(date +%s.%N)" 'BEGIN{print b-a}')" >> "$CMD_TIMING_LOG" 2>/dev/null
+printf '%s rc=0   [phase] triage-index\n' "$(LC_ALL=C awk -v a="$_ph0" -v b="$(date +%s.%N)" 'BEGIN{printf "%8.2fs", b-a}')" >> "$CMD_TIMING_LOG" 2>/dev/null
 
 _ph0=$(date +%s.%N)
 final_redaction_sweep
-printf '%8.2fs rc=0   [phase] final-redaction-sweep (%s files examined)\n' "$(awk -v a="$_ph0" -v b="$(date +%s.%N)" 'BEGIN{print b-a}')" "$(find "$COLLECTION_DIR" -type f 2>/dev/null | wc -l)" >> "$CMD_TIMING_LOG" 2>/dev/null
+printf '%s rc=0   [phase] final-redaction-sweep (%s files examined)\n' "$(LC_ALL=C awk -v a="$_ph0" -v b="$(date +%s.%N)" 'BEGIN{printf "%8.2fs", b-a}')" "$(find "$COLLECTION_DIR" -type f 2>/dev/null | wc -l)" >> "$CMD_TIMING_LOG" 2>/dev/null
 
 # Refreshed here so the two phases below the first write (the triage index and
 # the final redaction sweep) are covered as well.

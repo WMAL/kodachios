@@ -18,8 +18,8 @@
 #   field <name>    one fact, printed as a single short line for a notification
 #
 # Both read ONE source: the conky-status snapshot cache. That matters for a dock
-# click. Collecting a fresh snapshot walks eight adapters and was measured at
-# 10.45s wall on the Kodachi 9 test VM (2026-08-17); reading the
+# click. Collecting a fresh snapshot walks eight adapters and can take
+# about 10 seconds on a slower machine; reading the
 # cache is a file read. Every field below therefore comes out of a single
 # `conky-status panel all` call, so a report showing twenty facts costs exactly
 # one binary invocation rather than twenty.
@@ -52,7 +52,7 @@ REMOTE_TZ_TIMEOUT="${KODACHI_DOCK_REMOTE_TZ_TIMEOUT:-12}"
 # copied into the GTK program, because two copies of a status renderer are two
 # machines that will eventually disagree about the same box.
 #
-# Resolved relative to THIS file first, so a tree pushed to a test VM runs its
+# Resolved relative to THIS file first, so a tree copied to another machine runs its
 # own copy rather than whatever is installed there. Same rule the three GTK
 # windows already follow.
 KODACHI_LIB_DIR="${KODACHI_LIB_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../lib/kodachi" 2>/dev/null && pwd || echo /usr/local/lib/kodachi)}"
@@ -78,11 +78,11 @@ load_snapshot() {
 
     # WHETHER THE CALLER ASKED FOR FRESH DATA IS PART OF THE ANSWER.
     # Two dock rows exist, "Everything About This Session" and "Everything,
-    # Fresh Data", and their output differed by exactly one word: "snapshot
-    # taken 3s ago" against "snapshot taken 2s ago". The operator reported them
-    # as the same window showing the same information, and he was right: a
-    # one-second delta is not a visible difference. The flag is exported so the
-    # header can SAY which path ran.
+    # Fresh Data". Without a forced refresh their output would differ by one
+    # word, "snapshot taken 3s ago" against "snapshot taken 2s ago", and a
+    # one-second difference is not a visible difference, so the Fresh row
+    # forces a new snapshot. The flag is exported so the header can SAY which
+    # path ran.
     local refresh_flag=()
     STATUS_WAS_REFRESHED=0
     if [[ "${1:-}" == "--refresh" ]]; then
@@ -119,9 +119,9 @@ REMOTE_TZ_VALUE=""
 TOR_INSTANCE_TIMEOUT="${KODACHI_DOCK_TOR_INSTANCE_TIMEOUT:-25}"
 
 tor_instances_json() {
-    # Retried once on purpose. Measured 2026-08-18 during the full click test:
-    # the SAME command failed as the Tor sub-dock's cell and passed as the Status
-    # sub-dock's cell moments later, and passes on demand. tor-switch serialises
+    # Retried once on purpose. The SAME command can fail as the Tor sub-dock's cell
+    # and pass as the Status
+    # sub-dock's cell moments later. tor-switch serialises
     # against its own instance operations, so a pool query issued while another
     # tor-switch call holds the lock comes back empty rather than late. One retry
     # after a short pause turns that transient into an answer instead of into a
@@ -180,9 +180,9 @@ plain_text() {
 
 # The window is DETACHED on purpose. It is a window the user reads and closes in
 # their own time, so waiting for it would hold the dock cell's single-flight lock
-# and burn the action's timeout: measured 2026-08-17 on the test VM, the blocking
-# version was killed at its 90s timeout every time and reported the cell as
-# FAILED while the window sat there working perfectly.
+# and burn the action's timeout: a blocking
+# version is killed at its 90s timeout every time and reports the cell as
+# FAILED while the window sits there working perfectly.
 #
 # setsid detaches it from this process group so closing the dock never kills it.
 # The caller (kodachi-dock-action) already runs this whole script with 9>&- so the

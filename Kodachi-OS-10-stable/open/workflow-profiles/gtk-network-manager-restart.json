@@ -117,7 +117,7 @@
     {
       "id": 4,
       "type": "command",
-      "cmd": "sudo health-control offline-networkmanager --action check",
+      "cmd": "health-control offline-networkmanager --action check",
       "description": "Manage NetworkManager service",
       "condition": {
         "type": "if_success"
@@ -130,7 +130,7 @@
       "colonyops_safety": {
         "danger_level": "high",
         "requires_auth": true,
-        "needs_sudo": true,
+        "needs_sudo": false,
         "execution_kind": "tauri-service",
         "destructive": false,
         "workflow_safe": true,
@@ -140,8 +140,6 @@
       },
       "command_id": "rust.health-control.offline-networkmanager",
       "argv": [
-        "/usr/bin/sudo",
-        "-n",
         "/opt/kodachi/dashboard/hooks/health-control",
         "offline-networkmanager",
         "--action",

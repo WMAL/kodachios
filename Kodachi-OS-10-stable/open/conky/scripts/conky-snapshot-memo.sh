@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 
 # conky-snapshot-memo.sh
 # ===========================================================
@@ -14,14 +14,14 @@
 # Contact: warith@digi77.com
 #
 # Author: Warith Al Maawali
-# Version: <lab-host>
+# Version: the Kodachi release this file ships in (no per-file number)
 # Last updated: 2026-09-30
 #
 # Description:
 # SOURCED, never executed. Serves a panel script's previous output when nothing
 # that script reads has changed since it was computed, with no process spawned.
 #
-# WHY (F19, measured 2026-09-30 on the live <lab-host> VM, idle
+# WHY (seen on a live <lab-host> system, idle
 # desktop, dashboard minimized, not torrified): the conky stack cost 5,697
 # forks/min and 47% CPU on 2 vCPUs against 1,269 forks/min and 19% with conky
 # off. A bpftrace fork tree put 7,946 of the box's 12,588 forks in 120 s under
@@ -62,7 +62,7 @@
 # publishes it with one `mv`, or drops it with one `rm`. An opted-in script
 # must therefore not set its own EXIT trap, `exec` another program, or leave a
 # background job writing to stdout; none of the opted-in scripts does (checked
-# 2026-09-30).
+# against every opted-in script).
 #
 # Usage, at the top of an opted-in script, right after `set -u`:
 #   if [[ -z "${CONKY_MEMO_INNER:-}" && -r "${BASH_SOURCE[0]%/*}/conky-snapshot-memo.sh" ]]; then
@@ -148,7 +148,7 @@ conky_memo_run() {
     [[ "$_cm_hdr" == *generated_at* && "$_cm_hdr" != *$'\n'* ]] || return 1
     local _cm_gen=0
     _conky_memo_gen_epoch _cm_gen "$_cm_hdr" || return 1
-    # Round 3b (inspector B, V8): a snapshot generated at or before the last Kodachi state
+    # A snapshot generated at or before the last Kodachi state
     # change is never memoized nor answered from a memo, because the gateway reads it as a
     # miss (conky-gateway-common.sh _conky_snapshot_times) and a memo of it would replay the
     # pre-change panel. Builtin read only, so the hit path still spawns nothing; a missing or

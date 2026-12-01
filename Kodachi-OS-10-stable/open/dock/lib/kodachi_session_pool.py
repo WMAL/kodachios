@@ -41,7 +41,7 @@ MODE = sys.argv[1] if len(sys.argv) > 1 else "line"
 # importable kodachi_*.py modules and shares their naming convention, so a
 # future `import kodachi_session_pool` is a plausible mistake, and without this
 # guard it would BLOCK FOREVER on json.load(sys.stdin) with no error and no
-# traceback. Raised by the inspector.
+# traceback.
 #
 # The body below is the renderer lifted VERBATIM out of kodachi-dock-status, so
 # it is deliberately not indented into a __main__ block: re-indenting 570 lines
@@ -76,24 +76,22 @@ def field(entry, *names, default=""):
 
 # ── COUNTRY WITHOUT A NETWORK CALL, AND WITHOUT AUTHENTICATION ────────────
 #
-# Operator, 2026-09-04, after the first pass only EXPLAINED the gap: "no flags
-# all no [expletive] countrynames". Explaining is not showing, and he is right.
+# The pool shows a flag and a country name for every instance, not just
+# an explanation of why one is missing.
 #
 # WHY THE FIELD IS EMPTY. tor-switch fills country/country_code/flag from
 # ip_fetch_adapter::fetch_bulk_geolocation, and ip-fetch fetch_bulk
 # (ip-fetch/src/lib.rs:161-165) REFUSES to run when no Kodachi session is
-# signed in. Measured in /opt/kodachi/dashboard/hooks/logs at the minute he
-# clicked: "ip-fetch: Authentication failed - user not authenticated", then
-# "tor-switch: Failed to fetch geolocation data". So every instance came back
-# with country null, on a machine whose pool was perfectly healthy.
+# signed in. The hooks log then reads
+# "ip-fetch: Authentication failed - user not authenticated", then
+# "tor-switch: Failed to fetch geolocation data", so every instance comes back
+# with country null, on a machine whose pool is perfectly healthy.
 #
 # THE ANSWER IS ALREADY ON THE DISK. Tor ships its own geoip database, an
 # IPv4 range table at /usr/share/tor/geoip (9.0M, 385,622 rows,
 # "start_int,end_int,CC"), because the Tor daemon needs it to honour
-# ExitNodes. It needs no network, no API key and no session. Measured here on
-# the operator's own eight exit IPs: 5 of 5 sampled resolved in 0.76s
-# (192.42.116.14 NL, 109.70.100.15 AT, 23.129.64.208 US, 204.8.96.75 US,
-# 193.189.100.198 SE).
+# ExitNodes. It needs no network, no API key and no session, and a lookup of
+# eight exit IPs completes in under a second.
 #
 # THE BINARY STAYS THE SOURCE OF TRUTH. This runs ONLY for instances tor-switch
 # left empty, so a signed-in session still shows the API answer and this never
@@ -184,15 +182,15 @@ RUNNING = ("RUNNING", "ACTIVE", "UP")
 running = [e for e in instances if field(e, "instance_status").upper() in RUNNING]
 
 # WHY A COUNTRY IS MISSING IS PART OF THE ANSWER, AND "unknown country" WAS NOT
-# AN ANSWER. Measured on the operator machine 2026-09-04, at the minute he
-# clicked, in /opt/kodachi/dashboard/hooks/logs:
+# AN ANSWER. With no Kodachi session signed in, the hooks log
+# in /opt/kodachi/dashboard/hooks/logs shows:
 #
 #   ip-fetch:   Authentication failed - user not authenticated
 #   tor-switch: Failed to fetch geolocation data
 #
 # ip-fetch fetch_bulk (lib.rs:161-165) refuses to run when no Kodachi session is
 # signed in, so get_geolocation_data returns an EMPTY map and tor-switch writes
-# country, country_code and flag as null for EVERY instance. The row then read
+# country, country_code and flag as null for EVERY instance. The row would read
 # "unknown country" eight times, which reads as "Tor does not know where its
 # exits are" and is nothing of the kind: the pool is healthy, the lookup was
 # refused.
@@ -223,9 +221,9 @@ resolved = [e for e in instances if field(e, "country") or field(e, "flag")]
 geo_refused = bool(instances) and not resolved
 
 # ── THE VALUE IS THREE COLUMNS, AND THEY MUST LINE UP ──────────────────────
-# The operator, 2026-09-04, looking at eight instances: "looks ugly improve it".
-# The old value was three facts joined with three spaces, so every row started
-# its IP at a different column and the eye had nothing to run down. The window
+# Eight instances must be easy to scan.
+# Three facts joined with three spaces would start every row
+# its IP at a different column and give the eye nothing to run down. The window
 # draws this in a monospace face and scrolls sideways rather than wrapping
 # (kodachi-status-window report_row), so fixed columns are both possible and
 # the whole point.
@@ -292,7 +290,7 @@ if MODE == "rows":
 # string for it. The mark was still joined, so the line read
 #     Tor pool: 3 of 4 running   * MM  MM
 # with a stray default-marker and double spaces: the count said 4 and the eye
-# counted 2. Reported by the operator as "instances show 5 but only 3 flags".
+# counted 2.
 #
 # A flag is missing for a REASON (the instance is stopped, or it is up but has
 # not built a circuit and resolved its exit yet), and that reason is worth

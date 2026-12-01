@@ -86,7 +86,7 @@ command -v firejail >/dev/null 2>&1 || die "firejail is not installed."
 # STOP THE SANDBOX LITTERING THE FOLDER THE USER POINTED IT AT.
 #
 # `--private=<dir>` makes <dir> the sandbox HOME, so anything the confined program
-# writes to its home lands in the user's own folder. Measured on a test VM
+# writes to its home lands in the user's own folder. On a Kodachi system
 # with XDG_* UNSET, which is the real desktop condition, a single sandbox run left:
 #     .bashrc  .cache/  .config/  .inputrc  .local/  .Xauthority
 # and the reporter saw the same six on the <lab-host> live ISO: a right-click action
@@ -101,17 +101,16 @@ command -v firejail >/dev/null 2>&1 || die "firejail is not installed."
 #                                                  XDG_* is unset, and $HOME is the
 #                                                  user's folder)
 #
-# .Xauthority IS NOT REMOVABLE HERE AND I AM NOT PRETENDING OTHERWISE. firejail
+# .Xauthority IS NOT REMOVABLE HERE, AND THIS DOES NOT PRETEND OTHERWISE. firejail
 # creates it unconditionally for a private home, even with DISPLAY unset. The only
 # thing that suppresses it is `--x11=none`, which takes X away from the sandbox and
 # would break both modes outright. So this is six files down to one, and the one
 # that remains is structural.
 #
-# MY FIRST MEASUREMENT OF THIS WAS WRONG IN THE REASSURING DIRECTION: the probe
-# payload used the INHERITED XDG_* from an ssh session, so it wrote outside the jail
-# and every arm looked clean. Only unsetting them reproduced .cache and .local. A
-# positive control (listing the paths inside the jail afterwards) is what showed the
-# writes were really happening.
+# A CHECK OF THIS MUST UNSET XDG_*: with XDG_* inherited (for example from an
+# ssh session) the program writes outside the jail and every case looks clean.
+# With them unset, .cache and .local appear inside the jail, which listing
+# the jail's paths afterwards confirms.
 #
 # The XDG targets sit under the jail's own /tmp, which --private-tmp makes a tmpfs,
 # so they vanish with the sandbox. `--private=$TARGET` is kept exactly as it was:
@@ -130,15 +129,15 @@ HOME_REAL="$(readlink -f -- "$HOME" 2>/dev/null || printf '%s' "$HOME")"
 
 # LAUNCH AND THEN CHECK WHETHER A SANDBOX ACTUALLY EXISTS.
 #
-# THE CHILD'S EXIT STATUS IS NOT AN ORACLE HERE, measured on this host
-# 2026-08-26. Both of the two ways this action failed exited ZERO:
+# THE CHILD'S EXIT STATUS IS NOT AN ORACLE HERE.
+# Both of the two ways this action failed exited ZERO:
 #
 #   * `thunar --new-instance` (the argv this script used to ship) is not a
 #     Thunar option at all. `thunar --help` lists -B, -w, --daemon, -q, -V,
 #     --display and nothing else. Thunar prints "Unknown option
 #     --new-instance" on stderr and EXITS 0, and thunar-uca discards that
 #     stderr, so the user clicked and got a "File manager confined to X"
-#     notification with no window anywhere. That is the operator's report.
+#     notification with no window anywhere. That is the user's report.
 #   * plain `thunar` inside the sandbox reaches the session bus, hands the
 #     request to the Thunar daemon OUTSIDE the sandbox and exits 0. The
 #     sandbox is torn down, and any window that does appear is unconfined,
@@ -154,7 +153,7 @@ HOME_REAL="$(readlink -f -- "$HOME" 2>/dev/null || printf '%s' "$HOME")"
 # ANCHOR ON THE FIELD BOUNDARY. A plain substring test for `--private=$TARGET`
 # is satisfied by any sandbox whose private directory merely BEGINS with the
 # target path, so a live sandbox on `.../Downloads2` answers yes for a query
-# about `.../Downloads`. Measured, on a real firejail process. The token must be
+# about `.../Downloads`. Seen, on a real firejail process. The token must be
 # followed by a space or by end-of-line, because that is where firejail's own
 # argument ends.
 #
@@ -186,7 +185,7 @@ launch_checked() {
     CHILD=$!
 
     # POLL TO A DEADLINE INSTEAD OF SLEEPING A FIXED INTERVAL. The sandbox
-    # appeared in `--list` within 0.5s when measured here, so the success path
+    # appeared in `--list` within 0.5s on a normal system, so the success path
     # normally leaves this loop on its second pass; a fixed sleep would have
     # spent the whole budget every single time, and on a slower machine would
     # have killed a sandbox that was merely late and shown a frightening dialog
@@ -236,12 +235,12 @@ case "$MODE" in
         # DO NOT PASS THE OUTSIDE PATH. `--private=<dir>` bind-mounts <dir> onto
         # the user's HOME inside the sandbox, so the folder's own path does not
         # exist in there and Thunar opened on a location that is not present.
-        # Measured: `firejail --private=$HOME/.cache /bin/sh -c 'ls -d
+        # `firejail --private=$HOME/.cache /bin/sh -c 'ls -d
         # $HOME/.cache'` reports No such file or directory. With no argument
         # Thunar opens $HOME, which IS the confined folder.
         #
-        # `--dbus-user=none` IS WHAT MAKES THIS WORK AT ALL, and it took three
-        # measured variants on this host 2026-08-26 to establish it:
+        # `--dbus-user=none` IS WHAT MAKES THIS WORK AT ALL, as three
+        # variants show:
         #
         #   thunar --new-instance   no such option, exits 0, NO WINDOW
         #   thunar                  hands off over the session bus to the

@@ -22,17 +22,15 @@ every restart or kill of gvfsd takes the backend with it, the monitor dies with
 the socket, and the applet neither notices nor retries: it has no reconnect path,
 its 10 s polling fallback is armed ONLY when the monitor could not be created at
 start, and it logs nothing. The icon then stays on whichever image it last drew,
-however much lands in the trash. Measured on the operator's PC on 2026-09-13:
-gvfsd was restarted at 17:34 and 18:47, the dock kept a socket whose peer inode
-read 0, and 34G moved into the trash at 19:26 left the icon on the empty
-wastebasket. Reproduced in isolation three times under a private session bus
-(Kodachi-Dock-Playbook § 43.1).
+however much lands in the trash: after a gvfsd restart the dock keeps a socket
+whose peer inode reads 0, and gigabytes moved into the trash leave the icon on
+the empty wastebasket.
 
 THE RE-ARM. cairo-dock's own D-Bus interface, org.cairodock.CairoDock, offers
 ``Reload(query)``. ``Reload("module=dustbin")`` stops and restarts the applet,
 which creates a fresh monitor through the live gvfsd; a new monitor in the same
-process recovers even after BOTH gvfsd and gvfsd-trash were replaced (probe 3 of
-the same day). No dock restart, no visible effect beyond the icon redrawing.
+process recovers even after BOTH gvfsd and gvfsd-trash were replaced. No dock
+restart, no visible effect beyond the icon redrawing.
 
 THE CHECK, which is what decides. A live monitor is a unix socket in the dock
 whose peer belongs to a ``gvfsd-trash`` process. ``ss -xp`` shows both ends for
@@ -43,9 +41,8 @@ to the dock (a blind table must never be read as "unlinked"), and no dock socket
 peers a gvfsd-trash socket.
 
 THIS RUNS ONCE A MINUTE FOR THE LIFE OF A LOGIN, SO EVERY WAY OF FAILING MUST BE
-BOUNDED. Two inspector rounds were spent on exactly this and the second one found
-the half the first fix missed, so the rule is stated once here and applied to
-EVERY outcome below, not only to the interesting one:
+BOUNDED. The rule is stated once here and applied to EVERY outcome below, not
+only to the interesting one:
 
     no tick may take an action, write a journal record, or return non-zero more
     than MAX_ATTEMPTS times in a row for one dock before the helper goes quiet.
@@ -55,18 +52,18 @@ EVERY outcome below, not only to the interesting one:
      removes the Trash cell has no dustbin instance and therefore no trash socket
      FOREVER. Before reloading, ask the dock whether the applet exists:
      ``GetProperties("module=dustbin")`` returns a populated array for a live
-     applet and an EMPTY array for a module that is not instantiated (measured
-     against `clock` and `weather`, which are not in this theme's ``modules=``).
+     applet and an EMPTY array for a module that is not instantiated (as for
+     `clock` and `weather`, which are not in this theme's ``modules=``).
   2. A RE-ARM THAT NEVER TAKES MUST STOP TRYING. Consecutive failures are counted
      in a state file under $XDG_RUNTIME_DIR keyed by the dock's pid; after
      MAX_ATTEMPTS the helper backs off for QUIET_S and says so. A new dock pid, or
      one success, clears the state.
-  3. A BROKEN INSTALL COUNTS TOO, AND THIS IS THE HALF THE FIRST FIX MISSED. If
+  3. A BROKEN INSTALL COUNTS TOO, AND IT IS THE EASY HALF TO MISS. If
      ``ss`` cannot run, python3-gi is absent, the dock's bus name is gone, or
      ``Reload`` itself times out, the helper cannot repair anything, so retrying
      every 60 s buys nothing and costs a failed unit plus two journal records per
      minute, for the life of the login, with a ``Reload`` still being delivered in
-     the call-timeout case. Every one of those paths now goes through
+     the call-timeout case. Every one of those paths goes through
      ``bounded_failure()`` and is capped by the same counter.
   4. A COUNTER THAT CANNOT BE PERSISTED CANNOT BOUND ANYTHING, so the helper does
      not act at all when its state file is unwritable: it says so once and returns
@@ -78,11 +75,9 @@ THE TIME BUDGET. ``WORST_CASE_S`` is the sum of the steps that carry an EXPLICIT
 bound: two ``ss`` runs at SS_TIMEOUT_S and two D-Bus calls at DBUS_TIMEOUT_MS,
 plus the settle. It is NOT the whole wall clock: ``Gio.bus_get_sync`` takes no
 timeout (it connects to a local unix socket, so it is bounded in practice but not
-by us) and the /proc walks are unbounded in principle. That is a reason the unit's
-TimeoutStartSec is double WORST_CASE_S rather than a hair above it, and
-test_the_unit_budget_exceeds_the_helpers_own_worst_case enforces the margin while
-test_the_helper_makes_only_the_blocking_calls_the_budget_assumes counts the calls
-so a third one cannot be added silently.
+by us) and the /proc walks are unbounded in principle. That is why the unit's
+TimeoutStartSec is double WORST_CASE_S rather than a hair above it, and why the
+helper makes no blocking call beyond the ones counted here.
 
 Exit status: 0 for every ordinary outcome, including a re-arm that did not take
 once the helper has given up on this dock, "the applet is not there", and any
@@ -118,8 +113,8 @@ DBUS_TIMEOUT_MS = 10000
 # time-budget paragraph in the module docstring for what this deliberately does
 # NOT cover.
 WORST_CASE_S = 2 * SS_TIMEOUT_S + 2 * (DBUS_TIMEOUT_MS / 1000.0) + SETTLE_S
-# How many blocking calls of each kind that sum assumes, asserted by the suite so
-# a third one cannot be added without the budget moving with it.
+# How many blocking calls of each kind that sum assumes. A third one must not
+# be added without the budget moving with it.
 EXPECTED_SS_CALLS = 2
 EXPECTED_DBUS_CALLS = 2
 
@@ -133,9 +128,9 @@ STATE_BASENAME = "kodachi-dock-trash-rearm.state"
 # One `ss -xp` row for a connected unix socket. The local column is `*` for an
 # unnamed client socket and a filesystem path for a named server socket, and the
 # gvfsd-trash side is the NAMED one, so a parser that expects `*` on both sides
-# drops exactly the rows this helper exists to find (that mistake was made and
-# measured while writing it). The peer column is always `*`: verified against
-# this machine's live table, 539 of 539 rows carrying `users:(`.
+# drops exactly the rows this helper exists to find (an easy mistake to
+# make). The peer column is always `*`: every row carrying `users:(` in a
+# live table has it.
 SS_ROW = re.compile(
     r"^u_\w+\s+\S+\s+\d+\s+\d+\s+(?P<local>\S+)\s+(?P<lino>\d+)\s+\*\s+(?P<pino>\d+)"
     r"\s+users:\((?P<users>.*)\)\s*$")
@@ -169,8 +164,8 @@ def _exc_detail(exc):
 # status line is a persistent journal record a minute, about 1440 a day per
 # session, for a check whose answer is almost always "nothing to do".
 #
-# The first attempt at this emitted routine status with a `<7>` debug prefix and
-# relied on the unit's LogLevelMax=notice to drop it. MEASURED on systemd 257
+# Emitting routine status with a `<7>` debug prefix and
+# relying on the unit's LogLevelMax=notice to drop it does not work. On systemd 257
 # (Debian 13), user unit, one tick, cursor-bounded:
 #
 #     LogLevelMax=debug    11 journal lines  (systemd's own About to execute /
@@ -334,8 +329,8 @@ def load_state():
         return clean
     # THE fd MUST BE CLOSED ON EVERY PATH, and an early `return` inside the try
     # below does not do it: only the os.fdopen arm did, so the foreign-uid branch
-    # and any fstat error leaked one descriptor per call (measured: 50 calls on
-    # that branch leaked 50, against 0 on the owned-file control). Harmless in the
+    # and any fstat error would leak one descriptor per call (50 calls on
+    # that branch leak 50, against 0 on the owned-file path). Harmless in the
     # shipped process, which calls this once and exits, and wrong anyway.
     adopted = False
     try:
@@ -465,19 +460,18 @@ def bounded_failure(retry, message, rc):
     take, and the broken-install ones (ss unusable, python3-gi absent, the bus
     name gone, Reload timing out). The argument-parse `return 2` in main() does
     NOT, and does not need to: the unit passes no arguments, so nothing the timer
-    runs can reach it. That sentence is written narrowly on purpose, because an
-    absolute one here was itself a finding.
+    runs can reach it.
 
-    THREE INSPECTOR ROUNDS SHAPED THIS, each finding the same runaway by a new
-    route. Round one rejected an unbounded retry. The cap written to close it
-    covered only "the re-arm did not take", so round two found three `return 2`
-    branches still producing a failed unit and two journal records a minute.
-    Round three found that the counter written HERE ignored whether it had
-    actually been persisted: with an unwritable state directory `fails` was
+    THE SAME RUNAWAY HAS SEVERAL ROUTES, and each must be capped. An unbounded
+    retry is the obvious one. A cap that covers only "the re-arm did not take"
+    leaves the `return 2` branches producing a failed unit and two journal
+    records a minute. A counter that ignores whether it was actually persisted
+    is the third: with an unwritable state directory `fails` would be
     re-derived as 1 on every tick, the cap could never be reached, and the unit
-    failed once a minute for the life of the login. main() now proves the state
-    file is writable BEFORE anything that could repeat, and this function checks
-    the return too, because a directory can become unwritable between the two.
+    would fail once a minute for the life of the login. So main() proves the
+    state file is writable BEFORE anything that could repeat, and this function
+    checks the return too, because a directory can become unwritable between
+    the two.
     """
     if retry is None:                       # --check: report, never persist
         emit(message)
@@ -534,9 +528,9 @@ def _call(method, query):
                              GLib.Variant("(s)", (query,)), None,
                              Gio.DBusCallFlags.NONE, DBUS_TIMEOUT_MS, None)
     except Exception as exc:  # noqa: BLE001
-        # SEPARATE DIAGNOSES, because one fixed message for every failure is the
-        # defect class this project keeps finding: name the method and the real
-        # exception rather than always blaming an absent bus name.
+        # SEPARATE DIAGNOSES, because one fixed message for every failure
+        # hides the cause: name the method and the real exception rather than
+        # always blaming an absent bus name.
         raise Broken("%s(%r) on %s failed (%s)" % (
             method, query, BUS_NAME, _exc_detail(exc))) from exc
 
@@ -578,13 +572,13 @@ def main(argv):
         return 0
 
     # A COUNTER THAT CANNOT BE WRITTEN CANNOT BOUND ANYTHING, so prove the state
-    # file is writable BEFORE the first step that could repeat. This gate used to
-    # sit just before the Reload, which left the `ss`-failure path upstream of it:
-    # with an unwritable $XDG_RUNTIME_DIR and an unusable `ss`, `fails` was
-    # re-derived as 1 every tick, the cap was never reached, and the unit failed
-    # and wrote a record once a minute for the life of the login. That is the same
-    # runaway two earlier rounds were about, reached by a third route, and it is
-    # why this is the FIRST thing a timed tick does after deciding it might act.
+    # file is writable BEFORE the first step that could repeat. Placed any later,
+    # just before the Reload for example, it would leave the `ss`-failure path
+    # upstream of it: with an unwritable $XDG_RUNTIME_DIR and an unusable `ss`,
+    # `fails` would be re-derived as 1 every tick, the cap would never be reached,
+    # and the unit would fail and write a record once a minute for the life of
+    # the login, the same runaway the retry cap exists to stop. That is why this
+    # is the FIRST thing a timed tick does after deciding it might act.
     #
     # It PROBES rather than writing the real state, because this runs on every
     # tick: save_state() here rewrote the state file about 1440 times a day, so

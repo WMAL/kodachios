@@ -28,9 +28,9 @@
 # program, and the GTK program may not execute a presentation wrapper: the
 # direct-execution contract lists kodachi-dock-status in PROXY_BASENAMES and
 # the whole contract fails to load if any binding names it (kodachi_direct.py
-# _validate_binding). So the GTK Status window had no way to reach this
-# renderer, its two report rows ran `conky-status panel all` instead, and the
-# operator got a key=value dump where a laid-out window used to be. A module
+# _validate_binding). So the GTK Status window has no other way to reach this
+# renderer: without it, its two report rows would run `conky-status panel all`,
+# and the user would get a key=value dump instead of a laid-out window. A module
 # both callers import is the only shape that gives the window back WITHOUT a
 # second renderer: two copies of a status renderer is two machines that will
 # eventually disagree about the same box.
@@ -55,16 +55,16 @@ import time
 # importable kodachi_*.py modules and shares their naming convention, so a
 # future `import kodachi_session_report` is a plausible mistake, and without this
 # guard it would BLOCK FOREVER on json.load(sys.stdin) with no error and no
-# traceback. Raised by the inspector.
+# traceback.
 #
-# THE GUARD USED TO SIT BELOW THE TWO `sys.argv` READS AND THEREFORE COULD
-# NEVER FIRE. Measured 2026-09-04: importing this file raised
+# THE GUARD SITS ABOVE THE TWO `sys.argv` READS, OR IT COULD
+# NEVER FIRE: below them, importing this file raises
 # `IndexError: list index out of range` from `MODE = sys.argv[1]`, not the
 # sentence below, because an importer's argv has no [1]. The message that
-# exists to tell the next reader how to run this file was unreachable, and the
-# error they actually got named neither the file's nature nor the fix. The
-# sibling kodachi_session_pool.py has the same guard ABOVE its first read,
-# which is why that one reports correctly. Order is the whole fix.
+# exists to tell the next reader how to run this file would be unreachable, and the
+# error they actually got would name neither the file's nature nor the fix. The
+# sibling kodachi_session_pool.py has the same guard ABOVE its first read.
+# Order is the whole fix.
 #
 # The body below is the renderer lifted VERBATIM out of kodachi-dock-status, so
 # it is deliberately not indented into a __main__ block: re-indenting 570 lines
@@ -94,7 +94,7 @@ UNKNOWN = "unknown"
 # The tokens the snapshot's producers publish when they could NOT read a value: "-" is the
 # Tor exit when no Tor SOCKS port listens OR when the ip-fetch tor call failed, "Offline" is
 # an address whose fetch failed, "?" and "N/A" come from other adapters. None of them is a
-# reading, so none may be compared, equated or shown as a fact (inspector passes 4 and 5, one
+# reading, so none may be compared, equated or shown as a fact (one
 # set for every reader here).
 NO_READING = {"", UNKNOWN, "-", "?", "N/A", "Offline", "not checked"}
 
@@ -122,12 +122,12 @@ def dig(*path, default=UNKNOWN):
 # ── Facts a dock action CHANGES, read live rather than from the snapshot ──
 #
 # The snapshot is deliberately allowed to be up to STATUS_TTL (90s) old, because
-# collecting a fresh one walks eight adapters and was measured at 10.45s. That
+# collecting a fresh one walks eight adapters and can take about 10 seconds. That
 # is the right trade for almost every field, and the wrong one for the three
 # facts the dock itself can change from the row directly above: Random hostname,
-# Random timezone and Random MAC. The operator hit exactly that, 2026-08-23:
-# "both of them changed but they take a while, they do not change immediately,
-# when using the show button you see the old one for almost 20 to 30 seconds".
+# Random timezone and Random MAC. A user who changes one and then presses
+# the show button must see the new value at once, not the old one for 20 to 30
+# seconds until the snapshot refreshes.
 #
 # Refreshing the snapshot would cost 10s per click and fix it slowly. These
 # three are instead read STRAIGHT FROM THE KERNEL, which costs one file read
@@ -144,8 +144,8 @@ def live_hostname():
 def live_timezone():
     # /etc/localtime FIRST, and the order is the whole point.
     #
-    # I had /etc/timezone first, which reintroduced the exact staleness this
-    # function exists to remove. Caught in review. The producer is
+    # Reading /etc/timezone first would reintroduce the exact staleness this
+    # function exists to remove. The producer is
     # health-control TimezoneSync.update_timezone (commands/timezone.rs:805-834):
     # it does `ln -sf /usr/share/zoneinfo/<zone> /etc/localtime` and then
     # `timedatectl set-timezone`, and NEITHER of those writes /etc/timezone.
@@ -198,8 +198,8 @@ def fresher(live_value, cached_value):
 # Booleans whose producer publishes `false` (or keeps a stale value) when the read failed,
 # with a companion flag saying whether it was read at all. A field listed here is Unknown
 # unless its flag reads Yes: a degraded health read publishes firewall false and
-# ipv6_disabled false under *_known false, and those must never print "Off" (inspector
-# pass 6). One table, so every reader of these fields gets the same answer.
+# ipv6_disabled false under *_known false, and those must never print "Off".
+# One table, so every reader of these fields gets the same answer.
 KNOWN_FLAG = {
     ("health", "firewall"): "firewall_known",
     ("health", "ipv6_disabled"): "ipv6_disabled_known",
@@ -238,7 +238,7 @@ def onoff(*path):
     return value
 
 
-# Round 12 (2026-10-06): routing-switch keeps routing.connected true while a connect waits for
+# routing-switch keeps routing.connected true while a connect waits for
 # the server and its verification, and after a connect whose process ended before it was
 # verified, so On alone would paint an unverified tunnel green. conky-status publishes the two
 # phases beside it (routing.connecting, routing.connect_unfinished), and the dashboard, the
@@ -281,16 +281,15 @@ def nameservers():
 def snapshot_age():
     """How old the DATA is, in words.
 
-    Two traps, both hit on 2026-08-17 and both producing a confidently wrong
-    number rather than an error:
+    Two traps, both producing a confidently wrong number rather than an error:
 
     1. The stamp to use is the envelope timestamp, the one beside `command` and
        `status`, because that is when this snapshot was produced. The nested
        online_status timestamp is when one adapter last reached the network and
        runs behind it.
     2. Every Kodachi stamp is UTC. `time.mktime` interprets a struct_time as
-       LOCAL time, so on this Europe/Berlin box the first version reported a
-       56-second-old snapshot as 181 minutes old. calendar.timegm is the UTC
+       LOCAL time, so on a machine set to another zone it reports a
+       56-second-old snapshot as hours old. calendar.timegm is the UTC
        counterpart and is what makes the number mean anything.
     """
     stamp = ""
@@ -315,7 +314,7 @@ def snapshot_age():
 
 def public_ip():
     """The public address, never a failed-fetch token shown as one, and online_info's
-    country only when online_info itself says its reading is current (inspector pass 5)."""
+    country only when online_info itself says its reading is current."""
     ip = dig("ip", "public")
     if not is_read(ip):
         return UNKNOWN
@@ -333,27 +332,20 @@ def public_ip():
 def login_word():
     """Signed-in, but never while the device is BLOCKED.
 
-    Belt and braces, NOT a fix for a known defect. The history is worth keeping
-    because it is a good example of a plausible bug that was not one:
-    A reviewer traced a client-side asymmetry (online-auth check-login
-    rejects is_blocked:true at main.rs:2002 while check-all-status, which the
-    conky snapshot is built from, only prints the flag) and read it as "a
-    blocked device renders Signed in: On". A reviewer then checked the
-    SERVER, and auth_check.php:352-385 gates every action check-all-status uses
-    behind the same block list, before any handler, so a blocked session can
-    never reach the field at all. The finding was retracted.
+    Belt and braces, NOT a fix for a known defect. online-auth check-login
+    rejects is_blocked:true while check-all-status, which the conky snapshot is
+    built from, only prints the flag, so it can look as if a blocked device
+    could render "Signed in: On". It cannot: the server gates every action
+    check-all-status uses behind the same block list, before any handler, so a
+    blocked session never reaches the field at all.
 
     The guard stays anyway: it costs one comparison, and if the snapshot ever
     does carry blocked=Yes, calling that "signed in" would be wrong no matter
     which layer let it through. It asserts nothing about online-auth.
 
-    Still unexplained, and I am not claiming a cause: on
-    testvm-Pixel-8-Pro-3eb556 this field read "Signed in: On   Group: Premium"
-    off a 2-second-old snapshot while `online-auth check-login` said the
-    session was invalid. Snapshot age is not the answer, but a PER-ADAPTER
-    cache inside conky-status would be, since the envelope timestamp records
-    when the snapshot was assembled and not when each adapter last ran. That is
-    a hypothesis, unverified, and I could not re-derive it after authenticating.
+    A fresh snapshot can still disagree with `online-auth check-login`, for a
+    reason other than snapshot age: the envelope timestamp records when the
+    snapshot was assembled, not when each adapter inside conky-status last ran.
     """
     login = dig("auth", "login")
     blocked = str(dig("auth", "blocked_human", default="")).strip().lower()
@@ -378,11 +370,11 @@ def torrify_line():
 
     The firewall reading answers it: `tor.torrified` under `tor.torrified_known`
     is what genmon and the dashboard use, and only it can say Off. When the
-    firewall could not be read, the addresses can CONFIRM Tor (the measured
-    egress is the measured Tor exit) but can never prove it is off: exits differ
+    firewall could not be read, the addresses can CONFIRM Tor (the observed
+    egress is the observed Tor exit) but can never prove it is off: exits differ
     under multi-instance Tor, and "-" is also what a failed Tor read publishes.
-    So an unread firewall is On on matching real readings and unknown otherwise
-    (inspector passes 3, 4 and 5)."""
+    So an unread firewall is On on matching real readings and unknown
+    otherwise."""
     tor_ip = dig("ip", "tor", "ip", default="")
     if dig("tor", "torrified_known") == "Yes":
         torrified = dig("tor", "torrified")
@@ -415,10 +407,10 @@ FIREWALL_NO_DAEMON = ("nftables", "iptables")
 def unit_detail(unit):
     """LoadState, ActiveState and MainPID for one systemd unit, unprivileged.
 
-    Deliberately NOT pgrep. Measured on a test VM while writing this:
-    pgrep -f fail2ban-server returned the real pid PLUS the probing shell and
-    its ssh peer, because the pattern matches the command line of whatever is
-    doing the asking. systemctl show answers the question that was asked.
+    Deliberately NOT pgrep. `pgrep -f fail2ban-server` returns the real pid
+    PLUS the probing shell and any ssh peer, because the pattern matches the
+    command line of whatever is doing the asking. systemctl show answers the
+    question that was asked.
     """
     try:
         result = subprocess.run(
@@ -455,8 +447,15 @@ def firewall_line():
     names = []
     if isinstance(node, dict) and isinstance(node.get("lines"), list):
         names = [str(x).strip() for x in node["lines"] if str(x).strip()]
+    # A rule set conky-status could not read arrives under "unread" as "<name>: not readable (<reason>)"
+    # (lines holds active firewalls only). It is printed as it is, so the report says WHICH rule set
+    # could not be read and why, instead of reading as "none active".
+    unread = []
+    if isinstance(node, dict) and isinstance(node.get("unread"), list):
+        unread = [str(x).strip() for x in node["unread"] if str(x).strip()]
+    unread_note = ("   " + "; ".join(unread)) if unread else ""
     if not names:
-        return "Firewall: " + state + "   Active: none named by the snapshot"
+        return "Firewall: " + state + "   Active: none named by the snapshot" + unread_note
     parts = []
     for name in names:
         unit = FIREWALL_UNITS.get(name.lower())
@@ -475,16 +474,16 @@ def firewall_line():
         else:
             parts.append(name + " (" + unit + " " + shown
                          + ", no running process)")
-    return "Firewall: " + state + "   Active: " + ", ".join(parts)
+    return "Firewall: " + state + "   Active: " + ", ".join(parts) + unread_note
 
 
 def vpn_tunnels():
     """The tunnel counts, in the vocabulary the panel itself uses: ON, UP, OFF.
 
     ON and UP are different questions and the snapshot answers both. Collapsing
-    them lies: measured on a test VM while writing this, on_count was 1
-    and up_count was 0, so reporting on_count as "up" printed a tunnel as up
-    directly beside "Routing: Off". The named service is listed when the list is
+    them lies: on_count can be 1 while up_count is 0, and reporting on_count as
+    "up" would print a tunnel as up directly beside "Routing: Off". The named
+    service is listed when the list is
     short enough to read, because "1 on" without a name cannot be acted on.
     """
     node = root.get("system", {})
@@ -498,11 +497,26 @@ def vpn_tunnels():
     text = "%s on, %s up, %s off" % (on, up, off)
     entries = node.get("entries")
     if isinstance(entries, list):
-        named = [str(x.get("label", "")).strip() for x in entries
-                 if isinstance(x, dict) and str(x.get("state", "")).lower() != "off"]
-        named = [n for n in named if n]
+        named, unread = [], []
+        for x in entries:
+            if not isinstance(x, dict):
+                continue
+            label = str(x.get("label", "")).strip()
+            state = str(x.get("state", "")).strip()
+            if not label or state.lower() == "off":
+                continue
+            # A tunnel whose state could not be read arrives as "unknown (not readable: <reason>)".
+            # It is neither on nor off, so it is never named among the active tunnels (which would
+            # read as one being up); it is shown apart, as unknown, with its reason.
+            if state.lower().startswith("unknown"):
+                reason = state[len("unknown"):].strip()
+                unread.append(label + (" " + reason if reason else ""))
+                continue
+            named.append(label)
         if named and len(named) <= 4:
             text += " (" + ", ".join(named) + ")"
+        if unread:
+            text += "; unknown: " + ", ".join(unread)
     return text
 
 

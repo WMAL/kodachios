@@ -13,7 +13,7 @@
 #
 # Description:
 # The country groups the Tor pickers offer, MIRRORED from tor-switch's own
-# get_country_groups() in dashboard/hooks/rust/tor-switch/src/tor.rs. The binary
+# country groups (its get_country_groups() function). The binary
 # is the source of truth; this file is a cache of it so the window does not have
 # to shell out before it can draw its first row.
 #
@@ -22,7 +22,7 @@
 # that offers a country the binary would reject is worse than a window that
 # offers fewer, so the check exists and is cheap.
 
-# mirrored 2026-08-18 from get_country_groups() in tor-switch/src/tor.rs
+# mirrored from get_country_groups() in tor-switch/src/tor.rs
 import os
 
 GROUPS = {

@@ -1,0 +1,325 @@
+{
+  "schema_version": "1.1",
+  "id": "security-score-booster-undo",
+  "name": "security-score-booster-undo",
+  "description": "Turn off the settings the Security Score Booster switches on: DNS goes directly again instead of through Tor, the kill switch is disarmed, WireGuard is disconnected, keystroke anonymity and the RAM wipe on shutdown are turned off, the microphone, camera and Bluetooth are turned back on and the factory MAC address is restored. This also turns these off if you had them on before the booster ran. On an installed system the memory-clearing boot options the RAM wipe added (init_on_alloc and init_on_free) stay on. Network-fingerprint protection and IPv6-off are left as Kodachi ships them, and hardening and automatic updates stay on. Needs the Kodachi login.",
+  "metadata": {
+    "created": "2026-11-17T00:00:00Z",
+    "modified": "2026-11-17T00:00:00Z",
+    "version": "1.0"
+  },
+  "global_settings": {
+    "kill_policy": "continue",
+    "continue_policy": true,
+    "max_log_size": 10485760,
+    "default_timeout": 600,
+    "working_dir": "."
+  },
+  "steps": [
+    {
+      "id": 1,
+      "type": "command",
+      "cmd": "sudo tor-switch detorrify-system-nftables",
+      "description": "Stop routing traffic through Tor via nftables. DESTRUCTIVE: removes Tor protection immediately",
+      "condition": {
+        "type": "always"
+      },
+      "timeout": 600,
+      "confirm": false,
+      "nice_level": 0,
+      "command_id": "rust.tor-switch.detorrify-system-nftables",
+      "argv": [
+        "/usr/bin/sudo",
+        "-n",
+        "/opt/kodachi/dashboard/hooks/tor-switch",
+        "detorrify-system-nftables"
+      ],
+      "colonyops_safety": {
+        "danger_level": "critical",
+        "requires_auth": true,
+        "needs_sudo": true,
+        "execution_kind": "tauri-service",
+        "destructive": true,
+        "workflow_safe": false,
+        "shell_safe": true,
+        "confirm_copy": "Confirm 'RUN {id}' before this step: Stop routing traffic through Tor via nftables. DESTRUCTIVE: removes Tor protection immediately",
+        "rollback_hint": "Use a verified backup or the operation-specific recovery workflow; effects may be irreversible."
+      }
+    },
+    {
+      "id": 2,
+      "type": "command",
+      "cmd": "sudo health-control kill-switch-disarm",
+      "description": "Disarm the emergency kill switch",
+      "condition": {
+        "type": "always"
+      },
+      "timeout": 120,
+      "confirm": false,
+      "nice_level": 0,
+      "command_id": "rust.health-control.kill-switch-disarm",
+      "argv": [
+        "/usr/bin/sudo",
+        "-n",
+        "/opt/kodachi/dashboard/hooks/health-control",
+        "kill-switch-disarm"
+      ],
+      "colonyops_safety": {
+        "danger_level": "high",
+        "requires_auth": true,
+        "needs_sudo": true,
+        "execution_kind": "tauri-service",
+        "destructive": false,
+        "workflow_safe": true,
+        "shell_safe": true,
+        "confirm_copy": "Confirm this workflow step before execution: Disarm the emergency kill switch",
+        "rollback_hint": "Re-run the matching status command and restore the prior configuration if needed."
+      }
+    },
+    {
+      "id": 3,
+      "type": "command",
+      "cmd": "sudo routing-switch disconnect",
+      "description": "Disconnect the current proxy connection and restore normal routing",
+      "condition": {
+        "type": "always"
+      },
+      "timeout": 240,
+      "confirm": false,
+      "nice_level": 0,
+      "command_id": "rust.routing-switch.disconnect",
+      "argv": [
+        "/usr/bin/sudo",
+        "-n",
+        "/opt/kodachi/dashboard/hooks/routing-switch",
+        "disconnect"
+      ],
+      "colonyops_safety": {
+        "danger_level": "high",
+        "requires_auth": true,
+        "needs_sudo": true,
+        "execution_kind": "tauri-service",
+        "destructive": false,
+        "workflow_safe": true,
+        "shell_safe": true,
+        "confirm_copy": "Confirm this workflow step before execution: Disconnect the current proxy connection and restore normal routing",
+        "rollback_hint": "Re-run the matching status command and restore the prior configuration if needed."
+      }
+    },
+    {
+      "id": 4,
+      "type": "command",
+      "cmd": "sudo health-control kloak-disable",
+      "description": "Disable Kloak keyboard anonymization",
+      "condition": {
+        "type": "always"
+      },
+      "timeout": 120,
+      "confirm": false,
+      "nice_level": 0,
+      "command_id": "rust.health-control.kloak-disable",
+      "argv": [
+        "/usr/bin/sudo",
+        "-n",
+        "/opt/kodachi/dashboard/hooks/health-control",
+        "kloak-disable"
+      ],
+      "colonyops_safety": {
+        "danger_level": "high",
+        "requires_auth": true,
+        "needs_sudo": true,
+        "execution_kind": "tauri-service",
+        "destructive": false,
+        "workflow_safe": true,
+        "shell_safe": true,
+        "confirm_copy": "Confirm this workflow step before execution: Disable Kloak keyboard anonymization",
+        "rollback_hint": "Re-run the matching status command and restore the prior configuration if needed."
+      }
+    },
+    {
+      "id": 5,
+      "type": "command",
+      "cmd": "sudo health-control ram-wipe-disable",
+      "description": "Disable automatic RAM wiping",
+      "condition": {
+        "type": "always"
+      },
+      "timeout": 600,
+      "confirm": false,
+      "nice_level": 0,
+      "command_id": "rust.health-control.ram-wipe-disable",
+      "argv": [
+        "/usr/bin/sudo",
+        "-n",
+        "/opt/kodachi/dashboard/hooks/health-control",
+        "ram-wipe-disable"
+      ],
+      "colonyops_safety": {
+        "danger_level": "critical",
+        "requires_auth": true,
+        "needs_sudo": true,
+        "execution_kind": "tauri-service",
+        "destructive": true,
+        "workflow_safe": false,
+        "shell_safe": true,
+        "confirm_copy": "Confirm 'RUN {id}' before this step: Disable automatic RAM wiping",
+        "rollback_hint": "Use a verified backup or the operation-specific recovery workflow; effects may be irreversible."
+      }
+    },
+    {
+      "id": 6,
+      "type": "command",
+      "cmd": "sudo health-control offline-microphone --action enable",
+      "description": "Manage microphone device. disable mutes ALSA capture and every current non-monitor desktop-session source, writes the mute again to any source that reads back unmuted, succeeds only after two consecutive all-muted reads, then installs the persistent guard. enable reverses it. check reports the policy state. refresh-guard (run by the package upgrade) rewrites only the guard files an earlier release wrote, while the guard is installed and verifies, and changes nothing else",
+      "condition": {
+        "type": "always"
+      },
+      "timeout": 120,
+      "confirm": false,
+      "nice_level": 0,
+      "command_id": "rust.health-control.offline-microphone",
+      "argv": [
+        "/usr/bin/sudo",
+        "-n",
+        "/opt/kodachi/dashboard/hooks/health-control",
+        "offline-microphone",
+        "--action",
+        "enable"
+      ],
+      "colonyops_safety": {
+        "danger_level": "high",
+        "requires_auth": true,
+        "needs_sudo": true,
+        "execution_kind": "tauri-service",
+        "destructive": false,
+        "workflow_safe": true,
+        "shell_safe": true,
+        "confirm_copy": "Confirm this workflow step before execution: Manage microphone device. disable mutes ALSA capture and every current non-monitor desktop-session source, writes the mute again to any source that reads back unmuted, succeeds only after two consecutive all-muted reads, then installs the persistent guard. enable reverses it. check reports the policy state. refresh-guard (run by the package upgrade) rewrites only the guard files an earlier release wrote, while the guard is installed and verifies, and changes nothing else",
+        "rollback_hint": "Re-run the matching status command and restore the prior configuration if needed."
+      }
+    },
+    {
+      "id": 7,
+      "type": "command",
+      "cmd": "sudo health-control offline-webcam --action enable",
+      "description": "Manage webcam device",
+      "condition": {
+        "type": "always"
+      },
+      "timeout": 120,
+      "confirm": false,
+      "nice_level": 0,
+      "command_id": "rust.health-control.offline-webcam",
+      "argv": [
+        "/usr/bin/sudo",
+        "-n",
+        "/opt/kodachi/dashboard/hooks/health-control",
+        "offline-webcam",
+        "--action",
+        "enable"
+      ],
+      "colonyops_safety": {
+        "danger_level": "high",
+        "requires_auth": true,
+        "needs_sudo": true,
+        "execution_kind": "tauri-service",
+        "destructive": false,
+        "workflow_safe": true,
+        "shell_safe": true,
+        "confirm_copy": "Confirm this workflow step before execution: Manage webcam device",
+        "rollback_hint": "Re-run the matching status command and restore the prior configuration if needed."
+      }
+    },
+    {
+      "id": 8,
+      "type": "command",
+      "cmd": "sudo health-control offline-bluetooth --action enable",
+      "description": "Enable/disable/check Bluetooth service",
+      "condition": {
+        "type": "always"
+      },
+      "timeout": 120,
+      "confirm": false,
+      "nice_level": 0,
+      "command_id": "rust.health-control.offline-bluetooth",
+      "argv": [
+        "/usr/bin/sudo",
+        "-n",
+        "/opt/kodachi/dashboard/hooks/health-control",
+        "offline-bluetooth",
+        "--action",
+        "enable"
+      ],
+      "colonyops_safety": {
+        "danger_level": "high",
+        "requires_auth": true,
+        "needs_sudo": true,
+        "execution_kind": "tauri-service",
+        "destructive": false,
+        "workflow_safe": true,
+        "shell_safe": true,
+        "confirm_copy": "Confirm this workflow step before execution: Enable/disable/check Bluetooth service",
+        "rollback_hint": "Re-run the matching status command and restore the prior configuration if needed."
+      }
+    },
+    {
+      "id": 9,
+      "type": "command",
+      "cmd": "sudo health-control mac-reset-all",
+      "description": "Reset all MAC addresses to default",
+      "condition": {
+        "type": "always"
+      },
+      "timeout": 120,
+      "confirm": false,
+      "nice_level": 0,
+      "command_id": "rust.health-control.mac-reset-all",
+      "argv": [
+        "/usr/bin/sudo",
+        "-n",
+        "/opt/kodachi/dashboard/hooks/health-control",
+        "mac-reset-all"
+      ],
+      "colonyops_safety": {
+        "danger_level": "high",
+        "requires_auth": true,
+        "needs_sudo": true,
+        "execution_kind": "tauri-service",
+        "destructive": false,
+        "workflow_safe": true,
+        "shell_safe": true,
+        "confirm_copy": "Confirm this workflow step before execution: Reset all MAC addresses to default",
+        "rollback_hint": "Re-run the matching status command and restore the prior configuration if needed."
+      }
+    },
+    {
+      "id": 10,
+      "type": "command",
+      "cmd": "health-control security-score --json",
+      "description": "Calculate security score and get recommendations",
+      "condition": {
+        "type": "always"
+      },
+      "timeout": 120,
+      "confirm": false,
+      "nice_level": 0,
+      "command_id": "rust.health-control.security-score",
+      "argv": [
+        "/opt/kodachi/dashboard/hooks/health-control",
+        "security-score",
+        "--json"
+      ],
+      "colonyops_safety": {
+        "danger_level": "safe",
+        "requires_auth": false,
+        "needs_sudo": false,
+        "execution_kind": "tauri-service",
+        "destructive": false,
+        "workflow_safe": true,
+        "shell_safe": true,
+        "confirm_copy": "",
+        "rollback_hint": "Re-run the matching status command and restore the prior configuration if needed."
+      }
+    }
+  ]
+}

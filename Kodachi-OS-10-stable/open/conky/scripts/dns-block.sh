@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 
 # dns-block.sh
 # ===========================================================
@@ -31,19 +31,36 @@
 # stopped proxy does not advertise a resolver it is not using.
 #
 # One snapshot read for all five keys via conky_gateway_get_many, the same
-# batching route-mode.sh uses (live-ISO gaps b21/b25).
+# batching route-mode.sh uses.
 
 set -u
-# F19: answer from the snapshot-generation memo when nothing this script reads has
+# Answer from the snapshot-generation memo when nothing this script reads has
 # changed (conky-snapshot-memo.sh explains why the output is identical). Any doubt
 # falls through to the unchanged body below.
 if [[ -z "${CONKY_MEMO_INNER:-}" && -r "${BASH_SOURCE[0]%/*}/conky-snapshot-memo.sh" ]]; then
     . "${BASH_SOURCE[0]%/*}/conky-snapshot-memo.sh" && conky_memo_run "${BASH_SOURCE[0]}" "$@"
 fi
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# SCRIPT_DIR with no process when the script path is absolute and already canonical (conky
+# and the lua gauges call ~/.config/kodachi/conky/scripts/<name>, expanded): that directory
+# is exactly what `cd "$(dirname ...)" && pwd` prints. Any other path takes that form.
+_kd_sd="${BASH_SOURCE[0]%/*}"
+if [[ "${BASH_SOURCE[0]}" == /*/* && "$_kd_sd" != *//* && "$_kd_sd" != */. && "$_kd_sd" != */.. \
+      && "$_kd_sd" != */./* && "$_kd_sd" != */../* && "$_kd_sd" != *$'\n'* && -d "$_kd_sd" && -x "$_kd_sd" ]]; then
+    SCRIPT_DIR="$_kd_sd"
+else
+    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+fi
+unset _kd_sd
 # shellcheck source=/dev/null
 . "$SCRIPT_DIR/conky-gateway-common.sh" 2>/dev/null || true
-BIN=$(conky_gateway_find_binary 2>/dev/null || true)
+# The binary lookup with no subshell when the helper has its no-subshell form; a helper
+# without it (an older or a stub gateway file) takes the command-substitution form.
+BIN=""
+if declare -F conky_gateway_find_binary_into >/dev/null 2>&1; then
+    conky_gateway_find_binary_into BIN 2>/dev/null || true
+else
+    BIN=$(conky_gateway_find_binary 2>/dev/null || true)
+fi
 
 ROW_PREFIX='${voffset 6}${goto 5}${font Liberation Sans Narrow:size=10}'
 
@@ -81,18 +98,20 @@ servers="$(clean "${vals[3]}")"
 dnscrypt_state="$(clean "${vals[4]}")"
 
 # Never print an empty section: when nothing is known say so once.
+# Name servers and dnscrypt server names are printed through conky_text_escape:
+# conky re-parses ${execpi} output, so a "$" in a value is doubled (conky-gateway-common.sh).
 if [[ -z "$ns1$ns2$ns3" ]]; then
     printf '%s\n' "${ROW_PREFIX}"'${color1}N/A'
 else
     # Row 1: ns1 left, ns2 right (only when ns2 exists).
     if [[ -n "$ns2" ]]; then
-        printf '%s\n' "${ROW_PREFIX}"'${color1}'"${ns1:-$ns2}"'${alignr}${color1}'"${ns2}"
+        printf '%s\n' "${ROW_PREFIX}"'${color1}'"$(conky_text_escape "${ns1:-$ns2}")"'${alignr}${color1}'"$(conky_text_escape "$ns2")"
     else
-        printf '%s\n' "${ROW_PREFIX}"'${color1}'"${ns1}"
+        printf '%s\n' "${ROW_PREFIX}"'${color1}'"$(conky_text_escape "$ns1")"
     fi
     # Row 2: ns3 only when it exists. No blank rows.
     if [[ -n "$ns3" ]]; then
-        printf '%s\n' "${ROW_PREFIX}"'${color1}'"${ns3}"
+        printf '%s\n' "${ROW_PREFIX}"'${color1}'"$(conky_text_escape "$ns3")"
     fi
 fi
 
@@ -100,7 +119,7 @@ fi
 case "$dnscrypt_state" in
     On|Up)
         if [[ -n "$servers" ]]; then
-            printf '%s\n' "${ROW_PREFIX}"'${color3}Upstream: ${color1}'"${servers}"
+            printf '%s\n' "${ROW_PREFIX}"'${color3}Upstream: ${color1}'"$(conky_text_escape "$servers")"
         fi
         ;;
 esac

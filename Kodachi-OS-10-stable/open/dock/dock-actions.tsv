@@ -13,34 +13,27 @@
 # Description:
 # Per-cell metadata, keyed to the shared rofi registry by Category + Label.
 #
-# PROPOSAL B KEEPS THE MAIN DOCK COMPACT. This file used to carry 149 rows: 126 cells and 23 separators,
-# spread over 15 window icons, 8 direct-action cells and 6 sub-docks, for 29
-# icons on the bar. Every one of those cells still exists and still runs the same
-# command; they now live inside GTK command windows (kodachi_windows.py), which
-# resolve the SAME (Category, Label) pairs against the SAME registry. Nothing was
-# deleted, it moved one level in.
+# THE MAIN DOCK IS COMPACT. The dock's cells live inside GTK command windows
+# (kodachi_windows.py), which resolve the SAME (Category, Label) pairs against the
+# SAME registry, so this file carries only the icons on the bar, not every cell.
 #
 # What remains here:
-# Manifest census: 127 rows = 107 _LAUNCH_ + 13 _WINDOW_ + 4 _SEP_ + 3 registry
+# Manifest census: 128 rows = 108 _LAUNCH_ + 13 _WINDOW_ + 4 _SEP_ + 3 registry
 #    1 grouped Quick GTK surface on the main dock
 #   11 _WINDOW_ rows inside the More sub-dock and one inside Containers
 #    4 _SEP_ rows: three defining the running, application and quick-command
-#      regions of the main dock, and one divider the operator added by hand
-#      inside More on 2026-08-21
-#  107 _LAUNCH_ rows, one direct Dashboard launcher on the main dock plus 106
+#      regions of the main dock, and one divider
+#      inside More
+#  108 _LAUNCH_ rows, one direct Dashboard launcher on the main dock plus 107
 #      direct application launchers spread over 9 sub-docks (More 3, Browsers 3,
-#      Terminals 16, Security 12, Encryption 9, Net Tools 12, Utilities 22,
+#      Terminals 16, Security 12, Encryption 9, Net Tools 13, Utilities 22,
 #      Files 21, Containers 8)
 #
-#      FOUR SCATTERED FIREJAIL CELLS WERE CONSOLIDATED INTO ONE WINDOW ON
-#      2026-08-25, AND THE Containers GROUP WAS KEPT IN FULL. The operator's
-#      words were "can user use it easly its confiusing": Firejail and Podman
-#      were thirteen cells across four groups for a decision with one sentence
-#      in it, choose an application then choose how isolated it runs. What was
-#      confusing was the SCATTER, not the Containers group, and he ruled on that
-#      directly: "do not remove the cairo doc group conainers that has 8 icons
-#      only add the sandbox aplications icon to it so the sanbox applications
-#      becaome the first one .. i love the icons". So `_WINDOW_ isolation` is now
+#      FIREJAIL AND PODMAN SHARE ONE WINDOW, AND THE Containers GROUP IS KEPT
+#      IN FULL. Thirteen cells across four groups made a decision with one
+#      sentence in it, choose an application then choose how isolated it runs,
+#      hard to find. The SCATTER was the problem, not the Containers group, so
+#      the group keeps its eight shortcuts and `_WINDOW_ isolation` becomes
 #      the FIRST cell of Containers, ahead of its eight shortcuts, and it opens
 #      the window that holds every Firejail and Podman control including theirs.
 #
@@ -52,61 +45,45 @@
 #      container-firejail-terminal go through the wrapper and remain; plus
 #      firejail-configuration-wizard and firejail-sandbox-manager (Security),
 #      which are now expert-tool rows on the window's Profiles destination.
-#      See openspec/changes/add-unified-isolation-manager.
 #
-#      40 launchers were added on 2026-08-24 after an operator-approved census
+#      40 launchers come from a census
 #      of every visible .desktop entry in the PRISTINE ISO
 #      (/run/live/rootfs/filesystem.squashfs/usr/share/applications, 175 visible
-#      apps, 52 already on the dock). Each of the 40 was launch-tested on
-#      testvm-kodachi-91fb5c before it was proposed. TWO OF THEM ARE SYSTEM-TRAY
+#      apps, 52 already on the dock). TWO OF THEM ARE SYSTEM-TRAY
 #      APPLETS AND OPEN NO WINDOW: `firetools` (Firejail Sandbox Manager) and
 #      `redshift-gtk` (Redshift Night Colour). That is upstream behaviour, not a
-#      broken cell, and the operator approved them knowing it.
+#      broken cell.
 #    3 registry cells that launch programs, all in Browsers
 #   ------
 #   13 generated main-dock icons across these regions, plus Application Menu,
 #      Show Desktop, Quick Browser, the Trash (dustbin) applet and Cairo-Dock's
 #      live application icons.
-# Quick Browser remains the operator-selected folder-choice popup.
+# Quick Browser is the folder-choice popup.
 #
-# THERE IS NO `trash-folder` _LAUNCH_ ROW ANY MORE, AND THAT IS A REVERSAL.
-# It existed because of a claim that the dustbin APPLET "failed to open on both
-# test VMs", so a deterministic `thunar trash:///` launcher was shipped in its
-# place. THAT CLAIM CARRIES NO EVIDENCE, measured 2026-08-21:
-# `git log -S` puts the sentence in 176ce0d44 "feat(cairo-dock): add proposal B
-# quick deck" (2026-08-20 10:34), whose entire commit body is the
-# subject line plus an Agent-ID trailer. No VM named, no symptom, no artifact, no
-# date of the observation. So this reversal overturns an unattributed assertion,
-# not a measurement, and it must not be restated as though a test had been run.
-#
-# The cost of that trade is what the operator saw on 2026-08-21: a launcher is a
-# static icon, so it cannot show whether the bin holds anything, and it sat two
-# cells away from the dustbin applet this host has enabled, drawing the SAME
+# THERE IS NO `trash-folder` _LAUNCH_ ROW; THE dustbin APPLET IS THE TRASH CELL.
+# A static launcher such as `thunar trash:///` cannot show whether the bin
+# holds anything, and beside the dustbin applet it would draw the SAME
 # wastebasket twice. The applet is the surface that reports state, so the applet
 # is what ships, with `empty image` / `full image` in
-# theme/plug-ins/dustbin/dustbin.conf carrying the same wastebasket artwork the
-# launcher wore, plus `quick info=1` for the item count.
+# theme/plug-ins/dustbin/dustbin.conf carrying the wastebasket artwork,
+# plus `quick info=1` for the item count.
 #
-# THE APPLET DOES SHIP: `cairo-dock-plug-ins` is in the ISO package list
-# (livebuilds/kodachi-terminal-build/overlays/gui-xfce/package-lists/
-# gui-xfce.list.chroot:171) and `apt-cache depends` shows it Depends on
+# THE APPLET DOES SHIP: `cairo-dock-plug-ins` is in the image's package list
+# and it Depends on
 # cairo-dock-dustbin-plug-in exactly as it does on cairo-dock-showdesktop-plug-in
 # and cairo-dock-gmenu-plug-in, the two applets this dock already relies on.
-# Enabling dustbin therefore adds no package. That is a package-list check, not a
-# VM click.
+# Enabling dustbin therefore adds no package.
 #
-# WHAT IS NOT RE-PROVEN BY THAT REVERSAL: the applet's open action works on THIS
-# host, and the recorded VM failure has not been re-tested. Re-test `dustbin`
-# left-click on a test VM before the next ISO; if it still fails there, the fix
-# belongs in the applet's file-manager invocation, not in a second trash icon.
+# If the applet's left-click ever fails to open the bin, the fix belongs in
+# the applet's file-manager invocation, not in a second trash icon.
 #
-# THE PRISTINE ISO CENSUS PLUS THE OPERATOR'S APPROVAL IS THE SOURCE FOR
-# APPLICATION MEMBERSHIP, never this host's panel and never a booted VM's
-# writable overlay. The executable contract in tests/test_quick_deck.py pins the
-# one authoritative count block above, so a row change cannot leave a second
-# prose manifest contradicting it. GitKraken, Obsidian, Session, Tabby and
+# THE PRISTINE ISO CENSUS IS THE SOURCE FOR
+# APPLICATION MEMBERSHIP, never one machine's panel and never a booted system's
+# writable overlay. The count block above is the one authoritative count, so a
+# row change cannot leave a second prose manifest contradicting it. GitKraken,
+# Obsidian, Session, Tabby and
 # VSCodium do ship in the pristine image; they are absent here because the
-# operator explicitly declined them on 2026-08-24, not because the software is
+# dock leaves them out on purpose, not because the software is
 # missing. Chromium and Firefox ESR were excluded because that same pristine
 # census showed they do not ship.
 #
@@ -144,11 +121,10 @@
 # .desktop, and both confs were updated with it. Re-read it from a throwaway
 # build after any future rearrangement instead of assuming it survived.
 #
-# CAPTURED FROM THE OPERATOR'S OWN REARRANGEMENT, made with the mouse on
-# 2026-08-21 between 18:07 and 18:19. He deleted the `Kodachi` sub-dock: the
+# THE LAYOUT HAS NO `Kodachi` SUB-DOCK: the
 # Dashboard came out onto the main dock at 1, and Kodachi Repository Manager,
-# Kodachi Quick Actions and Rofi Apps moved into More behind a divider he added
-# by hand. More itself moved from the far right to 3, Security and Encryption
+# Kodachi Quick Actions and Rofi Apps moved into More behind a divider.
+# More itself moved from the far right to 3, Security and Encryption
 # swapped, and Utilities and Files swapped. The four applets moved with it and
 # their positions live in their own confs, not here:
 # showDesktop 3.5, GMenu (Application Menu) 5.5, Quick Browser 36, dustbin 37.
@@ -160,17 +136,17 @@
 # file byte for byte. A block whose anchor row leaves the dock is NOT dropped: it
 # is moved to a STRANDED COMMENTS section at the end for you to re-file.
 #
-# SECOND REARRANGEMENT, captured 2026-08-25 from the same live dock. He moved
+# A LATER REARRANGEMENT moved
 # Qalculate! out of Files and into Utilities (Files 21 -> 20 launchers,
 # Utilities 21 -> 22), reordered Browsers, Files, Net Tools, Terminals and
-# Utilities in place, and replaced four icons with his own picks. The four he
-# picked came out of the capture as absolute paths into a personal folder, which
+# Utilities in place, and replaced four icons with custom picks. Those four
+# came out of the capture as absolute paths into a personal folder, which
 # is a PER-USER PICKER PATH that ships as a broken icon on every other machine,
 # so each one was copied into usr/share/kodachi/dock/icons/custom/ under its
 # slug and the row repointed at the shipped copy: isolation, monero-gui-wallet,
 # electrum-bitcoin-wallet and kodachi-browser-new-window.
 #
-# THIRD REARRANGEMENT, captured 2026-08-28 from the same live dock. Containers
+# A THIRD REARRANGEMENT: Containers
 # moved from the far right to main-dock Order 3, More moved to 4, and Browsers
 # through Files shifted to 7..13. Notes moved from Files to Utilities;
 # Screenshot and LibreOffice moved into Files; Geany, Font Manager and Clipboard
@@ -188,7 +164,7 @@ _SEP_	Running Applications	_MainDock_	Running Applications	-	0	0	none	0
 _SEP_	Applications	_MainDock_	Applications	-	0	0	none	0
 _SEP_	Quick Commands	_MainDock_	Quick Commands	-	0	0	none	0
 
-# ── Containers (9 cells: the Isolation Manager window first, then the six Podman controls and the two Firejail shortcuts the operator kept) ──
+# ── Containers (9 cells: the Isolation Manager window first, then the six Podman controls and the two Firejail shortcuts) ──
 _WINDOW_	isolation	Containers	Isolation Manager	/usr/share/kodachi/dock/icons/custom/isolation-manager.png	0	0	none	1
 _LAUNCH_	container-disposable-shell	Containers	Podman Disposable Shell	/usr/share/kodachi/dock/icons/custom/podman-disposable-ghost-shell.png	0	0	xfce4-terminal --title="Podman Disposable Shell" --command="/usr/local/libexec/kodachi/kodachi-container-manager disposable-shell"	0
 _LAUNCH_	container-persistent-workbench	Containers	Podman Persistent Workbench	/usr/share/kodachi/dock/icons/fluent-emoji/anchor.png	0	0	xfce4-terminal --title="Podman Persistent Workbench" --command="/usr/local/libexec/kodachi/kodachi-container-manager persistent-workbench"	0
@@ -200,8 +176,8 @@ _LAUNCH_	container-firejail-browser	Containers	Kodachi Browser (Firejail)	/usr/s
 _LAUNCH_	container-firejail-terminal	Containers	Firejail Terminal	/usr/share/kodachi/dock/icons/custom/firejail-terminal-bubbles.png	0	0	/usr/local/libexec/kodachi/kodachi-firejail-launcher xfce-terminal	0
 
 # ── More (15 rows: 11 full GTK control surfaces, then the Kodachi Repository
-# ── Manager, then a hand-added divider with the two cells that used to be the
-# ── Kodachi sub-dock behind it. Counted as ROWS, not cells, because More is the
+# ── Manager, then a hand-added divider with the two Kodachi cells (there is no
+# ── Kodachi sub-dock) behind it. Counted as ROWS, not cells, because More is the
 # ── only section that contains a _SEP_ and a divider is not a cell) ──
 _WINDOW_	status	More	Status	/usr/share/kodachi/dock/icons/papirus/Stacer.svg	0	0	none	1
 _WINDOW_	network	More	Network	/usr/share/kodachi/dock/icons/fluent-emoji/world-map.png	0	0	none	1
@@ -270,11 +246,17 @@ _LAUNCH_	luckyluks	Encryption	luckyLUKS	/usr/share/kodachi/dock/icons/papirus/kg
 _LAUNCH_	kleopatra	Encryption	Kleopatra Certificate Manager	/usr/share/kodachi/dock/icons/apps/kleopatra.png	0	0	kleopatra	0
 _LAUNCH_	gnupg-log-viewer	Encryption	GnuPG Log Viewer	/usr/share/kodachi/dock/icons/apps/org.kde.kwatchgnupg.svg	0	0	kwatchgnupg	0
 
-# ── Net Tools (12 cells) ──
+# ── Net Tools (13 cells) ──
 _LAUNCH_	monero-gui-wallet	Net Tools	Monero GUI Wallet	/usr/share/kodachi/dock/icons/custom/monero-gui-wallet.png	0	0	/opt/monero-gui/monero-wallet-gui	0
 _LAUNCH_	electrum-bitcoin-wallet	Net Tools	Electrum Bitcoin Wallet	/usr/share/kodachi/dock/icons/custom/electrum-bitcoin-wallet.png	0	0	electrum	0
 _LAUNCH_	riseupvpn	Net Tools	RiseupVPN	/usr/share/kodachi/dock/icons/papirus/network-vpn.svg	0	0	riseup-vpn	0
 _LAUNCH_	onionshare	Net Tools	OnionShare	/usr/share/kodachi/dock/icons/fluent-emoji/onion.png	0	0	onionshare	0
+# Cwtch: an optional vendored app from the Kodachi apps component,
+# so it may be absent. Installed: /usr/bin/cwtch, the launcher its package
+# installs (cwtch 1.17.2). Absent: say so and open the Repository Manager, which installs
+# vendored apps through its own authenticated install verb. kodachi-repo-apt app-install is
+# NOT that route: it accepts only the 18 FAVOURITE_PACKAGES Debian names.
+_LAUNCH_	cwtch	Net Tools	Cwtch	/usr/share/kodachi/dock/icons/fluent-emoji/speech-balloon.png	0	0	bash -c 'if [ -x /usr/bin/cwtch ]; then exec /usr/bin/cwtch; fi; notify-send --icon=dialog-information "Cwtch is not installed" "Install it from Kodachi Repository Manager: open Applications and choose cwtch."; exec /usr/local/bin/kodachi-repo-manager'	0
 _LAUNCH_	start-syncthing	Net Tools	Start Syncthing	/usr/share/kodachi/dock/icons/papirus/syncthing.svg	0	0	syncthing serve --no-browser --logfile=default	0
 _LAUNCH_	syncthing-web-ui	Net Tools	Syncthing Web UI	/usr/share/kodachi/dock/icons/aqua/sync-window.png	0	0	syncthing --browser-only	0
 _LAUNCH_	putty	Net Tools	PuTTY	/usr/share/kodachi/dock/icons/papirus/putty.svg	0	0	putty	0

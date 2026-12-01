@@ -168,7 +168,7 @@
       "id": 5,
       "type": "command",
       "cmd": "tor-switch test-bridges",
-      "description": "Validate stored bridge lines and report obfs4proxy availability (read-only)",
+      "description": "Validate stored bridge lines and report whether the transport's plugin is installed (read-only)",
       "condition": {
         "type": "always"
       },
@@ -198,7 +198,7 @@
       "id": 6,
       "type": "command",
       "cmd": "tor-switch list-bridges",
-      "description": "List stored bridge configuration and detected obfs4proxy path",
+      "description": "List stored bridge configuration, its transport and the plugin found for it",
       "condition": {
         "type": "always"
       },

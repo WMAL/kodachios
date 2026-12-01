@@ -149,7 +149,7 @@ dofile(os.getenv(\"HOME\") .. \"/.config/kodachi/conky/lua/gauge-styles.lua\")" 
 reload_conky() {
     echo -e "${BLUE}Reloading Conky...${NC}"
 
-    # Prefer the panel launcher (round 12, 2026-10-06): it starts the gauges from the runtime config at
+    # Prefer the panel launcher: it starts the gauges from the runtime config at
     # the computed position AND starts the click-through watcher, so the reloaded panel does not take
     # mouse clicks meant for the desktop icons under it. The direct start below is the fallback for a
     # tree without the launcher.

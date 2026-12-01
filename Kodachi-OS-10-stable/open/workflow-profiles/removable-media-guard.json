@@ -150,7 +150,7 @@
     },
     {
       "type": "command",
-      "cmd": "sudo health-control offline-usb-storage --action check --json",
+      "cmd": "health-control offline-usb-storage --action check --json",
       "description": "Manage USB storage devices",
       "condition": {
         "type": "always"
@@ -163,7 +163,7 @@
       "colonyops_safety": {
         "danger_level": "high",
         "requires_auth": true,
-        "needs_sudo": true,
+        "needs_sudo": false,
         "execution_kind": "tauri-service",
         "destructive": false,
         "workflow_safe": true,
@@ -174,8 +174,6 @@
       "id": 5,
       "command_id": "rust.health-control.offline-usb-storage",
       "argv": [
-        "/usr/bin/sudo",
-        "-n",
         "/opt/kodachi/dashboard/hooks/health-control",
         "offline-usb-storage",
         "--action",

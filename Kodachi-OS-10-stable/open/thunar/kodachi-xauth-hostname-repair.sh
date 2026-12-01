@@ -38,7 +38,7 @@
 # cookie. Root is not in that list, so every root GUI dies with
 # "cannot open display".
 #
-# MEASURED 2026-09-07 on a test VM, live ISO <lab-host>, four arms, one run,
+# On live ISO <lab-host>, four arms, one run,
 # same binary, same display, and the SAME COOKIE VALUE in every arm. The X
 # access-control grant for root was removed for the test and restored after, or
 # the run would have been vacuous (it was, the first time: with
@@ -49,11 +49,11 @@
 #     C  control, desktop user                                  CONNECTS
 #     D  negative control, root, nonexistent cookie file        REFUSED
 #
-# Only the entry NAME differed between A and B. Independently reported by
-# a reviewer from a test VM, reproduced here on a different box.
+# Only the entry NAME differed between A and B. The same holds on
+# a second, different machine.
 #
 # THERE IS NO HOSTNAME-INDEPENDENT ENTRY TO WRITE INSTEAD, which is why this is a
-# repair and not a one-time change of the cookie's name. Measured in the same
+# repair and not a one-time change of the cookie's name. In the same
 # run, all five forms carrying the identical cookie value:
 #
 #     kodachi/unix:0        (ships)   REFUSED

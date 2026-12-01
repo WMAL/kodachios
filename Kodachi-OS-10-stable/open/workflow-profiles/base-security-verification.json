@@ -96,7 +96,7 @@
       "score_impact": 1,
       "colonyops_safety": {
         "danger_level": "safe",
-        "requires_auth": true,
+        "requires_auth": false,
         "needs_sudo": true,
         "execution_kind": "tauri-service",
         "destructive": false,

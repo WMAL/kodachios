@@ -58,18 +58,18 @@ readonly MAX_DELAY=45
 readonly REQUEST_TIMEOUT=20
 # COVER THAT NAMES A BROWSER THIS MACHINE DOES NOT RUN IS NOT COVER.
 #
-# This was a frozen `rv:128.0 ... Firefox/128.0` string, chosen when Firefox
-# 128 ESR was current and never revisited. MEASURED 2026-09-04 on the live
-# <lab-host> ISO, a test VM, by pointing the shipped browser at a local
-# one-shot HTTP listener and reading the request header it actually sent:
+# A frozen `rv:128.0 ... Firefox/128.0` string, chosen when Firefox
+# 128 ESR was current, goes stale. Pointing the shipped browser of the
+# <lab-host> ISO at a local
+# one-shot HTTP listener and reading the request header it actually sends:
 #
 #     /usr/local/bin/librewolf --version   ->  LibreWolf 155.0-1
-#     User-Agent it sent                   ->  Mozilla/5.0 (X11; Linux x86_64;
+#     User-Agent it sends                  ->  Mozilla/5.0 (X11; Linux x86_64;
 #                                              rv:155.0) Gecko/20100101 Firefox/155.0
 #
 # So it reports its REAL major and does not spoof to an ESR line, and the
-# decoy's constant differed from the user's real traffic by 27 major versions.
-# Every cover request was separable from every real request by one header,
+# frozen constant would differ from the user's real traffic by 27 major versions.
+# Every cover request would be separable from every real request by one header,
 # which is the one thing cover traffic must not be. The file's own header
 # already treats a flat request rate as a signature for the same reason.
 #
@@ -82,14 +82,13 @@ readonly REQUEST_TIMEOUT=20
 # THE REAL BINARY FIRST, NEVER THE KODACHI WRAPPER, AND UNDER A TIMEOUT.
 #
 # `/usr/local/bin/librewolf` looks like the browser and is a 60-line /bin/sh
-# wrapper written by overlays/gui-xfce/hooks/live/9600-apply-xfce-customizations
-# .hook.chroot:429. It has NO `--version` fast path: it runs `mkdir -p
+# wrapper that Kodachi installs. It has NO `--version` fast path: it runs `mkdir -p
 # "$HOME/Desktop"`, cd's there, picks a profile directory, and execs through
 # kodachi-hmalloc-exec, and when EUID is 0 it goes out through `runuser` with
 # DISPLAY, XAUTHORITY and a dbus address. `/usr/bin/librewolf` is the binary
 # that wrapper itself execs, so it prints the SAME version string with none of
-# that work. Asking the wrapper was measured to work and was still wrong: it
-# was the longest path to a string the short path already has.
+# that work. Asking the wrapper works and is still wrong: it
+# is the longest path to a string the short path already has.
 #
 # `timeout 5` because this substitution runs at LOAD TIME below, before the
 # verb is even parsed, so a browser that wedges would hang `stop` as well as
@@ -117,22 +116,22 @@ readonly USER_AGENT="$(decoy_user_agent)"
 # Large, high-traffic, non-sensitive destinations. Requesting these looks like
 # ordinary browsing and does not associate the user with any niche interest.
 #
-# EVERY URL HERE WAS MEASURED, NOT ASSUMED. On 2026-08-29, 136 candidates were
-# fetched with the exact user agent and timeout below, across three rounds, and
-# only those answering HTTP 200 were kept. 93 survived. Any entry that failed on
-# one round was re-probed at least three times before being judged, because a
+# EVERY URL HERE IS CHECKED, NOT ASSUMED. A larger set of candidates was
+# fetched with the exact user agent and timeout below, several times over, and
+# only those answering HTTP 200 were kept: 93 of 136. Any entry that failed on
+# one attempt was re-probed at least three times before being judged, because a
 # single refusal is as likely to be a rate limit as a policy.
 #
-# That round removed two entries this list used to ship:
+# Two former entries are out for that reason:
 # https://www.reuters.com/ answers 401 and https://stackoverflow.com/questions
-# answers 403 to a non-browser client, so 2 of the previous 12 targets had been
-# generating refusals rather than cover. A refusal is a short, uniform response,
+# answers 403 to a non-browser client, so they generate
+# refusals rather than cover. A refusal is a short, uniform response,
 # which is weaker cover than a real page and is itself a small pattern.
 #
 # A 000 IS WORSE THAN A REFUSAL AND IS THE ONE `check` ROW YOU MUST NOT IGNORE.
 # 000 means no HTTP response at all: DNS, TCP or TLS never completed, so the
 # worker blocks for the FULL REQUEST_TIMEOUT below on every draw of that target.
-# https://www.gnu.org/ was dropped for exactly this on 2026-08-29: its host
+# https://www.gnu.org/ is not in the table for exactly this reason: its host
 # 209.51.188.116 stopped answering ICMP and TCP 80/443 entirely, while
 # https://www.fsf.org/ (same organisation, already in this table) kept answering
 # 200, so it was the target and not the network. `check`'s REPLACE rows are not
@@ -160,12 +159,11 @@ readonly USER_AGENT="$(decoy_user_agent)"
 #      the list wrongly later. Activism, health, legal, immigration and
 #      financial-distress destinations are all excluded by it.
 #
-#      THE TABLE ONCE VIOLATED THIS RULE AND THE VIOLATION SURVIVED REVIEW.
-#      An earlier revision shipped https://www.who.int/ and
-#      https://www.ncbi.nlm.nih.gov/ while this very paragraph named health as
-#      an excluded class. NCBI is PubMed, the most identifiable
-#      biomedical-literature destination there is. Both were removed on
-#      2026-08-29. Recorded here rather than quietly fixed, because a rule
+#      THE TABLE MUST MATCH THIS RULE, ENTRY BY ENTRY.
+#      https://www.who.int/ and
+#      https://www.ncbi.nlm.nih.gov/ are left out because this paragraph names health as
+#      an excluded class: NCBI is PubMed, the most identifiable
+#      biomedical-literature destination there is. A rule
 #      contradicted by its own table is WEAKER than no rule: the next
 #      maintainer reads the entries, not the prose.
 #
@@ -179,9 +177,7 @@ readonly USER_AGENT="$(decoy_user_agent)"
 #      precisely the association Rule 2 exists to prevent. A weaker version of
 #      the same shape applies to the six US federal URLs here, five distinct
 #      .gov domains (nasa, noaa, nps, usgs, weather), which form a recognisable
-#      cluster. Counted rather than estimated: an earlier revision of this
-#      paragraph said seven, which was wrong under every reading, and a file
-#      this precise about its own numbers cannot be loose about that one.
+#      cluster.
 #
 #      This is an ACCEPTED, DOCUMENTED RISK and not an oversight, because the
 #      alternative (a table with no news in it) is poor cover for ordinary
@@ -199,7 +195,7 @@ readonly USER_AGENT="$(decoy_user_agent)"
 #      so is the point: a documented risk whose mitigation nobody can reach is
 #      an undocumented risk with extra words.
 #   3. Large and stable enough that one more request is unremarkable to the
-#      operator of the site as well as to an observer of the user.
+#      owner of the site as well as to an observer of the user.
 readonly TARGETS=(
     # Reference and libraries
     "https://www.wikipedia.org/"
@@ -319,8 +315,8 @@ readonly TARGETS=(
 
 # ── Session shape: WHAT WAS MISSING, and only that ────────────────────────────
 #
-# Two properties this generator did not have, both taken from a survey of what
-# else exists (2026-08-29). Nothing else from that survey was adopted: the
+# Two properties a cover generator needs that a uniform loop lacks. Other
+# approaches were considered and not adopted: the
 # alternatives that forge tracking cookies, rotate their own proxies or
 # randomise DNT per request were rejected, the first two because they change
 # what leaves the machine and the third because randomising a header every real
@@ -403,8 +399,8 @@ category_start() {
 # keyboard, and a UTC curve would put the quiet period in the middle of their
 # afternoon.
 #
-# Set KODACHI_DECOY_DIURNAL=0 to pin this at 100, which exists so the timing
-# can be tested deterministically. It is not a documented user setting.
+# Set KODACHI_DECOY_DIURNAL=0 to pin this at 100, which makes the timing
+# deterministic. It is not a documented user setting.
 diurnal_percent() {
     if [[ "${KODACHI_DECOY_DIURNAL:-1}" == "0" ]]; then
         printf '100\n'
@@ -442,8 +438,8 @@ running_pid() {
     # whose command line contains it. That is not identity, and `verb_stop`
     # kills whatever it returns.
     #
-    # This is the same defect shape that cost this lane a verification round
-    # when a `pkill -f` pattern matched its own ssh shell. Requiring the
+    # A `pkill -f` style pattern matching its own ssh shell is the same defect
+    # shape. Requiring the
     # `--worker` token, which only the background generator carries, makes it
     # an identity check rather than a mention check. Read with tr because
     # /proc cmdline is NUL separated, so a plain grep cannot see argument
@@ -451,12 +447,12 @@ running_pid() {
     local argv
     argv="$(tr '\0' ' ' <"/proc/${pid}/cmdline" 2>/dev/null)" || return 1
     #
-    # MATCH OUR OWN BASENAME, NOT A HARDCODED ONE. An inspector proved by
-    # accident that a hardcoded literal makes this rename-fragile in a way that
-    # fails SILENTLY: running the script under any other filename made every
-    # start report "failed to start" while the worker was genuinely running,
-    # and stop could never reach it. An orphan generator with no
-    # operator-visible handle. Not reachable in production, because the path is
+    # MATCH OUR OWN BASENAME, NOT A HARDCODED ONE. A hardcoded literal
+    # makes this rename-fragile in a way that
+    # fails SILENTLY: running the script under any other filename makes every
+    # start report "failed to start" while the worker is genuinely running,
+    # and stop can never reach it. An orphan generator with no
+    # user-visible handle. Not reachable in production, because the path is
     # fixed at /usr/local/libexec/kodachi/kodachi-decoy-traffic, but a future
     # wrapper or rename would convert it into exactly that, and nothing would
     # say so. Deriving the name keeps the identity check strict without the
@@ -559,12 +555,12 @@ worker_loop() {
         # with an explicit cap, so the property is stated in the command that
         # has to honour it.
         # BOUND THE REQUEST, NOT ONLY THE SLEEP. Clamping the inter-request
-        # sleep fixed the common case but left the real worst case at
+        # sleep handles the common case but leaves the real worst case at
         # REQUEST_TIMEOUT: the deadline is tested at the top of this loop, so a
         # request that starts one second before it may still run the full 20
-        # seconds past it. Two measured runs stopping 1s and 0s late were
-        # SAMPLES, not the bound, and reporting them as the bound overstated
-        # the fix. Capping curl's own --max-time to the time remaining makes
+        # seconds past it. A run that stops 1s or 0s late is a
+        # SAMPLE, not the bound, and reporting it as the bound would overstate
+        # the guarantee. Capping curl's own --max-time to the time remaining makes
         # the deadline an actual guarantee rather than a typical outcome.
         local budget="$REQUEST_TIMEOUT"
         if [[ "$deadline" -ne 0 ]]; then
@@ -622,10 +618,10 @@ worker_loop() {
         # NEVER SLEEP PAST THE DEADLINE. The deadline is only tested at the top
         # of this loop, so an unclamped sleep keeps the process alive, and the
         # Identity switch reporting RUNNING, for up to MAX_DELAY seconds after
-        # the run was supposed to end. MEASURED 2026-08-29 before this clamp: a
-        # `--minutes 1` run stopped at 16:37:12 against a 16:36:39 deadline, 33
+        # the run was supposed to end. Without the clamp, a
+        # `--minutes 1` run can stop 33
         # seconds late on a 60 second run. The dock's "Decoy Traffic 5 Minutes"
-        # cell had the same overshoot in absolute terms.
+        # cell would have the same overshoot in absolute terms.
         #
         # Clamping here rather than shortening MAX_DELAY keeps the request
         # spacing untouched for the normal run-until-stopped case, which is what
@@ -655,8 +651,8 @@ worker_loop() {
 
 # ── Live numbers for the terminal view ───────────────────────────────────────
 #
-# The operator asked for the terminal view to show real gauges and numbers
-# rather than a bare log tail. Everything below is READ-ONLY instrumentation:
+# The terminal view shows real gauges and numbers rather than a bare log
+# tail. Everything below is READ-ONLY instrumentation:
 # it changes no request, adds no dependency (bash, coreutils and /proc only)
 # and cannot alter what leaves the machine.
 #
@@ -682,11 +678,10 @@ write_stats() {
 # READ AND VALIDATE IN ONE PLACE. `stat_value X || printf '0'` only covers a
 # MISSING key; it does nothing about a key present with a non-numeric value, and
 # under `set -u` the very next arithmetic test aborts the whole panel. Hardening
-# gauge() and human_bytes() did not help, because `[[ "$dl" -gt 0 ]]` in the
+# gauge() and human_bytes() alone does not help, because `[[ "$dl" -gt 0 ]]` in the
 # render loop fires before either is called.
 #
-# That was fixing the two instances I had been shown instead of the class. This
-# is the class: every numeric field goes through here, once, and a corrupt or
+# So every numeric field goes through here, once, and a corrupt or
 # half-written stats file degrades the panel to zeros rather than killing it.
 stat_num() {
     local v
@@ -761,7 +756,7 @@ human_bytes() {
 human_time() {
     local t="${1:-0}"
     # Third member of the same family as gauge() and human_bytes(), and the one
-    # I missed when I fixed those two by name rather than by class.
+    # easiest to miss, so it is handled here too.
     [[ "$t" =~ ^[0-9]+$ ]] || t=0
     printf '%02d:%02d:%02d' $((t/3600)) $(((t%3600)/60)) $((t%60))
 }
@@ -797,11 +792,11 @@ verb_start() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --minutes)
-                # REQUIRE THE VALUE. `--minutes` with nothing after it used to
+                # REQUIRE THE VALUE. `--minutes` with nothing after it must not
                 # fall back to 0, which is the sentinel for "run until stopped",
                 # so a truncated dock cell would silently start an UNBOUNDED
-                # generator. `--minutes abc` and `--minutes -3` were both
-                # rejected, so the missing value was the one case treated more
+                # generator. `--minutes abc` and `--minutes -3` are both
+                # rejected, and a missing value must not be treated more
                 # leniently than a wrong one.
                 if [[ $# -lt 2 ]]; then
                     printf -- '--minutes requires a value in whole minutes\n' >&2
@@ -940,17 +935,17 @@ verb_stop() {
 
 # ── JSON, because the GTK switch cannot read prose ────────────────────────────
 #
-# The Identity window drew this row as "unreadable" and could never remember its
-# position, which the operator reported on 2026-08-23 together with "nothing
-# happens when you enable it". Both halves are the same cause.
+# The Identity window cannot draw this row or remember its
+# position, and enabling it appears to do nothing, unless the status verb speaks JSON.
+# Both halves have the same cause.
 #
 # kodachi-command-window read_switch() resolves the row's check command, appends
 # `--json`, and reads a boolean out of `payload["data"]`, accepting the names
 # is_enabled / enabled / is_active / active / is_running / running. It
-# DELIBERATELY refuses to sniff prose: an earlier version did, and "Decoy
+# DELIBERATELY refuses to sniff prose: "Decoy
 # traffic: STOPPED" versus "not running" is exactly the kind of sentence that
 # reads backwards to a substring test. So a status verb with no --json is not a
-# cosmetic gap, it is the reason the control cannot show the state that IS.
+# cosmetic gap, it would stop the control showing the state that IS.
 #
 # `is_running` is the honest key here: this is a process, not a persisted
 # setting, and the switch is claiming only that the generator is up.
@@ -987,28 +982,28 @@ status_json() {
     printf ']},"timestamp":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 }
 
-# ── The live view the operator asked for ─────────────────────────────────────
+# ── The live view ────────────────────────────────────────────────────────────
 #
-# "this should show the terminal window and show the decoy traffic while its
-# working" , 2026-08-23. `status` tails eight lines once and exits, which tells
+# The user can watch the decoy traffic in a terminal window while it runs.
+# `status` tails eight lines once and exits, which tells
 # you the generator is up and nothing about what it is doing. This follows the
 # log until the window is closed.
 #
 # `tail -F`, not `-f`: verb_start truncates the log with `: >"$LOG_FILE"`, and
 # plain `-f` holds the old offset and then prints nothing for the rest of the
-# session, which would reproduce the exact "nothing happens" complaint one level
+# session, and the window would look as if nothing happens one level
 # down.
 verb_watch() {
     mkdir -p "$STATE_DIR"
     : >>"$LOG_FILE"
 
-    # Non-interactive callers (a pipe, a test harness, a capture) get ONE frame
+    # Non-interactive callers (a pipe, a test, a capture) get ONE frame
     # and exit rather than an endless stream of redraws. A dashboard that only
-    # works on a tty is a dashboard nobody can test.
-    # THE VERB I MISSED. Every other verb rejects an argument it does not
-    # understand; this one silently ignored anything, so `watch --bogus` and
-    # `watch --once extra` both exited 0. I hardened the verbs I had listed and
-    # then published "7 of 7 rejection cases exit 1" without testing this one.
+    # works on a tty is a dashboard nothing else can read.
+    # EVERY VERB REJECTS AN ARGUMENT IT DOES NOT UNDERSTAND, this one included, so
+    # `watch --bogus` and
+    # `watch --once extra` both exit 1 rather than silently ignoring the extra
+    # argument.
     if [[ $# -gt 1 || ( $# -eq 1 && "${1:-}" != "--once" ) ]]; then
         printf 'Unknown option: %s\n' "${2:-${1:-}}" >&2
         return 1
@@ -1078,12 +1073,12 @@ verb_watch() {
         [[ "$first" -eq 1 ]] && { d_rx=0; d_tx=0; first=0; }
         prev_rx="$rx"; prev_tx="$tx"
 
-        # COMPOSE THE WHOLE FRAME, THEN WRITE IT ONCE. The previous form
-        # cleared the screen and then printed thirty lines one at a time, so
+        # COMPOSE THE WHOLE FRAME, THEN WRITE IT ONCE. Clearing the screen
+        # and then printing thirty lines one at a time means
         # anything looking at the terminal between the clear and the last line
-        # saw a half-drawn panel. Measured 2026-08-29 on the test VM: a
-        # screenshot caught a frame holding 3 of its 8 recent rows, while four
-        # consecutive --once renders all produced 8. The reader sees the same
+        # sees a half-drawn panel: a
+        # screenshot can catch a frame holding 3 of its 8 recent rows, while
+        # --once renders always produce 8. The reader sees the same
         # thing as a flash of blank every second.
         #
         # Home the cursor rather than clearing, emit the frame in a single
@@ -1091,7 +1086,7 @@ verb_watch() {
         # is ever blank, and a partial frame cannot be observed.
         local frame
         frame="$(
-        printf '  KODACHI DECOY TRAFFIC , LIVE\n'
+        printf '  KODACHI DECOY TRAFFIC, LIVE\n'
         printf '  ============================================================\n'
         printf '  State      %-10s  pid %-8s  uptime %s\n' \
             "$state" "$pid" "$(human_time "$up")"
@@ -1128,8 +1123,8 @@ verb_watch() {
             # FIT THE TERMINAL, do not assume one. A fixed 100-char cut plus
             # the 4-space indent is 104 columns, and the dock opens this window
             # at 100, so every long line wrapped and the panel lost its shape.
-            # Measured on the test VM 2026-08-29: the longest log line is 99
-            # characters, so it wrapped by exactly the indent.
+            # The longest log line is 99
+            # characters, so a fixed cut would wrap by exactly the indent.
             local cols
             cols="$(tput cols 2>/dev/null || printf '%s' "${COLUMNS:-100}")"
             [[ "$cols" =~ ^[0-9]+$ ]] || cols=100
@@ -1155,11 +1150,11 @@ verb_watch() {
             break
         fi
         # ERASE TO END OF EACH LINE, not just to end of screen. Homing without
-        # clearing removed the flicker but left the TAIL of any line that got
-        # shorter than the frame before it. Measured on the test VM: the
+        # clearing removes the flicker but leaves the TAIL of any line that got
+        # shorter than the frame before it. For example, the
         # session row alternates between "next request moves to a new subject"
-        # and "1 more in this subject", and the short form rendered as
-        # "1 more in this subjecta new subject". The closing line also appeared
+        # and "1 more in this subject", and the short form would render as
+        # "1 more in this subjecta new subject". The closing line would also appear
         # twice, left over from a taller previous frame.
         #
         # \033[K after every line clears that line's remainder; the trailing
@@ -1207,7 +1202,7 @@ verb_targets() {
 # a target that only answers 200 after a redirect is reported as the 3xx the
 # worker will actually receive rather than as a false green.
 verb_check() {
-    # `check --json` used to be accepted and then launch the full sweep while
+    # `check --json` is refused: accepting it would launch the full sweep while
     # producing no JSON at all, which is the worst of both answers.
     if [[ $# -gt 0 ]]; then
         printf 'check takes no options (got: %s)\n' "$1" >&2
@@ -1221,7 +1216,7 @@ verb_check() {
         # RETRY A NON-200 TWICE, SPACED, BEFORE CONDEMNING IT. This verb fires
         # one request per target back to back from a single address, so against
         # a rate-limiting CDN it can MANUFACTURE the very REPLACE rows it
-        # exists to report. Measured 2026-08-29: apnews.com answered 200 three
+        # exists to report. A rate-limiting CDN can answer 200 several
         # times in isolation, then 403 twice, and 403 inside a full sweep,
         # purely from request rate. Without this loop `check` blames the target
         # for a limit the check itself caused, and its exit code means nothing.
@@ -1268,9 +1263,9 @@ verb_check() {
 }
 
 verb_status() {
-    # REJECT WHAT WE DO NOT UNDERSTAND. Every verb but `start` used to ignore a
-    # trailing argument silently and exit 0, so a typo such as `status --jsonn`
-    # printed prose and returned success, and a caller parsing JSON got none
+    # REJECT WHAT WE DO NOT UNDERSTAND. A verb that ignored a
+    # trailing argument silently and exited 0 would let a typo such as `status --jsonn`
+    # print prose and return success, and a caller parsing JSON would get none
     # with nothing to indicate why.
     if [[ "${1:-}" == "--json" ]]; then
         if [[ $# -gt 1 ]]; then

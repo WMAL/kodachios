@@ -71,7 +71,7 @@ fi
 # pattern appears inside this script file, never in the argv of the shell
 # running it, which is the trap that matters for -f.
 #
-# MEASURED on a test VM with a real Python program at a meld-shaped path:
+# On a Kodachi system with a real Python program at a meld-shaped path:
 # comm reads `meld`, not `python3`, because the kernel sets comm from the SCRIPT
 # name for a `#!` program, so -x does work here. The launched pid appeared in
 # both matchers and disappeared from both after kill, which is the two-direction
@@ -80,10 +80,10 @@ fi
 # THE LIMIT, STATED RATHER THAN IMPLIED: this is an EXISTENCE test, so an
 # UNRELATED meld window the user already had open will silence a genuine failure
 # of this launch. That is the same stale-instance caveat thunar-root.sh carries,
-# and separating them needs a window oracle (wmctrl, absent on this PC, .198 and
-# .173). It is still strictly better than the previous behaviour, which was
-# silent in every case. The measurement above found this the hard way: four
-# orphaned meld processes of my own were running and made the negative arm
+# and separating them needs a window oracle (wmctrl, which a default install
+# lacks). It is still strictly better than the previous behaviour, which was
+# silent in every case. A check like the one above can be fooled: four
+# orphaned meld processes left from earlier runs made the negative arm
 # non-empty.
 meld_instances() {
     { pgrep -u "$(id -u)" -x -i -- meld

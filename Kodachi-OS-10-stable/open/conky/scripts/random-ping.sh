@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 
 # random-ping.sh
 # ===========================================================
@@ -22,16 +22,33 @@
 # Uses the conky-status gateway where applicable.
 
 set -u
-# F19: answer from the snapshot-generation memo when nothing this script reads has
+# Answer from the snapshot-generation memo when nothing this script reads has
 # changed (conky-snapshot-memo.sh explains why the output is identical). Any doubt
 # falls through to the unchanged body below.
 if [[ -z "${CONKY_MEMO_INNER:-}" && -r "${BASH_SOURCE[0]%/*}/conky-snapshot-memo.sh" ]]; then
     . "${BASH_SOURCE[0]%/*}/conky-snapshot-memo.sh" && conky_memo_run "${BASH_SOURCE[0]}" "$@"
 fi
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# SCRIPT_DIR with no process when the script path is absolute and already canonical (conky
+# and the lua gauges call ~/.config/kodachi/conky/scripts/<name>, expanded): that directory
+# is exactly what `cd "$(dirname ...)" && pwd` prints. Any other path takes that form.
+_kd_sd="${BASH_SOURCE[0]%/*}"
+if [[ "${BASH_SOURCE[0]}" == /*/* && "$_kd_sd" != *//* && "$_kd_sd" != */. && "$_kd_sd" != */.. \
+      && "$_kd_sd" != */./* && "$_kd_sd" != */../* && "$_kd_sd" != *$'\n'* && -d "$_kd_sd" && -x "$_kd_sd" ]]; then
+    SCRIPT_DIR="$_kd_sd"
+else
+    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+fi
+unset _kd_sd
 # shellcheck source=/dev/null
 . "$SCRIPT_DIR/conky-gateway-common.sh" 2>/dev/null || true
-BIN=$(conky_gateway_find_binary 2>/dev/null || true)
+# The binary lookup with no subshell when the helper has its no-subshell form; a helper
+# without it (an older or a stub gateway file) takes the command-substitution form.
+BIN=""
+if declare -F conky_gateway_find_binary_into >/dev/null 2>&1; then
+    conky_gateway_find_binary_into BIN 2>/dev/null || true
+else
+    BIN=$(conky_gateway_find_binary 2>/dev/null || true)
+fi
 if [[ -z "$BIN" ]]; then
     echo "N/A"
     exit 0
@@ -41,7 +58,7 @@ fi
 # 0 ms round trip to an internet target does not exist, so "0" is a NO-READING
 # sentinel and rendering it as "Ping: 0 ms" told the user their link was
 # perfect while it was unmeasured. Same class as the security score sentinel
-# (Conky-Status playbook RULE 1.5). Print "--" so the row reads "Ping: -- ms".
+# (an unread value is never 0). Print "--" so the row reads "Ping: -- ms".
 value=$(conky_gateway_get_or_default "random-ping" "0" 2 "$BIN")
 case "$value" in
     ""|"0"|"N/A"|"null") echo "--" ;;

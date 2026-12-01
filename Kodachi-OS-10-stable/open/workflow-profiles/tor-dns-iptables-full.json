@@ -73,7 +73,7 @@
       "condition": {
         "type": "if_success"
       },
-      "timeout": 60,
+      "timeout": 120,
       "confirm": false,
       "nice_level": 0,
       "cell_store": "dns",
@@ -100,7 +100,7 @@
     {
       "id": 5,
       "type": "command",
-      "cmd": "tor-switch verify-tor-dns",
+      "cmd": "sudo tor-switch verify-tor-dns",
       "description": "Verify Tor DNS resolution",
       "condition": {
         "type": "if_success"
@@ -112,8 +112,8 @@
       "score_impact": 1,
       "colonyops_safety": {
         "danger_level": "safe",
-        "requires_auth": false,
-        "needs_sudo": false,
+        "requires_auth": true,
+        "needs_sudo": true,
         "execution_kind": "tauri-service",
         "destructive": false,
         "workflow_safe": true,
@@ -123,6 +123,8 @@
       },
       "command_id": "rust.tor-switch.verify-tor-dns",
       "argv": [
+        "/usr/bin/sudo",
+        "-n",
         "/opt/kodachi/dashboard/hooks/tor-switch",
         "verify-tor-dns"
       ]

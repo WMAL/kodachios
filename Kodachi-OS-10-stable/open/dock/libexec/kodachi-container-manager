@@ -19,36 +19,36 @@ set -euo pipefail
 readonly IMAGE_REF="localhost/kodachi/workbench:13.6-slim"
 readonly PERSISTENT_NAME="kodachi-workbench"
 # PID 1 MUST INSTALL A SIGTERM HANDLER, OR THE KERNEL DISCARDS THE SIGNAL.
-# The workbench used to idle on `sleep infinity`, which installs no handler, and a
+# An idle loop on `sleep infinity` installs no handler, and a
 # process with no handler is exempt from the default action WHEN IT IS PID 1. So
-# `podman stop` waited its full 10 seconds and then resorted to SIGKILL on every
-# stop-all and every confirmed reset-workbench, and the container always died
-# Exited (137). Measured on the shipped image, real store, a test VM:
+# `podman stop` waits its full 10 seconds and then resorts to SIGKILL on every
+# stop-all and every confirmed reset-workbench, and the container always dies
+# Exited (137). On the shipped image with a real store:
 #     sleep infinity                       stop=10.32s  exit=137
 #     this trap-based idle loop            stop= 0.44s  exit=0
 # `--init` is NOT the fix here even though it is the usual one: catatonit is absent
 # from this product (no /usr/libexec/podman/catatonit, no /usr/bin/catatonit, and
 # containers.conf ships init_path commented out), so `--init` would turn a slow stop
 # into a container that refuses to be created at all.
-# THE DISPOSABLE PROFILE HAS THE IDENTICAL DEFECT. I first wrote here that it does
-# not, on a 0.23s/exit=0 reading, and that reading was wrong: it cannot have been a
+# THE DISPOSABLE PROFILE HAS THE SAME DEFECT, even though a quick
+# reading (0.23s, exit=0) can suggest otherwise: that reading cannot come from a
 # live container, because `--rm` removes an exited one and stopping an absent
-# container returns instantly at exit 0. Re-measured with `podman ps` showing the
+# container returns instantly at exit 0. Timed with `podman ps` showing the
 # container Up immediately before the stop, and with the old sleep-infinity
-# workbench in the SAME run as a positive control that the rig can see the failure:
+# workbench in the SAME run as a reference that the method can see the failure:
 #     interactive /bin/bash, --stop-signal default   stop=10.23s  exit=137
 #     interactive /bin/bash, --stop-signal=SIGHUP    stop= 0.22s  exit=129
 #     interactive /bin/bash, --stop-signal=SIGINT    stop=10.19s  exit=137
 #     the trap idle loop above, same rig            stop= 0.15s  exit=0
 # An INTERACTIVE bash does not handle SIGTERM, it IGNORES it (SigIgn 0x384004 has
 # the SIGTERM bit set; a non-interactive `bash -c` reads 0x0). Ignoring is the same
-# discard condition as installing no handler, not a milder one. Independently
-# re-derived with `unshare -Urpf --mount-proc`, no podman
+# discard condition as installing no handler, not a milder one. The same holds
+# under `unshare -Urpf --mount-proc`, with no podman
 # involved. It also ignores SIGINT, which is why --stop-signal=SIGINT changes
 # nothing; SIGHUP is the one an interactive shell acts on.
 # This is NOT cosmetic. common_security_args puts $MANAGED_LABEL on the disposable
 # too, and stop_all selects on exactly that label, so Stop All matches the
-# operator's LIVE disposable shell, hangs 10s, SIGKILLs it, and `--rm` then deletes
+# user's LIVE disposable shell, hangs 10s, SIGKILLs it, and `--rm` then deletes
 # it with whatever was in it. The workbench at least survives as a stopped
 # container. A trap is not available here because the user drives this shell
 # interactively, so the signal is changed instead of the handler.
@@ -406,10 +406,10 @@ require_persistent_ownership() {
     PERSISTENT_CONTAINER_ID="$container_id"
     # THE FIX ABOVE DOES NOT REACH A WORKBENCH THAT ALREADY EXISTS, and nothing
     # would ever say so. This function's whole purpose is to REUSE the container,
-    # so an operator who created one before the graceful-stop fix keeps `sleep
+    # so a user who created one before the graceful-stop fix keeps `sleep
     # infinity` as PID 1 forever and keeps paying the 10s + SIGKILL on every Stop
     # All. NON-FATAL BY DESIGN: `die` here would brick a working workbench over a
-    # ten-second annoyance, and the recreate is the operator's call, not ours,
+    # ten-second annoyance, and the recreate is the user's call, not ours,
     # because the container is the thing whose entire point is persistence.
     if ! /usr/bin/jq -e --arg cmd "$PERSISTENT_IDLE_COMMAND" \
             '(.Config.Cmd // []) | index($cmd) != null' >/dev/null <<<"$inspect_json"; then
@@ -467,15 +467,14 @@ managed_ids() {
             podman_local ps --all --quiet --filter "label=$MANAGED_LABEL"
             ;;
         running)
-            # DEAD SINCE 2026-08-26, AND KEPT ONLY SO THIS WARNING HAS SOMEWHERE TO
+            # UNUSED, AND KEPT ONLY SO THIS WARNING HAS SOMEWHERE TO
             # LIVE. It has NO callers: `stop_all` was the only one, and it now uses
             # running_by_profile. DO NOT WIRE THIS BACK UP. It is the pre-fix
-            # selector, it returns the operator's live DISPOSABLE shell along with
-            # everything else, and feeding it to a stop path is exactly the defect
-            # that destroyed a disposable and whatever was inside it. It also has no
-            # test arm, so restoring it would be silent. If you want running managed
+            # selector, it returns the user's live DISPOSABLE shell along with
+            # everything else, and feeding it to a stop path would destroy a
+            # disposable and whatever is inside it. If you want running managed
             # containers WITHOUT the profile field, add a new case rather than
-            # reusing this one, and give it an arm.
+            # reusing this one.
             podman_local ps --quiet --filter "label=$MANAGED_LABEL"
             ;;
         running_by_profile)
@@ -483,19 +482,19 @@ managed_ids() {
             # (The separator is asserted below and it is NOT a tab.) Written because
             # PROFILE_LABEL_KEY was being stamped onto both profiles at creation and
             # read by NO lifecycle selector, so the one fact that distinguishes a
-            # background workbench from a shell the operator is typing in existed on
+            # background workbench from a shell the user is typing in existed on
             # every container and was consulted by nothing.
             #
             # NOT `--filter label=io.kodachi.profile=persistent`, deliberately. That
             # is the include form, and it would silently stop stopping any container
-            # created before the profile label existed (it was added 2026-08-24,
-            # after this tool shipped). Those carry MANAGED_LABEL and no profile, so
+            # created before the profile label existed (the label was added
+            # after this tool first shipped). Those carry MANAGED_LABEL and no profile, so
             # an include filter drops them and Stop All quietly becomes a no-op on
-            # the operator's older workbench. The exclude form below spares ONLY a
+            # the user's older workbench. The exclude form below spares ONLY a
             # container that explicitly says it is disposable, which is the
             # fail-safe direction: an unlabelled container is still stopped.
             # A SPACE, NOT \t. Whether podman expands a backslash escape inside a
-            # NON-table --format is an assumption I would be betting the operator's
+            # NON-table --format is an assumption that would bet the user's
             # shell on: if it does not, id and profile arrive glued together, `read`
             # leaves profile EMPTY, and an empty profile is not "disposable", so the
             # shell gets stopped and deleted. That is the destructive direction, and
@@ -521,14 +520,13 @@ start_all() {
     ids_text="$(managed_ids all)" || die "could not list managed containers"
     mapfile -t ids <<<"$ids_text"
     if [[ -z "$ids_text" ]]; then
-        # ITEM 9 OF THE OPERATOR'S SCREENSHOT LIST, ROUTED TO ME BY A REVIEWER
-        # WHO REPRODUCED IT ON .198 AS THE DESKTOP USER. His words at this screen:
-        # "what the [expletive] is this". The old sentence was "No Kodachi-managed
-        # containers exist." It is TRUE, and that is exactly the problem: on a fresh
-        # machine Start All is the first affordance an operator reaches for, and it
-        # answered with something that reads like an error and names nothing to do
+        # A FRESH MACHINE NEEDS A NEXT STEP, NOT A BARE FACT.
+        # The plain sentence "No Kodachi-managed
+        # containers exist." is TRUE, and that is exactly the problem: on a fresh
+        # machine Start All is the first affordance a user reaches for, and that sentence
+        # reads like an error and names nothing to do
         # next. The two verbs that CREATE a container are on the same page and the
-        # message mentioned neither. Same class as F2 on the reset dialog: the
+        # message must name them. As on the reset dialog, the
         # mechanism is correct and the thing the human sees is wrong.
         printf 'No Kodachi-managed containers exist yet, so there is nothing to start.\n'
         printf 'Open Persistent Workbench to create one that survives stop and start,\n'
@@ -543,15 +541,15 @@ start_all() {
 }
 
 stop_all() {
-    # THE STOP-SIGNAL FIX ABOVE CLOSED THE LATENCY HALF OF THIS DEFECT AND LEFT THE
-    # DESTRUCTION HALF EXACTLY WHERE IT WAS, which a reviewer caught by reading
-    # my own header comment back to me. Before the fix: Stop All matched the
-    # operator's live disposable shell, hung 10s, SIGKILLed it, and podman's
-    # auto-remove deleted it with its contents. After it: same match, same delete,
-    # 0.22s instead of 10s. The operator loses the identical shell and the identical
-    # contents; the only thing that changed is how long they had to notice. The
+    # THE STOP SIGNAL ABOVE SOLVES THE LATENCY HALF OF THIS DEFECT AND NOT THE
+    # DESTRUCTION HALF, which is why stop_all selects by profile.
+    # With the stop signal alone, Stop All would match the
+    # user's live disposable shell, hangs no longer, SIGKILLs it, and podman's
+    # auto-remove deletes it with its contents: the same delete,
+    # 0.22s instead of 10s. The user loses the identical shell and the identical
+    # contents; the only thing that changes is how long they have to notice. The
     # ten-second hang was arguably the ONLY observable signal that Stop All was
-    # eating something it should not, so on the destructive axis the fast path was
+    # eating something it should not, so on the destructive axis the fast path is
     # not an improvement at all.
     #
     # A disposable shell IS its terminal window, and podman removes it on exit, so
@@ -559,7 +557,7 @@ stop_all() {
     # "destroy" are the same operation for that profile and different operations for
     # the workbench, so one verb cannot honestly cover both. Stop All now means the
     # thing that is reversible, and SAYS SO on screen when it spares something,
-    # because a literal reading of "Stop All" no longer holds and the operator must
+    # because a literal reading of "Stop All" no longer holds and the user must
     # not have to discover that from a container list.
     local rows_text id profile
     local -a stoppable=() spared=()
@@ -609,11 +607,11 @@ confirm_reset() {
     if [[ -n "${DISPLAY:-}" && -x "$ZENITY_BIN" ]]; then
         # --default-cancel BECAUSE THE FOCUSED BUTTON IS THE ONE Return ACTIVATES.
         # Without it zenity focuses the OK button, so pressing Return on a destructive
-        # confirmation DESTROYS. Measured on a test VM: Return removed the
+        # confirmation DESTROYS: Return removes the
         # workbench with no further input. The safe answer is now the default one.
         #
         # 2>/dev/null BECAUSE THIS CELL RUNS UNDER `xfce4-terminal --hold`, so whatever
-        # zenity writes to stderr is what the operator reads. GTK/libadwaita emit 8+
+        # zenity writes to stderr is what the user reads. GTK/libadwaita emit 8+
         # lines of Adwaita-WARNING and Gtk-WARNING here that say nothing about the
         # reset and bury the one line that does. The ANSWER travels in the exit
         # status, never in stderr, so discarding it cannot hide a decision: a zenity

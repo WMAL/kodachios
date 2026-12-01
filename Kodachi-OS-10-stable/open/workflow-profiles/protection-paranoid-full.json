@@ -9,8 +9,8 @@
     "version": "2.0"
   },
   "global_settings": {
-    "kill_policy": "stop",
-    "continue_policy": false,
+    "kill_policy": "continue",
+    "continue_policy": true,
     "max_log_size": 10485760,
     "default_timeout": 600,
     "working_dir": "."
@@ -24,7 +24,7 @@
       "type": "pause",
       "message": "WARNING: Maximum security mode. This will harden system and wipe traces. Continue?",
       "condition": {
-        "type": "if_success"
+        "type": "always"
       },
       "timeout": 0,
       "confirm": false,
@@ -99,7 +99,7 @@
       "type": "command",
       "cmd": "sudo health-control wipe-browser-data",
       "condition": {
-        "type": "if_success"
+        "type": "always"
       },
       "timeout": 600,
       "confirm": false,
@@ -131,7 +131,7 @@
       "type": "command",
       "cmd": "sudo health-control security-verify",
       "condition": {
-        "type": "if_success"
+        "type": "always"
       },
       "timeout": 120,
       "confirm": false,
@@ -163,7 +163,7 @@
       "type": "command",
       "cmd": "health-control security-score",
       "condition": {
-        "type": "if_success"
+        "type": "always"
       },
       "timeout": 120,
       "confirm": false,
@@ -191,9 +191,9 @@
     {
       "id": 9,
       "type": "command",
-      "cmd": "echo 'Paranoid security mode applied successfully'",
+      "cmd": "echo 'Paranoid security mode finished: each step above shows its own result'",
       "condition": {
-        "type": "if_success"
+        "type": "always"
       },
       "timeout": 10,
       "confirm": false,
@@ -211,12 +211,12 @@
         "confirm_copy": "",
         "rollback_hint": "Review the step result and restore the prior state before continuing if the command changed system state."
       },
-      "command_id": "workflow.argv.echo.29c505b1ccbd12e1",
+      "command_id": "workflow.argv.echo.33a625bd6d6ec88f",
       "argv": [
         "echo",
-        "Paranoid security mode applied successfully"
+        "Paranoid security mode finished: each step above shows its own result"
       ],
-      "description": "Run the typed workflow command 'echo 'Paranoid security mode applied successfully''."
+      "description": "Run the typed workflow command 'echo 'Paranoid security mode finished: each step above shows its own result''."
     }
   ]
 }

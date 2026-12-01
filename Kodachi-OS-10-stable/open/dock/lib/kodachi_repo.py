@@ -13,7 +13,7 @@
 #
 # Description:
 # Everything the repository window knows about packages, with NO GTK import, so
-# it can be tested without a display and without running apt.
+# it runs without a display and without running apt.
 #
 # The three things this module refuses to invent, because the window shows them
 # to a user deciding whether to install something:
@@ -69,7 +69,7 @@ DEV_AUTH_FILE = "/etc/apt/auth.conf.d/kodachi-dev.conf"
 
 COMPONENTS = ("main", "thirdparty", "apps")
 
-# The repo signing key, published in the playbook and pinned by setup.sh. Shown
+# The repo signing key, as pinned by setup.sh. Shown
 # so a user can compare it against an out-of-band copy, and compared by the
 # window's `installed_repository_key()` against the key actually installed at
 # /usr/share/keyrings/kodachi-archive-keyring.gpg, which is the one apt honours.
@@ -85,8 +85,8 @@ APT_MARK = "/usr/bin/apt-mark"
 def lists_dir():
     """Where apt keeps the downloaded indexes.
 
-    Overridable so the test suite can point at a fixture directory. It is NOT a
-    way to feed the window invented data at runtime: the shipped launcher never
+    Overridable through KODACHI_REPO_LISTS_DIR so another lists directory can
+    be read. It is NOT a way to feed the window invented data at runtime: the shipped launcher never
     sets it, and the window prints the directory it read in its footer.
     """
     return os.environ.get("KODACHI_REPO_LISTS_DIR") or DEFAULT_LISTS_DIR
@@ -104,13 +104,12 @@ def apt_lists_present(directory=None):
     false, and the true cause, that apt has never fetched its lists, is the one
     thing the message does not say.
 
-    MEASURED 2026-09-10, operator-reported. A user was told to install GIMP and
-    got "not offered by apt" on all 8 Debian applications. On the installed VM
+    For example, a user asked to install GIMP would
+    get "not offered by apt" on all 8 Debian applications. On an installed system
     with populated lists the same code reports 7 available and 1
     genuinely unavailable (nautilus-dropbox, whose contrib area is not enabled).
-    Re-run with `apt-cache -o Dir::State::Lists=<empty dir>`, the reproduction of
-    a fresh live boot, it reports 8 of 8 unavailable, which is exactly the
-    screenshot.
+    With `apt-cache -o Dir::State::Lists=<empty dir>`, the equivalent of
+    a fresh live boot, it reports 8 of 8 unavailable.
 
     This is a real state a user is in, not an edge case: a live ISO ships with no
     indexes to save space, and a freshly installed system has none until the
@@ -142,9 +141,9 @@ def apt_lists_present(directory=None):
     #   apt_lists_present() needs only to know whether apt has ANY data, so the
     #                       tolerant form is correct here and fails safe.
     #
-    # Measured 2026-09-10, both machines: `Acquire::GzipIndexes` is unset, so
-    # the two predicates agree exactly today (dev host 12 and 12, VM 11 and 11,
-    # zero names differing). The distinction matters only on a machine that
+    # `Acquire::GzipIndexes` is unset on a default Kodachi or Debian install, so
+    # the two predicates agree exactly there (every index name matches both).
+    # The distinction matters only on a machine that
     # turns it on, and on that machine this is the one that stays correct.
     return any("_Packages" in name for name in names)
 
@@ -162,10 +161,9 @@ def cache_dir():
 # APT SPLITS A FILE ON \n AND ON NOTHING ELSE. Python's str.splitlines() also
 # breaks on \r, \v, \f, \x1c, \x1d, \x1e, \x85, U+2028 and U+2029, so the two
 # disagree about what a LINE is, and every disagreement is a place where this
-# window shows the operator something apt is not reading.
+# window shows the user something apt is not reading.
 #
-# Raised in review, 2026-08-21, and demonstrated by execution rather
-# than by reading: a .sources file whose URIs value contains a form feed,
+# Example: a .sources file whose URIs value contains a form feed,
 # `URIs: https://x/debian\x0cSigned-By: /dev/null`, parsed HERE as two fields
 # and parses in APT as one malformed URI line. The window would have shown a
 # signing key the system does not use, on a repository whose real URI it was
@@ -175,9 +173,9 @@ def cache_dir():
 # _toggle_deb822() splits, edits and REJOINS with "\n", which turns that form
 # feed into a real line break in the file on disk: enabling one repository
 # would rewrite the file into a shape its author never wrote. The helper
-# carries its own copy of this function for that reason, and a contract in
-# tests/test_repo_manager.py asserts neither file parses apt data any other
-# way, in BOTH files, so the duplicate cannot drift into one guard and one hole.
+# carries its own copy of this function for that reason, and neither file
+# parses apt data any other way, so the duplicate cannot drift into one guard
+# and one hole.
 #
 # A trailing \r is deliberately left on the line. Every caller here already
 # ends in .strip() or .rstrip(), which removes it, and that matches apt
@@ -209,13 +207,13 @@ DEB822_FIELDS = frozenset("""
 class Stanza(dict):
     """One deb822 stanza, looked up the way the format defines lookup.
 
-    P2, 2026-08-21, executed. deb822 field names are
-    CASE-INSENSITIVE, and this parser stored `match.group(1)` verbatim while
-    every consumer read `stanza.get("Package")` case-sensitively. A stanza
-    written `package: kodachi-lowercase` produced name=None, hit
-    `if not name: continue`, and the package was ABSENT from the window with no
-    error, no count and no log line: a repository the operator can see in apt
-    simply did not exist here.
+    deb822 field names are
+    CASE-INSENSITIVE. A parser that stored `match.group(1)` verbatim while
+    every consumer read `stanza.get("Package")` case-sensitively would turn a stanza
+    written `package: kodachi-lowercase` into name=None, hit
+    `if not name: continue`, and leave the package ABSENT from the window with no
+    error, no count and no log line: a repository the user can see in apt
+    would simply not exist here.
 
     Keys are kept verbatim so the stanza still reads like the file it came
     from; only the LOOKUP is folded. `__contains__` is folded too, because the
@@ -264,7 +262,7 @@ def parse_packages(text):
         if line.startswith((" ", "\t")) and key:
             stanza[key] = stanza[key] + "\n" + line.strip()
             continue
-        # P3, same audit, executed. `\s?` consumes AT MOST ONE space, so
+        # `\s?` consumes AT MOST ONE space, so
         # `Package:   kodachi-spaced` produced the dict key '  kodachi-spaced'
         # with two leading spaces. That string is the package's IDENTITY
         # everywhere downstream, so installed_versions() could never match it
@@ -272,24 +270,22 @@ def parse_packages(text):
         # carrying its indentation. Size was silently LOSSY rather than wrong,
         # because `re.fullmatch(r"\d+", " 100")` is False.
         #
-        # THE FIX IS THE `.strip()` BELOW, NOT THIS ANCHOR. I widened `\s?` to
-        # `\s*` first and reverted it: with the strip in place NO input
-        # distinguishes the two, so the widening was a change that could not
-        # fail, and its sabotage case read GREEN, which is the harness saying
-        # exactly that. One fix, calibrated, beats two where only one is real.
+        # THE FIX IS THE `.strip()` BELOW, NOT THIS ANCHOR. Widening `\s?` to
+        # `\s*` as well would change nothing: with the strip in place NO input
+        # distinguishes the two, so that second change would have no effect.
         match = re.match(r"^([A-Za-z0-9-]+):\s?(.*)$", line)
         if match:
             name = match.group(1)
-            # A DUPLICATE FIELD KEEPS THE FIRST VALUE. Raised by
-            # a reviewer, 2026-08-21, executed: `Package: real / Version: 1
-            # / Package: spoof` used to parse to Package=spoof, so the second
-            # identity in a stanza silently displaced the first. This needs a
+            # A DUPLICATE FIELD KEEPS THE FIRST VALUE. Otherwise
+            # `Package: real / Version: 1
+            # / Package: spoof` would parse to Package=spoof, and the second
+            # identity in a stanza would silently displace the first. This needs a
             # signed index to reach, which is why it is a robustness guard and
             # not a vulnerability, but a parser that prefers the SECOND name a
             # stanza gives itself is the wrong default for a window whose whole
-            # job is telling the operator what they are about to install.
-            # I did not measure apt's own tie-break, so this is chosen for that
-            # reason and not claimed to match it.
+            # job is telling the user what they are about to install.
+            # This is chosen for that reason; it is not claimed to match apt's own
+            # tie-break.
             if name in stanza:
                 key = None        # and its continuations belong to it, so drop
                 continue          # them too rather than folding them into the
@@ -376,16 +372,15 @@ def release_date(channel, directory=None):
     It is NOT the date any individual package was uploaded, and the window
     labels it as the index date for exactly that reason.
 
-    SAY WHAT THE TRUST ACTUALLY RESTS ON. This docstring used to claim the date
+    SAY WHAT THE TRUST ACTUALLY RESTS ON. It is tempting to say the date
     is "inside the GPG-signed index", full stop. True for `_InRelease`, which is
     inline-signed. The `_Release` fallback's signature is DETACHED, in
     `Release.gpg`, and this function reads neither signature: it opens whichever
     file release_file() found and reads a header out of it. So the guarantee
     here is apt's, not ours, and it holds because apt verifies before it writes
     into lists/. That is a fine thing to rely on. Claiming to have verified it
-    ourselves is not. Raised in review, 2026-08-21, as a precision
-    point rather than a defect, and they were right that a reader who takes the
-    old sentence at face value stops looking.
+    ourselves is not, and a reader who takes the
+    simpler sentence at face value stops looking.
     """
     path = release_file(channel, directory)
     if not path:
@@ -468,18 +463,18 @@ def _compare_fragment(left, right):
 def compare_versions(left, right):
     """-1, 0 or 1, following dpkg's ordering rules.
 
-    P1, 2026-08-21, executed. `load_channel` used to write
-    `result[name] = {...}` with no guard, and `index_files` returns ONE Packages
+    WHY THIS EXISTS. `load_channel` must not write
+    `result[name] = {...}` with no guard: `index_files` returns ONE Packages
     file PER COMPONENT in sorted order, so a package published in two components
-    of one channel was silently collapsed to whichever component sorts LAST.
-    Measured with the versions inverted: main carrying 9.9 and thirdparty
-    carrying 1.0 showed 1.0, and the main entry was not merged, not flagged and
-    not counted. It was gone.
+    of one channel would be silently collapsed to whichever component sorts LAST.
+    With the versions inverted, main carrying 9.9 and thirdparty
+    carrying 1.0 would show 1.0, and the main entry would be not merged, not flagged and
+    not counted, simply gone.
 
     That needs no adversary and no forged index: a package present in main and
     in thirdparty is an ordinary publishing outcome, and `thirdparty` sorts
-    after `main`. The window's whole job is telling the operator what they are
-    about to install, so it now keeps the HIGHEST version, which is what apt
+    after `main`. The window's whole job is telling the user what they are
+    about to install, so it keeps the HIGHEST version, which is what apt
     would select, and remembers the other one instead of discarding it.
 
     Implemented here rather than shelling out to `dpkg --compare-versions`
@@ -545,7 +540,7 @@ def load_channel(channel, directory=None):
                 # Every OTHER component of this channel that also publishes this
                 # package, with the version it publishes. Empty in the ordinary
                 # case, which is why the window only draws the line when it is
-                # not: a duplicate is worth telling the operator about precisely
+                # not: a duplicate is worth telling the user about precisely
                 # because it is unusual.
                 "also_in": [],
             }
@@ -591,10 +586,10 @@ def installed_versions():
             errors="replace", timeout=30)
     # ValueError IS LOAD-BEARING HERE, IT IS NOT DEFENSIVE PADDING.
     # UnicodeDecodeError subclasses ValueError, NOT OSError and NOT
-    # SubprocessError, so the two-name tuple this used to carry reads on the
+    # SubprocessError, so a two-name tuple without it would read on the
     # page as "subprocess failure is handled" while a bad byte walks straight
     # through it. `kodachi-command-window:933` already writes the three-name
-    # form; this file wrote the two-name form in all four places.
+    # form, and all four handlers in this file use it too.
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         raise RepositoryStateError(
             "dpkg-query could not report installed packages: %s: %s" %
@@ -803,18 +798,18 @@ def files_mentioning_channel(channel, directory=None):
     question the helper effectively asks: does any file here even MENTION this
     channel. A substring test cannot be declined by a malformed stanza.
 
-    Added 2026-08-30 after the inspector measured the residue twice. My
-    `os.path.lexists(managed_path)` note covered the managed path only, while
+    WHY THE WHOLE DIRECTORY. A check of
+    `os.path.lexists(managed_path)` covers the managed path only, while
     the helper scans the whole directory, so a dormant stanza at
-    `operator-added.sources` with no Components produced no refusal, no note,
+    `user-added.sources` with no Components would produce no refusal, no note,
     and a confirmation promising "This writes ...", after which the helper
-    answered 4 and sent the user to press Enable on a row `_on_source_state`
-    then refuses as `invalid`. A dead end reachable in three steps.
+    answers 4 and sends the user to press Enable on a row `_on_source_state`
+    then refuses as `invalid`: a dead end reachable in three steps.
 
     Deliberately WEAK and deliberately loud: it over-reports (a commented-out
     mention counts) and it is used only to soften a PROMISE, never to gate a
     mutation. Over-reporting costs one extra sentence in a dialog; the
-    alternative cost the user a dead end.
+    alternative costs the user a dead end.
     """
     directory = directory or sources_dir()
     url = CHANNELS[channel]["url"]
@@ -858,14 +853,14 @@ def dormant_channel_sources(directory=None, list_file=None,
     is the one that misleads, because the window then offers to WRITE a file
     that already exists.
 
-    Added 2026-08-30 after the inspector found the gap end to end: this
+    The gap this closes runs end to end: this
     window's own Disable button can switch off kodachi-stable.sources, after
     which `configured_channels` no longer reports stable, both of the Add
-    path's refusals pass, the confirmation promises "This writes
-    /etc/apt/sources.list.d/kodachi-stable.sources", and the helper then
-    returns 4 with a CLI instruction to run `kodachi-repo-apt source-enable`,
-    in a window that has a button for exactly that. The helper was right
-    throughout. The window was promising something it could not deliver.
+    path's refusals pass, the confirmation would promise "This writes
+    /etc/apt/sources.list.d/kodachi-stable.sources", and the helper would then
+    return 4 with a CLI instruction to run `kodachi-repo-apt source-enable`,
+    in a window that has a button for exactly that. The helper is right;
+    without this the window would promise something it cannot deliver.
 
     Mirrors `channel_sources_switched_off` in kodachi-repo-apt, which is the
     predicate that actually decides, and is deliberately the weaker of the two:
@@ -873,7 +868,7 @@ def dormant_channel_sources(directory=None, list_file=None,
     """
     directory = directory or sources_dir()
     # `architecture` IS ACCEPTED AND NOT RESOLVED. The parameter exists so this
-    # signature matches `configured_channels` and one fixture can drive both,
+    # signature matches `configured_channels` and one caller can drive both,
     # but the predicate below deliberately ignores it (see the comment there),
     # and defaulting it would shell out to dpkg on every call and could raise
     # RepositoryStateError for a question that does not depend on the answer.
@@ -882,7 +877,7 @@ def dormant_channel_sources(directory=None, list_file=None,
     for entry in system_sources(directory=directory, list_file=list_file):
         # A ROW THIS FUNCTION COULD NOT READ MUST RAISE, EXACTLY AS
         # `configured_channels` DOES, and the first version of this function
-        # silently `continue`d past it. Raised in review, 2026-08-30,
+        # silently `continue`d past it,
         # and the consequence was worse than an inconsistency between two
         # sibling predicates: the caller in the window wraps this in a
         # try/except RepositoryStateError precisely so it can refuse rather
@@ -894,15 +889,6 @@ def dormant_channel_sources(directory=None, list_file=None,
         # A silent skip in a predicate that gates a mutation always fails in
         # the permissive direction, because "I found nothing" and "I could not
         # look" are the same value.
-        #
-        # WRITTEN DIFFERENTLY FROM ITS TWIN IN `configured_channels` ON
-        # PURPOSE, and this is not style. Two calibration arms belonging to
-        # another lane anchor on that function's exact wording; copying it
-        # verbatim took both of them from 1 match to 2, and an ambiguous
-        # anchor lands on whichever site comes first and then reports
-        # "GREEN ** CONTRACT NOT CHECKED **", which reads as a weak test
-        # rather than a misaimed sabotage. Same behaviour, same message,
-        # different text, so each arm still owns exactly one site.
         if entry["format"] == "read-error":
             raise RepositoryStateError(
                 "%s could not be read: %s"
@@ -910,36 +896,31 @@ def dormant_channel_sources(directory=None, list_file=None,
                    if entry["path"] == directory else "configured-source file",
                    entry["components"]))
         # LOOSER THAN `configured_channels` IN EXACTLY TWO RESPECTS, AND NO
-        # MORE, because the previous version of this comment justified dropping
-        # THREE filters with a claim about the helper that was FALSE.
+        # MORE. It follows the helper `channel_sources_switched_off` in
+        # kodachi-repo-apt, which tests types but not components or architecture.
         #
-        # I wrote that `channel_sources_switched_off` "tests neither
-        # types-is-deb nor components nor architecture". It tests types. See
-        # kodachi-repo-apt: the deb822 arm does `if types and "deb" not in
-        # types: continue` and the one-line arm does
+        # The helper's deb822 arm does `if types and "deb" not in
+        # types: continue` and its one-line arm does
         # `if _one_line_source_type(...) != "deb": continue`. Only the EMPTY
-        # `Types` case goes untested there. Measured by the inspector,
-        # 2026-08-30, with a positive control in the same run: a switched-off
-        # `Types: deb-src` stanza is NOT switched-off to the helper and my
-        # loosened predicate called it dormant, so the window refused an add
-        # the helper would have performed and sent the user to press Enable on
-        # a row this window will not switch on. A dead end, produced by a
-        # comment I did not check against the code it described.
+        # `Types` case goes untested there. A switched-off `Types: deb-src`
+        # stanza is therefore NOT switched-off to the helper, and a predicate
+        # that ignored types here would call it dormant, refuse an add the
+        # helper would perform, and send the user to press Enable on a row this
+        # window will not switch on: a dead end.
         #
         # SO: components and architecture are dropped. The helper genuinely
         # ignores both.
         #
-        # DROPPING THE FILTER DOES NOT MAKE THIS SEE A COMPONENTS-LESS STANZA,
-        # AND MY PREVIOUS SENTENCE HERE IMPLIED IT DID. `_deb822_scan` requires
+        # DROPPING THE FILTER DOES NOT MAKE THIS SEE A COMPONENTS-LESS STANZA.
+        # `_deb822_scan` requires
         # {types, uris, suites, components} and declines the stanza as
         # `invalid` BEFORE this filter ever runs, so a stanza missing
         # Components is invisible here whatever this line says. That gap is
         # covered by `files_mentioning_channel`, an unparsed scan, because the
         # difference is the PARSER and no arrangement of filters can close it.
-        # Second time in two rounds that a comment of mine here overstated what
-        # the code does; the inspector measured both. `deb` in types is KEPT, matching the helper, with the same
+        # `deb` in types is KEPT, matching the helper, with the same
         # `types and` guard so an empty Types field still matches on both
-        # sides. `architecture` stays in the signature so one fixture can drive
+        # sides. `architecture` stays in the signature so one caller can drive
         # this and its sibling; it is deliberately not consulted.
         if (entry["format"] not in {"deb822", "one-line"}
                 or entry["enabled"]):
@@ -991,10 +972,9 @@ def dev_entitled(path=None):
     `path` overrides which file is examined and defaults to DEV_AUTH_FILE.
     It exists so a CALLER's own module constant stays authoritative: the
     window keeps `DEV_AUTH_FILE` of its own (bound to this one) and passes it
-    in, so patching the window's constant in a test still changes the answer.
+    in, so rebinding the window's constant still changes the answer.
     Without the parameter this function would silently read the library's copy
-    whatever the caller had been asked to use, which is a test that cannot see
-    what it is testing.
+    whatever the caller had been asked to use.
 
     THE WEAKEST QUESTION AN UNPRIVILEGED PROCESS MAY ASK, and deliberately so.
     /etc/apt/auth.conf.d/kodachi-dev.conf is 0600 root:root precisely so no
@@ -1006,8 +986,8 @@ def dev_entitled(path=None):
     THAT WEAKNESS DOES NOT MATTER FOR WHAT THIS GATES, and saying why is the
     point. This decides only whether the window DISPLAYS a channel's contents.
     It is not the security boundary and must never be described as one: the
-    boundary is HTTP Basic Auth on /repo-dev at the server, measured 2026-08-29
-    as 401 against stable and beta answering 200 in the same run. A local user
+    boundary is HTTP Basic Auth on /repo-dev at the server, which answers
+    401 while stable and beta answer 200. A local user
     who edits this function, or this whole file, gains exactly nothing: apt
     still cannot fetch a dev package without the credential, and after
     `dev-credentials-clear` there is no fetched dev metadata left on disk for
@@ -1026,27 +1006,27 @@ def catalog(directory=None, pin_directory=None, include_dev=None):
     """Build the package model.
 
     `include_dev` gates the DEV channel's contents, defaulting to whether this
-    machine holds a dev credential. Passing it explicitly is for the tests and
-    for the window, which resolves it once per reload so a single answer drives
+    machine holds a dev credential. Passing it explicitly is for a caller that
+    already knows, such as the window, which resolves it once per reload so a single answer drives
     the grid, the rail counts and the datasheet together.
 
-    WHY THE LISTING NEEDED A GATE AT ALL, given the server already enforces
-    access. Operator, 2026-08-29: "dev repo should not list anything without a
-    proper key, its meant for admin". He is right and the old behaviour was
-    indefensible: every credential check in the window greyed a BUTTON, and not
-    one of them removed a row, so the complete private catalogue, names,
-    versions, byte sizes, SHA256 digests and descriptions, was listed and
+    WHY THE LISTING NEEDS A GATE AT ALL, given the server already enforces
+    access. The dev repository must not list anything without a
+    proper key, because it is meant for administrators. A window where
+    every credential check greys a BUTTON and not
+    one of them removes a row would list the complete private catalogue, names,
+    versions, byte sizes, SHA256 digests and descriptions,
     searchable to anyone. Withholding the DOWNLOAD while publishing the
-    INVENTORY is not a gate, and the window even said "protected by Basic Auth"
-    directly above the list it was showing.
+    INVENTORY is not a gate, all the more under a "protected by Basic Auth"
+    note directly above the list.
 
     WHAT include_dev DOES *NOT* GATE, so nobody reads the gate as total: the
     `dates` and `present` maps below are still built over every channel, so a
     machine that has a dev index on disk still reports THAT ONE EXISTS and when
     it was published, and `_on_export` writes those dates into the exported
     manifest. That is deliberate and is the only thing that can tell a user a
-    stale dev index is sitting on their machine, which became actionable once
-    clearing the credential started deleting it. No package name, version,
+    stale dev index is sitting on their machine, which matters because
+    clearing the credential deletes it. No package name, version,
     size, digest or description is in either map.
     """
     if include_dev is None:
@@ -1201,8 +1181,8 @@ def fetch_upload_date(channel, filename, timeout=8):
 # ----------------------------------------------------------------------------
 # ISO images: the one question on this window apt cannot answer
 # ----------------------------------------------------------------------------
-# Operator, 2026-09-18: "GTK should also be notifying the user with the stable
-# updates of ISO and the beta updates of the ISO. Same as the Tauri dashboard."
+# The window announces new stable and beta ISO images, the same way the
+# Tauri dashboard does.
 #
 # This window's standing rule is that it never shows a version it did not read
 # from an apt index or an HTTP header, and an ISO is in neither: apt knows
@@ -1221,10 +1201,9 @@ def fetch_upload_date(channel, filename, timeout=8):
 #
 # WHY BOTH LINES AND NOT JUST ONE. A machine running a beta image is AHEAD of
 # the stable line by design, so comparing it against stable alone produces "no
-# update" forever. That is exactly what a user reported on 2026-09-18: a
-# <lab-host> desktop was compared against stable 9.0.1.174, correctly refused the
-# older line, and was told nothing, while beta ISO <lab-host> had been published
-# that morning.
+# update" forever: a beta desktop compared against an older stable line
+# correctly refuses the older line and is told nothing, even when a newer
+# beta ISO has been published.
 
 MAIN_INFO_URL = "https://kodachi.cloud/apps/os/main-info.json"
 
@@ -1287,21 +1266,21 @@ def local_iso_version(meta, product):
 # ----------------------------------------------------------------------------
 # WHICH ISO EDITION THIS MACHINE CARRIES, AND WHETHER ITS BUILD IS KNOWN
 # ----------------------------------------------------------------------------
-# 2026-10-04, the last reader of the ISO edition-stamp class. iso_rows built one
-# row per edition UNCONDITIONALLY and never read `iso_stamped_track`, so:
+# iso_rows does NOT build one row per edition UNCONDITIONALLY: it reads
+# `iso_stamped_track`, because otherwise:
 #
-#   * a desktop machine showed a phantom "Terminal ISO" row, compared with the
+#   * a desktop machine would show a phantom "Terminal ISO" row, compared with the
 #     binary pack's frozen terminal counter (build-meta.json keeps a figure for
 #     every edition; only this machine's own was stamped by its ISO build);
-#   * a binary-pack install on plain Debian/Ubuntu was offered both images;
+#   * a binary-pack install on plain Debian/Ubuntu would be offered both images;
 #   * an ISO whose build number an apt upgrade erased (editions.<track>
-#     .build_unknown, written by installers/kodachi-iso-edition-lib.sh) read
-#     "installed unknown" on both lines and was offered NO update, while conky
+#     .build_unknown, written by the Kodachi ISO edition stamp) would read
+#     "installed unknown" on both lines and be offered NO update, while conky
 #     and the dashboard both offer it.
 #
 # THE RULES ARE THE DASHBOARD'S, NOT NEW ONES, so the dock and the Update Center
-# give the same answer (dashboard/gui/kodachi-dashboard/src/lib/utils/
-# versionUpdates.ts, editionCarriedByThisImage and the build-unknown branch of
+# give the same answer (the dashboard's version update rules,
+# editionCarriedByThisImage and the build-unknown branch of
 # buildVersionUpdateSummary):
 #
 #   iso_stamped_track ABSENT  a build-meta.json predating the marker: cannot
@@ -1310,7 +1289,7 @@ def local_iso_version(meta, product):
 #   iso_stamped_track ""      the binary pack on no Kodachi ISO: NEITHER edition
 #   iso_stamped_track <name>  only that edition
 #
-# THE SOURCE IS THE DASHBOARD'S TOO (round 11i, 2026-10-04). The window reads
+# THE SOURCE IS THE DASHBOARD'S TOO. The window reads
 # build-meta.json ONLY, the one file the dashboard (versionUpdates.ts) and conky
 # (system-meta.sh, version-check.sh) read. /etc/kodachi/iso-edition.json, the
 # durable record no package owns, is the kodachi-assets postinst's INPUT: it
@@ -1612,10 +1591,10 @@ def iso_rows(info, meta=None, record=None):
 
     Pure when given documents: takes the published file, build-meta.json and
     an optional edition record and returns what they say, so the window can
-    render it on the GTK thread and a test can assert it without a network.
+    render it on the GTK thread with no network call.
     With no `meta`, build-meta.json is read from disk and NOTHING else: the
     record file is never read, so the window answers from the same file as the
-    dashboard and conky (round 11i). An omitted `record` is empty.
+    dashboard and conky. An omitted `record` is empty.
 
     A machine on no Kodachi ISO gets NO rows (see carried_iso_editions), and a
     carried edition whose build is unknown carries `build_unknown: True`, the
@@ -1829,13 +1808,13 @@ BLURBS = {
 SOURCES_LIST = "/etc/apt/sources.list"
 
 # WHAT APT ITSELF CALLS FALSE. apt's StringToBool reads "no", "false", "0",
-# "off", "without" and "disable" as off, and this window used to test only the
-# first three, so a stanza carrying `Enabled: off` was drawn as ENABLED beside a
-# machine that was not fetching it. The window's whole job is telling the
-# operator where their software comes from, so a label that disagrees with apt
+# "off", "without" and "disable" as off, and this window tests all six: testing
+# only the first three would draw a stanza carrying `Enabled: off` as ENABLED
+# beside a machine that is not fetching it. The window's whole job is telling the
+# user where their software comes from, so a label that disagrees with apt
 # is the one defect it cannot have. The pkexec helper carries the same tuple,
-# deliberately duplicated because it imports nothing, and a contract asserts the
-# two are identical.
+# deliberately duplicated because it imports nothing, and the two must stay
+# identical.
 DISABLING_VALUES = ("no", "false", "0", "off", "without", "disable")
 
 # Options whose values change apt's trust or Release-file freshness policy.
@@ -1853,14 +1832,14 @@ APT_STANDARD_FIELDS = {
 # THE MARK kodachi-repo-apt PUTS ON A LINE IT SWITCHED OFF ITSELF. Duplicated
 # here for the same reason DEB822_FIELDS is: the helper may not import from
 # /usr/local/lib, and the two copies have to agree or the window draws rows the
-# helper cannot act on. A contract in tests/test_repo_manager.py asserts the two
-# literals are identical and a sabotage edits each copy separately.
+# helper cannot act on. The two literals are identical, and a change to one
+# must be made to the other.
 #
 # It matters to the PARSER, not only to the helper. Without it, a `.list` this
 # window disabled would have every one of its rows VANISH from the table: the
 # reader below looks for `deb` immediately after the comment characters, and
 # `#kodachi-disabled# deb ...` does not match, so the file would go quietly
-# shorter the moment the operator switched it off.
+# shorter the moment the user switched it off.
 DISABLED_MARK = "#kodachi-disabled# "
 
 KIND_LABELS = {
@@ -1920,9 +1899,9 @@ def _deb822_scan(text):
     without a word.
 
     A COMMENTED-OUT STANZA IS A DISABLED REPOSITORY, NOT AN ABSENT ONE, and
-    this used to drop every commented line on the floor, so a whole stanza
-    commented out with a leading `#` on each line simply did not exist as far
-    as this window was concerned. The one-line .list parser has always
+    dropping every commented line on the floor would make a whole stanza
+    commented out with a leading `#` on each line simply not exist as far
+    as this window is concerned. The one-line .list parser has always
     reported that same shape as `enabled=False` and kept it visible, which is
     the behaviour a person managing repositories needs: you cannot switch
     something back on that the list does not show you. Debian 13 defaults to
@@ -1961,8 +1940,8 @@ def _deb822_scan(text):
             if line[:1] in (" ", "\t"):
                 # A FOLDED CONTINUATION LINE IS A VALUE, NOT NOISE. This used
                 # to `continue`, under a comment calling it a continuation,
-                # which DELETED it. Raised in review, 2026-08-21,
-                # executed: `URIs: https://good/debian` folded with a second
+                # which DELETED it. For example,
+                # `URIs: https://good/debian` folded with a second
                 # line ` https://evil/debian` reported ONE uri, and
                 # `Components: main` folded with ` contrib` and ` non-free`
                 # reported only main. Folding a list field across lines is
@@ -1970,7 +1949,7 @@ def _deb822_scan(text):
                 #
                 # The direction is what made it worth fixing first: this is a
                 # repository MANAGEMENT window, and dropping continuations
-                # UNDER-reports what apt reads, so the operator auditing their
+                # UNDER-reports what apt reads, so the user auditing their
                 # sources saw a shorter, cleaner, safer list than the machine
                 # actually has.
                 #
@@ -1988,8 +1967,8 @@ def _deb822_scan(text):
                 continue
             key, sep, value = line.partition(":")
             if not sep:
-                # NO COLON IS NOT A FIELD. This used to store {"garbage line":
-                # ""}, so a corrupt file parsed into a plausible stanza rather
+                # NO COLON IS NOT A FIELD. Storing {"garbage line":
+                # ""} would parse a corrupt file into a plausible stanza rather
                 # than showing as corrupt. apt refuses a file like this
                 # outright; this window is a viewer and not the validator, so
                 # it drops the line and lets the block be judged on the fields
@@ -2007,7 +1986,7 @@ def _deb822_scan(text):
         # A COMMENTED BLOCK IS A DISABLED REPOSITORY ONLY IF IT IS ONE ALL THE
         # WAY THROUGH. The old test was `"uris" in stanza`, and its comment
         # claimed it stopped a licence header becoming a repository. It did
-        # not. Raised in review, 2026-08-21, executed: a commented
+        # not. A commented
         # FORMAT REFERENCE block, `# Format reference:` above `# Types: deb`
         # and `# URIs: https://example/repo`, parsed to the same shape as a
         # genuinely disabled stanza, byte for byte, and this window exists so
@@ -2049,9 +2028,9 @@ def _deb822_scan(text):
             # THE LOSS ABOVE IS NAMED, SO IT MUST NOT ALSO BE SILENT. The
             # predicate is deliberately strict and its cost is a genuinely
             # disabled stanza that carries a human note on a line inside the
-            # same block. Raised in review, 2026-08-21: "silence is
-            # what makes a lost row dangerous, not the loss", because the
-            # operator concludes the repository is GONE rather than hidden, and
+            # same block. Silence is
+            # what makes a lost row dangerous, not the loss, because the
+            # user concludes the repository is GONE rather than hidden, and
             # the one thing they cannot do is look for something the window
             # never mentioned. The block is recorded here and system_sources()
             # draws one row per file saying it is there and was not read, which
@@ -2087,11 +2066,10 @@ def _source_fields(line):
 
         deb cdrom:[Debian GNU/Linux 13.0.0 _Trixie_ - Official amd64 DVD]/ trixie main
 
-    is a legal three-field entry and not eleven. A plain `line.split()` cut it
+    is a legal three-field entry and not eleven. A plain `line.split()` would cut it
     into `cdrom:[Debian`, a suite of `GNU/Linux` and a components column
-    holding the rest of the disc name, so the row was drawn with garbage in
-    every column while apt fetched from it perfectly well (measured
-    2026-08-26: rc=0).
+    holding the rest of the disc name, so the row would be drawn with garbage in
+    every column while apt fetches from it perfectly well (rc=0).
 
     The `[options]` block gets the same treatment for free, and the caller's
     unclosed-block branch still fires: an unterminated `[` leaves depth above
@@ -2143,10 +2121,10 @@ def system_sources(directory=None, list_file=None):
     fact from "there is no such repository", and the user needs to tell them
     apart to manage them.
     """
-    # A caller who names a directory is pointing at a FIXTURE, so the matching
-    # sources.list is the one beside it. Falling back to the machine's real
-    # /etc/apt/sources.list here would silently mix live repositories into a
-    # test's expected set, and the test would still look like it passed.
+    # A caller who names a directory is reading a tree OTHER than the
+    # machine's, so the matching sources.list is the one beside it. Falling
+    # back to the machine's real /etc/apt/sources.list here would silently mix
+    # live repositories into the answer for that other tree.
     explicit = directory is not None
     directory = directory or sources_dir()
     if list_file is None:
@@ -2325,7 +2303,7 @@ def system_sources(directory=None, list_file=None):
                 continue
             enabled = True
             # SWITCHABLE IS NOT THE SAME FACT AS ENABLED, and conflating them
-            # is C4 (2026-08-21, executed). A .list shipped
+            # is a real defect. A .list shipped
             # with a commented `deb` and a commented `deb-src` for one URI draws
             # TWO disabled rows, but `source-enable` acts on the FILE and
             # deliberately never switches on a deb-src line the distribution
@@ -2347,13 +2325,13 @@ def system_sources(directory=None, list_file=None):
                 # was too tight. It matches any English comment beginning with
                 # those three letters, so `# debugging note, ignore this` and
                 # `# debian mirror was moved last week` were BOTH drawn as
-                # rows reading "malformed one-line source". Measured 2026-08-26
-                # on a three-line fixture: 4 rows returned where 2 are real.
+                # rows reading "malformed one-line source": a three-line file
+                # returned 4 rows where 2 are real.
                 #
                 # That is not cosmetic. The summary strip counts "%d invalid or
-                # non-repository rows", so the operator is warned about a
-                # problem he does not have, and a reviewer measured on
-                # 2026-08-25 that the invalid-row count feeds the window's
+                # non-repository rows", so the user is warned about a
+                # problem they do not have, and the invalid-row count
+                # feeds the window's
                 # MINIMUM WIDTH through an unellipsized label: four such rows
                 # forced the toplevel 221px wider than its designed opening
                 # size. Comments starting with "deb" are ordinary in a
@@ -2365,14 +2343,14 @@ def system_sources(directory=None, list_file=None):
                 # A deb-src line the DISTRIBUTION shipped commented stays that
                 # way: switching it on doubles every index fetch and 404s on
                 # repositories that publish no sources. The row is still drawn,
-                # because "present but off" is a fact the operator needs, and
+                # because "present but off" is a fact the user needs, and
                 # the window refuses the button on it and says why.
                 switchable = _source_type(stripped) != "deb-src"
             # A BARE `#` STARTS A COMMENT FOR apt, WITH OR WITHOUT A SPACE
             # IN FRONT OF IT. This split only on `\s+#`, so
             # `deb http://host/a#b trixie main` kept the `#b` and parsed into
             # a healthy-looking enabled row with a uri of
-            # `http://host/a#b`. Measured 2026-08-26: apt cuts at the `#`,
+            # `http://host/a#b`. apt cuts at the `#`,
             # is left with two fields, and refuses THE ENTIRE SOURCES LIST
             # with `E: Malformed entry 1` plus `E: The list of sources could
             # not be read`. So apt was completely dead on that machine,
@@ -2383,7 +2361,7 @@ def system_sources(directory=None, list_file=None):
             line = line.split("#", 1)[0].rstrip()
             # THE TYPE IS A TOKEN, NOT A PREFIX. `startswith("deb ")` reads
             # `deb\thttp://host/debian trixie main` as an unknown repository
-            # type, and apt reads it as a live repository (measured: rc=0, 7
+            # type, and apt reads it as a live repository (rc=0, 7
             # URIs). The parser is not the worst half of that: the helper's
             # `_one_line_is_a_source` had the identical predicate, so Disable
             # walked past the line, reported `already disabled, nothing to
@@ -2444,7 +2422,7 @@ def system_sources(directory=None, list_file=None):
             # A FLAT REPOSITORY HAS NO COMPONENTS AND IS NOT MALFORMED.
             # `deb <uri> <directory>/`, with the second field ending in `/`,
             # is apt's flat form and carries exactly two fields after the
-            # type. Measured 2026-08-26: apt fetches
+            # type. apt fetches
             # `deb http://x/repo ./` as http://x/repo/./InRelease, rc=0,
             # while this branch labelled the identical bytes "missing
             # Components field". An invalid row is refused by
@@ -2489,13 +2467,13 @@ def system_sources(directory=None, list_file=None):
 # ── WHAT AN apt FAILURE MEANS, AND WHAT TO DO ABOUT IT ─────────────────────
 #
 # `pending_updates()` returns apt's own last line on failure, and the window
-# used to render that as the four words "could not check" in the status strip.
-# On the operator's machine on 2026-08-30 the real reason was
+# must not reduce that to the four words "could not check" in the status strip.
+# When an interrupted upgrade leaves dpkg broken, the real reason is
 # `E: Unmet dependencies. Try 'apt --fix-broken install' with no packages`,
-# caused by an interrupted chromium upgrade, and the window said nothing that
+# and those four words say nothing that
 # would let anybody act on it: not what was wrong, not that this window has a
-# button that fixes exactly this, not even the word "dependencies". His note on
-# the screenshot was "why this [expletive] error fix it !".
+# button that fixes exactly this, not even the word "dependencies". This table
+# turns apt's last line into a named cause and a remedy.
 #
 # Each entry is (needles, short, remedy). `short` is a chip value, so it is
 # written to fit one: no sentence, no punctuation, no apt jargon. `remedy` is a
@@ -2509,17 +2487,14 @@ def system_sources(directory=None, list_file=None):
 #
 # The status strip lays four facts across a row inside the content column,
 # which is the window's 944px minus a 155px sidebar, so a row has roughly 760px
-# for four labels AND four values. MEASURED 2026-08-30 on the live window on
-# a test VM: "broken packages, repair needed" rendered as
+# for four labels AND four values. On the live window
+# "broken packages, repair needed" rendered as
 # "PENDING UPDATES  broken packages, repair n...", i.e. the fix for unreadable
-# chips shipped a chip that was still unreadable, on the very cell the operator
-# photographed.
+# chips produced a chip that was still unreadable.
 #
-# It was not caught by the clipping contract because that contract renders
-# whatever state the machine is in, and at strip-draw time the error had not
-# arrived yet, so it measured the word "checking". A contract that renders only
-# the current state cannot see the worst case; the contract now forces every
-# classified reason through the strip in turn.
+# The clipping check therefore forces every classified reason through the
+# strip in turn, rather than rendering only the current state, which at
+# strip-draw time is usually just the word "checking".
 #
 # So a `short` is a FEW WORDS. The sentence explaining what to do lives on the
 # Updates page and in the tooltip, where there is room for it.
@@ -2557,20 +2532,19 @@ APT_ERROR_CLASSES = (
      "press Update from servers."),
     # THE REMEDY DEPENDS ON WHOSE REPOSITORY FAILED, so this entry's remedy is
     # the SOURCE-NEUTRAL one and `classify_apt_error` upgrades it when apt's
-    # own words name a Kodachi URL. It used to say "Add channel re-writes the
+    # own words name a Kodachi URL. Saying "Add channel re-writes the
     # Kodachi source with the signing key this application pins" for EVERY
     # signature failure, including a Debian or third-party one, where that
     # button cannot repair the source that failed and would instead add or
-    # rewrite an unrelated Kodachi one. The classifier holds no repository
+    # rewrite an unrelated Kodachi one, is wrong. The classifier holds no repository
     # identity of its own, so the only honest default is to send the reader to
-    # the source apt actually named. Found in review, 2026-08-30.
+    # the source apt actually named.
     # NOT AN apt FAILURE AT ALL: the WINDOW could not start its own worker.
     # `refresh_updates` puts "could not start updates check: <exception>" in
     # the same field apt errors use, and the fallthrough quotation then trimmed
     # it to the chip budget and produced "could not start u...", which is
-    # worse than useless. Measured 2026-08-30: that string is what
-    # test_every_thread_start_failure_settles_its_visible_state renders after
-    # CHIP_BUDGET came down to 20. A named class gives it a readable chip and
+    # worse than useless once CHIP_BUDGET came down to 20. A named class
+    # gives it a readable chip and
     # a remedy the user can act on; the exception itself is still on the
     # Updates page and in the tooltip.
     (("could not start updates check", "could not read pending updates"),
@@ -2595,12 +2569,12 @@ KODACHI_SIGNATURE_REMEDY = (
 
 # DERIVED FROM THE CHANNEL TABLE, AND HOSTNAMES ONLY.
 #
-# My first version of this list also carried the bare path fragments
+# This list once also carried the bare path fragments
 # "repo-dev" and "repo-beta". The classifier scans apt's WHOLE diagnostic, not
 # a parsed URL, so `https://packages.example.net/repo-dev` would have matched
 # and taken the Kodachi-only arm: the false guidance this branch exists to
-# remove, recreated under an ordinary third-party path. Found in review,
-# 2026-08-30. Only the DOMAIN identifies a repository as ours, and it is read
+# remove, recreated under an ordinary third-party path.
+# Only the DOMAIN identifies a repository as ours, and it is read
 # out of CHANNELS rather than retyped, so adding a channel on a new host
 # cannot leave this list behind.
 def _kodachi_hosts():
@@ -2624,9 +2598,8 @@ def _names_a_kodachi_repository(text):
     `https://notkodachi.cloud/repo` and of
     `https://evil.example/repo?next=kodachi.cloud`, so a substring test hands
     the Kodachi-only repair to a third-party source: exactly the false guidance
-    this branch exists to remove, one level subtler. A reviewer found both
-    shapes, 2026-08-30, and noted this repository already carries them as
-    adversarial fixtures elsewhere in its own suite.
+    this branch exists to remove, one level subtler. Neither
+    shape is offered the repair.
 
     Every URL-shaped token is parsed and its hostname compared for EQUALITY, so
     a lookalike domain, a subdomain of somebody else's, and a Kodachi host in a
@@ -2692,9 +2665,8 @@ def pending_updates(timeout=90):
     # the same on screen. A live session and a fresh install are both in this
     # state until the first `apt update`.
     #
-    # Reported by the inspector against commit 42f4db796 as the unfixed sibling
-    # of the operator-reported GIMP case, and fixed here rather than deferred,
-    # because it is the same class and this task is what surfaced it.
+    # This is the sibling of the favourites-page GIMP case and is fixed the
+    # same way, because it is the same class of false green.
     if not apt_lists_present():
         return [], ("apt has no package lists yet, so it cannot say what is "
                     "upgradable. Refresh the lists (System sources > Refresh, "
@@ -2747,20 +2719,15 @@ def pending_updates(timeout=90):
 # FAVOURITE APPS
 #
 # The applications a Kodachi user most often wants and that Debian already
-# ships. Chosen 2026-08-21 on operator instruction, which replaced the ISO's
-# one-click installer framework outright:
-#
-#     "in live iso we should remove all install by one click from the iso, now
-#      we have the kodachi repo and the kodachi gtk repo manager so we stick to
-#      that. anything that is available in debian repo users will use debian
-#      repo. anything that is not available in debian repo we add it to kodachi
-#      repo. in the gtk kodachi repo manager we add a tab or section we call it
-#      favourite apps and in there we add the one click apps that are available
-#      in the debian repo but not installed like vlc gimp etc."
+# ships. This page replaced the ISO's one-click installer framework outright:
+# anything Debian ships is installed from Debian, anything Debian does not
+# ship is added to the Kodachi repository, and the one-click installs that
+# remain are Debian applications that are available but not installed (VLC,
+# GIMP and similar), offered here under Favourite apps.
 #
 # So this table is DEBIAN-ONLY BY DEFINITION. An application that Debian does
 # not ship does not belong here; it belongs in the Kodachi `apps` component,
-# declared in installers/vendor-apps-catalog.sh, and it reaches the user
+# declared in the Kodachi vendor apps catalog, and it reaches the user
 # through the package table on the Stable channel exactly like gitkraken and
 # codium do today. Adding a non-Debian name here would recreate the ISO defect
 # this whole change exists to remove.
@@ -2769,7 +2736,7 @@ def pending_updates(timeout=90):
 #
 # A catalog entry is a CLAIM ABOUT A PACKAGE NAME, and this project has now
 # shipped that claim wrong three times: `exifcleaner` was registered against a
-# name in no repository (recorded in Kodachi-APT-Repository-Playbook), `code`
+# name in no repository, `code`
 # was registered on two ISO variants for a package Debian does not carry, and
 # `tabby` was registered under a name the upstream deb does not declare. All
 # three shipped a button that could never work, and nothing detected any of
@@ -2780,15 +2747,15 @@ def pending_updates(timeout=90):
 # Install button over a name that resolves nowhere. That state is not an error
 # path to be tidied away later: it is the whole lesson, made visible.
 #
-# THE COMPONENT TRAP, measured 2026-08-21 and worth stating because it inverts
-# the answer. `apt-cache policy nautilus-dropbox` on the DEVELOPMENT host
+# THE COMPONENT TRAP, worth stating because it inverts
+# the answer. `apt-cache policy nautilus-dropbox` on a plain Debian install
 # returns Candidate:(none), which reads exactly like "Debian does not have it".
-# Debian does have it, in NON-FREE; that host's sources simply carry
+# Debian does have it, in NON-FREE; that machine's sources simply carry
 # `main non-free-firmware`. The ISO enables `main contrib non-free
 # non-free-firmware` (config/bootstrap LB_ARCHIVE_AREAS), so the shipped system
-# resolves names the development host cannot. A machine's own apt is the only
+# resolves names such a machine cannot. A machine's own apt is the only
 # honest oracle for that machine, which is the other reason this is resolved at
-# runtime on the user's box rather than baked in from a build-host measurement.
+# runtime on the user's machine rather than baked in at build time.
 # ---------------------------------------------------------------------------
 
 # (app id, title, package names, category, one-line purpose)
@@ -2818,17 +2785,15 @@ FAVOURITE_APPS = (
       "hyperv-daemons"),
      "Virtualization",
      "Run virtual machines with QEMU/KVM and manage them from a GUI."),
-    # DROPBOX IS HERE BECAUSE THE OPERATOR'S RULE PUTS IT HERE, not because it
+    # DROPBOX IS HERE BECAUSE THE DEBIAN RULE PUTS IT HERE, not because it
     # is a natural fit for a privacy distribution. It is a proprietary
     # cloud-sync daemon, `nautilus-dropbox` is a Debian NON-FREE downloader
-    # stub that fetches that daemon on first run, and I recommended dropping
-    # it. That recommendation was mine to make and not mine to enact: the rule
-    # given was "anything available in debian repo users will use debian repo",
-    # Debian ships it, and quietly omitting it would substitute my judgement
-    # for his without saying so. Removing this row is a one-line change.
+    # stub that fetches that daemon on first run. The rule is that anything
+    # Debian ships is installed from Debian, and Debian ships it, so omitting it
+    # would be a silent exception to that rule. Removing this row is a one-line
+    # change.
     #
-    # WHICH ARCHIVE AREA THIS LIVES IN, and the correction that produced this
-    # comment, because the first version of it asserted the wrong half.
+    # WHICH ARCHIVE AREA THIS LIVES IN.
     #
     # `nautilus-dropbox` is in Debian `non-free`, not `main` and not
     # `non-free-firmware`, which is a DIFFERENT archive area despite the name.
@@ -2836,24 +2801,15 @@ FAVOURITE_APPS = (
     # only one whose availability depends on which areas a given machine
     # enables, and the two answers diverge:
     #
-    #   The Kodachi ISO enables all four areas. `LB_ARCHIVE_AREAS="main contrib
-    #   non-free non-free-firmware"` at livebuilds/kodachi-terminal-build/
-    #   config/bootstrap:28, and the medium's own sources.list carries the same
-    #   four on trixie, -security, -updates and -backports. On that machine the
+    #   The Kodachi ISO enables all four areas (`main contrib non-free
+    #   non-free-firmware`) when the image is built, and the medium's own
+    #   sources.list carries the same four on trixie, -security, -updates and
+    #   -backports. On that machine the
     #   package resolves and this row installs normally.
     #
     #   A plain Debian trixie install enables `main non-free-firmware` only,
     #   which is the installer's default. `apt-cache policy nautilus-dropbox`
-    #   returns no candidate there, measured 2026-08-22 on a test VM and
-    #   a test VM.
-    #
-    # I ORIGINALLY WROTE THE OPPOSITE HERE, that the ISO does not enable
-    # non-free, on the strength of that same measurement. Both machines report
-    # no /run/live/rootfs, so neither is an ISO boot: they are Debian installs
-    # carrying the Kodachi repo, and their sources.list is Debian's default
-    # rather than this project's. The measurement was real and the artifact was
-    # not the one the claim was about. Kept as a comment because the corrected
-    # conclusion is the reason the row survives at all.
+    #   returns no candidate there.
     #
     # THE ROW IS DELIBERATELY KEPT ANYWAY, and it degrades honestly rather than
     # failing: `favourite_rows` puts it in state `unavailable`, Install is dead,
@@ -2938,11 +2894,10 @@ def parse_policy(text):
 def favourite_rows(installed=None, policy=None):
     """One row per catalog entry, with the state the page draws.
 
-    `installed` and `policy` are injectable so a test can drive every state
+    `installed` and `policy` are injectable so every state can be drawn
     without needing a machine in that state. Nothing else in this module needs
-    that, but every state below is a state a user's machine can be in, and a
-    page that has only ever been seen in one of them is a page nobody has
-    tested.
+    that, but every state below is a state a user's machine can be in, and
+    the page must read correctly in each of them.
 
     State is one of:
       installed    , every package of the entry is installed

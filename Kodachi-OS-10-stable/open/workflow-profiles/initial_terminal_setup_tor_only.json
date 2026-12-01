@@ -1456,7 +1456,7 @@
     {
       "id": 47,
       "type": "command",
-      "cmd": "echo '✓ TOR TERMINAL SETUP COMPLETE'",
+      "cmd": "echo 'Tor terminal setup finished: each step above shows its own result'",
       "condition": {
         "type": "always"
       },
@@ -1476,12 +1476,12 @@
         "confirm_copy": "",
         "rollback_hint": "Review the step result and restore the prior state before continuing if the command changed system state."
       },
-      "command_id": "workflow.argv.echo.dbfde20762174a25",
+      "command_id": "workflow.argv.echo.7b5fb5c45fbd987e",
       "argv": [
         "echo",
-        "✓ TOR TERMINAL SETUP COMPLETE"
+        "Tor terminal setup finished: each step above shows its own result"
       ],
-      "description": "Run the typed workflow command 'echo '✓ TOR TERMINAL SETUP COMPLETE''."
+      "description": "Run the typed workflow command 'echo 'Tor terminal setup finished: each step above shows its own result''."
     }
   ]
 }

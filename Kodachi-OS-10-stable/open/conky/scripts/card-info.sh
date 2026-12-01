@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 
 # card-info.sh
 # ===========================================================
@@ -24,14 +24,31 @@
 set -u
 
 FIELD="${1:-available}"
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# SCRIPT_DIR with no process when the script path is absolute and already canonical (conky
+# and the lua gauges call ~/.config/kodachi/conky/scripts/<name>, expanded): that directory
+# is exactly what `cd "$(dirname ...)" && pwd` prints. Any other path takes that form.
+_kd_sd="${BASH_SOURCE[0]%/*}"
+if [[ "${BASH_SOURCE[0]}" == /*/* && "$_kd_sd" != *//* && "$_kd_sd" != */. && "$_kd_sd" != */.. \
+      && "$_kd_sd" != */./* && "$_kd_sd" != */../* && "$_kd_sd" != *$'\n'* && -d "$_kd_sd" && -x "$_kd_sd" ]]; then
+    SCRIPT_DIR="$_kd_sd"
+else
+    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+fi
+unset _kd_sd
 
 # shellcheck source=/dev/null
 . "$SCRIPT_DIR/conky-gateway-common.sh" 2>/dev/null || true
 
 BIN=""
 if declare -F conky_gateway_find_binary >/dev/null 2>&1; then
-    BIN=$(conky_gateway_find_binary 2>/dev/null || true)
+    # The binary lookup with no subshell when the helper has its no-subshell form; a helper
+    # without it (an older or a stub gateway file) takes the command-substitution form.
+    BIN=""
+    if declare -F conky_gateway_find_binary_into >/dev/null 2>&1; then
+        conky_gateway_find_binary_into BIN 2>/dev/null || true
+    else
+        BIN=$(conky_gateway_find_binary 2>/dev/null || true)
+    fi
 fi
 
 default_for_field() {
@@ -50,7 +67,7 @@ default_for_field() {
 }
 
 lower_trim() {
-    # F19: pure bash. Was `printf | tr '[:upper:]' '[:lower:]' | sed <trim>`, three
+    # Pure bash. Was `printf | tr '[:upper:]' '[:lower:]' | sed <trim>`, three
     # processes per call and several calls per field. The two expansions strip
     # leading and trailing whitespace with the same locale [[:space:]] class the sed
     # used, and _card_ascii_lower lowers ASCII only, as tr does. A multi-line input
@@ -162,7 +179,7 @@ compact_duration() {
     fi
 }
 
-# F19: block mode prefetches every card key with ONE jq (conky_gateway_get_many) while
+# Block mode prefetches every card key with ONE jq (conky_gateway_get_many) while
 # the snapshot is fresh. On a fresh snapshot conky_gateway_get answers from the same
 # fast-path read with the same alias and null rules, and returns the caller's
 # default for an absent or empty key, which is what the sentinel below maps back to.
@@ -255,14 +272,14 @@ cached_vps_country() {
     # ASK THE SOURCE THAT ACTUALLY HAS THE DATA FIRST.
     #
     # THE DEFECT: this function read ONLY ~/.cache/kodachi/cloud-cache.json, and
-    # that file DOES NOT EXIST on a live boot. Measured on a test VM: the
+    # that file DOES NOT EXIST on a live boot. On a Kodachi system: the
     # file is absent, so every call fell through to the bare "-" below, and the
     # panel rendered "IPv4: 198.105.112.55" with a floating unlabelled hyphen at
     # the right margin, while every other card field was healthy.
     #
     # The data was there the whole time, one block lower on the same panel.
     # vps-nodes-block.sh reads `data.online_info.vps.nodes` through the conky
-    # gateway and happily prints "Netherlands". Measured on the same box, same
+    # gateway and happily prints "Netherlands". On the same box, same
     # second, that gateway path returns
     #     {"country":"","vpscountry":"Netherlands","vpsdisplay":"Netherlands",...}
     # for node 0. Note WHICH key: `country` is EMPTY and `vpscountry` is the
@@ -270,20 +287,20 @@ cached_vps_country() {
     # The correct path is already written down elsewhere in this very file, in the
     # gateway branch of cached_field_value, and this function simply never used it.
     #
-    # Reported in review on the <lab-host> live ISO.
+    # Seen on the <lab-host> live ISO.
     # FETCH THE NODES ARRAY AND READ FIELD 0, do NOT ask for a dotted index path.
-    # Measured on a test VM: the gateway's snapshot fast path CANNOT index
+    # On a Kodachi system: the gateway's snapshot fast path CANNOT index
     # into an array, so `data.online_info.vps.nodes.0.vpscountry` comes back MISS,
     # while `data.online_info.vps.nodes` returns the whole array and the binary
-    # resolves the indexed form perfectly. My first attempt at this fix used the
-    # dotted path, still printed "-", and only a re-measure caught it.
+    # resolves the indexed form perfectly. The first attempt at this fix used the
+    # dotted path, still printed "-", and only a second check caught it.
     # Reading the array also keeps this on the fast path with no binary spawn,
     # which is exactly what vps-nodes-block.sh already does one block lower.
     if command -v jq >/dev/null 2>&1 && declare -F conky_gateway_get_or_default >/dev/null 2>&1; then
         local nodes_json=""
         nodes_json=$(conky_gateway_get_or_default "data.online_info.vps.nodes" "" 2 "${BIN:-}" 2>/dev/null)
         if [[ -n "$nodes_json" ]]; then
-            # `vpscountry`, NOT `country`. Measured on the same box, `country` is
+            # `vpscountry`, NOT `country`. On the same box, `country` is
             # the EMPTY string on every node while `vpscountry` carries the name,
             # so the obvious-looking key is the wrong one.
             country=$(printf '%s' "$nodes_json" | jq -r '.[0].vpscountry // empty' 2>/dev/null | head -n1)
@@ -382,7 +399,7 @@ gateway_field_value() {
         # the dotted INDEX path it used returns MISS: the gateway's snapshot fast
         # reader cannot index into an array, so this fell through to "-" and the
         # panel printed a bare unlabelled hyphen. Traced with bash -x on
-        # a test VM after two earlier attempts patched cached_vps_country,
+        # a Kodachi system after two earlier attempts patched cached_vps_country,
         # which this path never reaches. cached_vps_country now holds the working
         # array-based lookup, so both entry points share one implementation.
         vpscountry) cached_vps_country ;;
@@ -465,18 +482,25 @@ card_available() {
     esac
 }
 
-# Text parsed by conky ${execpi}: a literal "$" must be doubled.
+# Text parsed by conky ${execpi}: "$" doubled and "#" as "\#", the one rule of
+# conky_text_escape (conky-gateway-common.sh); the inline copy is only for a box
+# where that file did not load.
 conky_escape() {
+    if declare -F conky_text_escape >/dev/null 2>&1; then
+        conky_text_escape "${1:-}"
+        return
+    fi
     local v="${1:-}"
-    printf '%s' "${v//\$/\$\$}"
+    v="${v//\$/\$\$}"
+    printf '%s' "${v//#/\\#}"
 }
 
 case "$FIELD" in
-    # F19 (2026-09-30): the WHOLE "VPS CARD INFO" block from ONE process.
+    # The WHOLE "VPS CARD INFO" block from ONE process.
     # card-info-block.sh used to print nine `${exec card-info.sh <field>}` objects into
     # its ${execpi 57}; an ${exec} runs on EVERY panel update (20 s), so the panel paid
     # nine full card-info.sh runs, each with its own find_card_cache, gateway reads and
-    # $(...) subshells, every 20 s. The bug-hunter measured card-info.sh as the top
+    # $(...) subshells, every 20 s. card-info.sh was the top
     # spawner, 962 processes per 200 s on a box with a card. Each value here comes from
     # card_field_value, the same rules as the per-field branch, so the text is the
     # same; it now refreshes with the block's own 57 s cadence (the card data itself

@@ -71,8 +71,8 @@ FILENAME="$(basename "$FILEPATH")"
 #
 # --list-only is LOAD-BEARING and is not cosmetic. Plain `gpg --list-packets`
 # on symmetrically encrypted data tries to DECRYPT it, so it blocks forever
-# waiting for a passphrase that an Info action must never ask for. Measured on
-# the live ISO 2026-08-26 with gnupg 2.4.7: --list-packets and
+# waiting for a passphrase that an Info action must never ask for. Seen on
+# the live ISO with gnupg 2.4.7: --list-packets and
 # --batch --list-packets both hit the timeout (rc=124) on a .gpg file, while
 # --list-only --list-packets returned rc=0 with 2 packets immediately.
 #

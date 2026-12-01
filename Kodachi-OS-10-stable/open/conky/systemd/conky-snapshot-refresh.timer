@@ -5,10 +5,10 @@ Description=Kodachi Conky Snapshot Refresh Timer
 # (graphical-session.target -> conky timer -> timers.target -> basic.target ->
 # graphical-session.target) that systemd broke by dropping
 # graphical-session.target/stop. The .service keeps After=graphical-session.target,
-# which is correct. audit 2026-06-03.
+# which is correct.
 
 [Timer]
-# audit 2026-05-08 (macOS-Ventura bundle): the legacy 15s value caused this
+# The legacy 15s value caused this
 # timer to fire DURING the xfce4-session startup window (login → graphical-
 # session.target took 134 s on installed systems). Each fire spawned 30+
 # sudo'd children (health-control, tor-switch, dns-switch, permission-guard)

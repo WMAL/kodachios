@@ -67,8 +67,8 @@ PAYLOAD="${PAYLOAD%$'\n'}"
 # THE WRITER'S STATUS DECIDES WHAT THE USER IS TOLD. The pipelines below ran
 # under `set -u` only, so a clipboard write that failed (no X display, a dead
 # clipboard manager, xclip refused) still reached "Path copied" with exit 0
-# while the clipboard kept its previous contents (Desktop audit 2026-09-05,
-# measured with a failing writer stub). Same shape thunar-virustotal.sh already
+# while the clipboard kept its previous contents (seen
+# with a failing clipboard writer). Same shape thunar-virustotal.sh already
 # had right: notify only after the write succeeded, otherwise say so and exit 1
 # with the path printed so it is at least on the terminal.
 copy_failed() {

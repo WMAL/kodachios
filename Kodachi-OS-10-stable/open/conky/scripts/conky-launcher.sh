@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 
 # Kodachi Conky Launcher - Panel Management Script
 # ===========================================================
@@ -86,7 +86,7 @@ get_conky_dir() {
         "$home_dir/.kodachi/conky"
         "/etc/kodachi/conky"
         "/opt/kodachi/conky"
-        # Also check k900 livebuild-assets for development
+        # Also check a source checkout's conky folder, used during development
         "$home_dir/k900/livebuild-assets/conky"
     )
 
@@ -407,7 +407,7 @@ apply_auto_layout() {
     local panel_width_total=$((system_width + security_width + widest_left_column))
     local column_spacing
     column_spacing=$(((available_inner - panel_width_total) / 2))
-    # 2026-05-25 user feedback: previous (18, 35) gap was too wide between the
+    # Users found the previous (18, 35) gap too wide between the
     # 3 right-side columns (resources / security / system). Tightened to (4, 12)
     # so the columns sit visually grouped instead of feeling like 3 separated
     # widgets. Lower floor 4 still keeps text in adjacent columns from
@@ -460,8 +460,8 @@ apply_auto_layout() {
     # as monitor width shrinks. A fixed 720-px focus-alert at left-anchored
     # gap_x=612 works on 2560-wide displays (clean 370-px gap to gauges) but
     # would punch into the gauges column on 1920 (gauges left edge ≈ 1062)
-    # and especially 1366 (gauges left edge ≈ 508). Inspector audit 2026-05-24
-    # GREEN LIGHT with this exact caveat, addressed below.
+    # and especially 1366 (gauges left edge ≈ 508). That caveat is
+    # addressed below.
     #
     # Content profile: longest news headline ~74 chars at Liberation Sans
     # Narrow size=10 ≈ 410 px, dotted separator 148 chars at DejaVu Sans
@@ -471,7 +471,7 @@ apply_auto_layout() {
     #
     # Position profile: prefer (work_w / 5 - 170) left margin, on 2560
     # that lands at 342 px (~3.8 icon widths from the screen edge). The
-    # 2026-05-25 user feedback was that the previous +100 offset placed
+    # Users reported that the previous +100 offset placed
     # the panel too far right and crowded the Athena wallpaper; the
     # current -170 offset gives back roughly 3 icon-widths of space while
     # still keeping desktop-icon column 1 visible. On a narrow screen
@@ -576,8 +576,8 @@ apply_auto_layout() {
     set_config_minimum_size "$focus_conf" "$focus_width" "$focus_height"
     set_or_insert_config_value "$focus_conf" maximum_width "$focus_width" minimum_size
 
-    # Bug #17 fix (2026-05-25, third revision per user feedback that the
-    # work_h-clamped height was STILL the wrong knob): the actual problem
+    # Height fix (users reported that the
+    # work_h-clamped height was the wrong knob): the actual problem
     # was that security + system shipped with a static minimum_size HEIGHT
     # of 1100 which made conky paint a 1100 px tall window even when the
     # CONTENT (PRIVACY STATUS through WEBSITES sections) only needed
@@ -807,8 +807,8 @@ prepare_runtime_configs() {
 
 # Make every `lua_load` path absolute in the RUNTIME copies.
 #
-# THE UBUNTU GNOME "GAUGES PANEL IS EMPTY" BUG (operator report, reproduced 2026-09-05
-# in Docker: ubuntu:26.04 + gnome-shell + kodachi-conky from the beta channel). The
+# THE UBUNTU GNOME "GAUGES PANEL IS EMPTY" BUG (user report, reproduced
+# on ubuntu:26.04 + gnome-shell + kodachi-conky from the beta channel). The
 # shipped configs say `lua_load ~/.config/kodachi/conky/lua/conky-gauges.lua`. The
 # conky binary itself opens that file, so no shell ever expands the tilde. Kodachi's
 # conky (Debian trixie, 1.22.1) expands `~` in that setting; Ubuntu's conky
@@ -938,7 +938,7 @@ launch_all_panels() {
     # ufw status, nft list ruleset, etc., causing an OOM kill on live ISOs.
     # One cached snapshot is shared by all panels via the file-based TTL cache.
     #
-    # Timeout sizing (audit 2026-05-01, LAX-PROXY-02 cold-cache reproduction):
+    # Timeout sizing (cold-cache case):
     #   First boot on hysteria2/wireguard/Tor presents the slowest case, #   online-auth's HTTPS handshake and session check takes 8-12 s alone, and
     #   net-check's full ip+dns+http probe needs ~10 s on a slow tunnel. The
     #   old 8 s adapter cap timed out every network adapter on the very first
@@ -1008,7 +1008,7 @@ launch_all_panels() {
 # ===== CLICK-THROUGH =====
 # The panels are normal, undecorated windows kept below everything else, and conky 1.22 leaves their
 # X input region covering the whole panel, so a desktop icon under a panel could not be clicked
-# (user report, 2026-10-06). conky-clickthrough.py keeps the input region of every conky window empty:
+# (user report). conky-clickthrough.py keeps the input region of every conky window empty:
 # clicks reach the desktop, and nothing the panels show changes. It keeps watching, because conky gives
 # a window a full region again when it re-initialises it (a config reload), and it costs nothing while
 # idle: it sleeps on the X connection. One watcher per user and display; it exits when X goes away or
@@ -1062,7 +1062,7 @@ Configuration directory search order:
   3. ~/.kodachi/conky
   4. /etc/kodachi/conky
   5. /opt/kodachi/conky
-  6. ~/k900/livebuild-assets/conky (development)
+  6. a source checkout's conky folder (development)
 
 Panels launched:
   - Resources (CPU, Memory, Disk info)

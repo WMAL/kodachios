@@ -19,7 +19,7 @@
     {
       "id": 1,
       "type": "command",
-      "cmd": "sudo online-auth check-login",
+      "cmd": "online-auth check-login",
       "condition": {
         "type": "always"
       },
@@ -30,8 +30,8 @@
       "score_impact": 1,
       "colonyops_safety": {
         "danger_level": "safe",
-        "requires_auth": true,
-        "needs_sudo": true,
+        "requires_auth": false,
+        "needs_sudo": false,
         "execution_kind": "tauri-service",
         "destructive": false,
         "workflow_safe": true,
@@ -41,8 +41,6 @@
       },
       "command_id": "rust.online-auth.check-login",
       "argv": [
-        "/usr/bin/sudo",
-        "-n",
         "/opt/kodachi/dashboard/hooks/online-auth",
         "check-login"
       ],
@@ -62,7 +60,7 @@
       "score_impact": 1,
       "colonyops_safety": {
         "danger_level": "safe",
-        "requires_auth": true,
+        "requires_auth": false,
         "needs_sudo": true,
         "execution_kind": "tauri-service",
         "destructive": false,

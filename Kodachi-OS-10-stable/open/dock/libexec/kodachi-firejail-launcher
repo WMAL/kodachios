@@ -18,9 +18,9 @@ the final allowlist and constructs one fixed argv without a shell.
 
 THREE SOURCES OF IDENTITY, ONE RULE.  The caller never supplies an executable
 path; it supplies a name, and this adapter resolves it.  That invariant is what
-makes the window safe, and it is unchanged.  What grew on 2026-08-25 is where
-an identity may COME FROM, because a hand-maintained table of eight is not a
-security boundary, it is a ceiling, and the operator hit it:
+makes the window safe.  An identity may COME FROM three places, because a
+hand-maintained table of eight is not a security boundary, it is a ceiling,
+and a user who wants to contain any other program would hit it at once:
 
   <app-id>            one of APP_SPECS below, the eight reviewed applications
                       that carry Kodachi-specific Firejail arguments.
@@ -28,18 +28,16 @@ security boundary, it is a ceiling, and the operator hit it:
                       i.e. one with a root-owned /etc/firejail/<name>.profile,
                       resolved against a fixed safe PATH.  HOW MANY THAT IS, IS
                       A PROPERTY OF THE MACHINE AND IS DELIBERATELY NOT WRITTEN
-                      DOWN HERE: it changes with every apt run, and three
-                      hand-maintained copies of one runtime quantity had already
-                      drifted apart (this file said 208, the window said 206,
-                      the truth was 207).  Count it, do not quote it.
+                      DOWN HERE: it changes with every apt run, and
+                      hand-maintained copies of one runtime quantity drift
+                      apart.  Count it, do not quote it.
 
                       THE COUNTING COMMAND MUST OBEY THE SAME RULES THIS
-                      ADAPTER DOES, or it is a fourth drifting copy wearing a
-                      shell prompt.  The first version documented here used
-                      `command -v`, which resolves on the INHERITED PATH, and
-                      returned 208 against a product answer of 206: it counted
-                      ~/.cargo/bin/cargo and two ~/.npm-global entries that
-                      `validate_program` would never reach.  Resolve on the
+                      ADAPTER DOES, or it is one more drifting copy wearing a
+                      shell prompt.  `command -v` resolves on the INHERITED
+                      PATH, so it also counts entries such as ~/.cargo/bin/cargo
+                      or ~/.npm-global programs that `validate_program` would
+                      never reach.  Resolve on the
                       fixed list, follow the link, and walk the ancestry for
                       root ownership and no group or other write, exactly as
                       `_trusted_ancestry` does:
@@ -63,30 +61,29 @@ security boundary, it is a ceiling, and the operator hit it:
                           done
                         done | wc -l
 
-                      Measured on the development host 2026-08-25: that prints
-                      206, and the window's own discovered_applications() offers
-                      206 on the same machine.  The naive fixed-path loop
-                      without the ancestry walk prints 207; the extra one is
-                      /usr/bin/obsidian, whose real target lives under
-                      /opt/Obsidian at mode 775, so the group could replace the
-                      binary and the adapter refuses it.  That refusal is the
-                      feature, and a counting command that misses it is not
-                      counting what this adapter will run.
+                      That count matches what the window's own
+                      discovered_applications() offers on the same machine.
+                      A naive fixed-path loop without the ancestry walk can
+                      count more: a program such as /usr/bin/obsidian, whose
+                      real target lives under /opt/Obsidian at mode 775, is
+                      one the group could replace, so the adapter refuses it.
+                      That refusal is the feature, and a counting command that
+                      misses it is not counting what this adapter will run.
                       The allowlist grows with the system, not with this file.
-  custom:<slug>       an entry the operator added, read BY THIS ADAPTER from
+  custom:<slug>       an entry the user added, read BY THIS ADAPTER from
                       ~/.config/kodachi/isolation-apps.json.  Never passed in.
 
 `custom:` deliberately accepts a program this adapter would refuse under
 `validate_program`, and the reason is worth stating rather than hiding.  That
 function requires root ownership of the whole path, which is right for a fixed
-table an attacker might try to redirect.  It is WRONG as a rule for an operator
-sandboxing something he does not trust: refusing to contain a downloaded binary
+table an attacker might try to redirect.  It is WRONG as a rule for a user
+sandboxing something they do not trust: refusing to contain a downloaded binary
 because it is not system-owned inverts the purpose of a sandbox.  Running such a
 program under Firejail is strictly safer than running it natively, which is what
-he would otherwise do.  So `custom:` keeps every check that stops somebody ELSE
+they would otherwise do.  So `custom:` keeps every check that stops somebody ELSE
 choosing the target (the config must be owned by the invoking user and writable
 by nobody else, no path component may be group or other writable) and drops only
-the one that would stop HIM choosing it.  Set-user-ID and set-group-ID programs
+the one that would stop the USER choosing it.  Set-user-ID and set-group-ID programs
 stay refused, because those are an escalation whoever owns them.
 """
 
@@ -124,12 +121,12 @@ APP_SPECS = {
 }
 FIREJAIL_ARGS = {
     # THERE IS NO librewolf ROW, AND ITS ABSENCE IS THE FIX.
-    # On 2026-08-26 I published a finding that /etc/firejail/librewolf.profile's
-    # bare `ignore apparmor` left the browser AppArmor-unconfined, and I shipped
-    # `--apparmor` here as the remedy. BOTH HALVES WERE WRONG. The finding was
-    # false and the remedy was a REGRESSION that stopped the browser launching.
-    # Measured on a test VM as a same-run A/B, then RE-RUN WITH THE TWO
-    # ARMS IN THE OPPOSITE ORDER to kill the ordering objection. Both orders
+    # /etc/firejail/librewolf.profile's bare `ignore apparmor` can look like it
+    # leaves the browser AppArmor-unconfined, and `--apparmor` here can look like the
+    # remedy. BOTH ARE WRONG. The browser IS confined, and
+    # `--apparmor` is a REGRESSION that stops the browser launching.
+    # A same-run A/B, repeated WITH THE TWO
+    # ARMS IN THE OPPOSITE ORDER to rule out ordering effects, gives the same result
     # agree, from a verified-clean pre-state each time:
     #     without --apparmor (as shipped)  10-12 librewolf processes, every one
     #                                      reading kodachi-librewolf (enforce),
@@ -137,21 +134,20 @@ FIREJAIL_ARGS = {
     #     with    --apparmor               0 processes, 0 sandboxes, no window;
     #                                      firejail prints "Parent pid N, child
     #                                      pid M" and nothing ever starts
-    # TWO INDEPENDENT ERRORS PRODUCED THE FALSE FINDING.
-    # (1) I read /proc/<pid>/attr/current on the firejail WRAPPER process. The
+    # TWO SEPARATE TRAPS MAKE THE BROWSER LOOK UNCONFINED.
+    # (1) /proc/<pid>/attr/current on the firejail WRAPPER process.
     #     wrapper legitimately reads `unconfined`; it is not the application.
-    #     Every LEAF librewolf process was confined the entire time. Read the
+    #     Every LEAF librewolf process is confined the entire time. Read the
     #     leaf, never the wrapper, or a correct sandbox reads as a broken one.
-    # (2) This image ships its OWN /etc/apparmor.d/kodachi.librewolf (mtime
-    #     2026-06-26), loaded as `kodachi-librewolf (enforce)` and tighter than
+    # (2) This image ships its OWN /etc/apparmor.d/kodachi.librewolf,
+    #     loaded as `kodachi-librewolf (enforce)` and tighter than
     #     firejail's generic firejail-default. Upstream's `ignore apparmor` is
     #     CORRECT for this image: it stops firejail replacing the product's own
-    #     profile with its weaker one. Forcing --apparmor made firejail try to
+    #     profile with its weaker one. Forcing --apparmor makes firejail try to
     #     apply firejail-default over a process already confined by
-    #     kodachi-librewolf, and the launch died silently.
+    #     kodachi-librewolf, and the launch dies silently.
     # DO NOT ADD THE ROW BACK without re-reading the wrapper/leaf distinction
-    # above and re-measuring on a VM. test_firejail_args_table_is_exact_and_the
-    # _browser_has_no_apparmor_row pins this.
+    # above and trying both orders: the browser row carries no --apparmor.
     "xfce-terminal": (
         "--noprofile",
         "--net=none",
@@ -219,7 +215,7 @@ def validate_program(path):
 
 
 def user_applications_path():
-    """The operator's own catalog, under HIS home, resolved by us not by them."""
+    """The user's own catalog, under THEIR home, resolved by us not by them."""
     return os.path.join(pwd.getpwuid(os.geteuid()).pw_dir, *USER_APPS_RELATIVE)
 
 
@@ -230,7 +226,7 @@ def _not_writable_by_others(file_stat, owner_uid):
 
 
 def validate_user_program(path):
-    """Return a canonical executable the OPERATOR chose, containing it anyway.
+    """Return a canonical executable the USER chose, containing it anyway.
 
     Deliberately weaker than validate_program in exactly one respect, and
     stronger in another. It does NOT require root ownership, because a sandbox
@@ -260,15 +256,14 @@ def validate_user_program(path):
             group_or_other_writable = entry.st_mode & (stat.S_IWGRP
                                                        | stat.S_IWOTH)
             # THE STICKY BIT IS THE EXCEPTION, AND WITHOUT IT THIS REFUSES
-            # EVERYTHING UNDER /tmp. Measured 2026-08-25: my first positive
-            # control failed, which is the only reason I found it. /tmp is
+            # EVERYTHING UNDER /tmp. /tmp is
             # 1777, so a plain group-or-other-writable test walks up from any
-            # temporary directory and refuses, and the refusal would have read
+            # temporary directory and refuses, and that refusal would read
             # as "the mode check works" while actually being blind to whether
-            # the mode was ever the reason.
+            # the mode was ever the reason, so a path under /tmp must still be accepted.
             #
             # WHAT STICKY ACTUALLY GUARANTEES, stated precisely, because the
-            # first version of this comment overstated it: in a sticky
+            # precise wording matters: in a sticky
             # directory only the entry's owner, the DIRECTORY'S OWNER and root
             # may unlink or rename an entry. The directory owner is exempt, so
             # an attacker-owned 1777 directory anywhere on the path would take
@@ -315,19 +310,19 @@ def resolve_profiled(name):
 
 
 def load_user_applications():
-    """Read the operator's catalog, refusing one anybody else could have written.
+    """Read the user's catalog, refusing one anybody else could have written.
 
     Returns (entries, reason). An unreadable or untrusted file yields an EMPTY
-    list and a reason that says which, never a silent empty that reads as "he
-    has not added anything yet".
+    list and a reason that says which, never a silent empty that reads as "the
+    user has not added anything yet".
     """
     path = user_applications_path()
     try:
         handle = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     except OSError as exc:
         return [], "cannot read %s: %s" % (path, exc.strerror or exc)
-    # THE DESCRIPTOR IS CLOSED ON EVERY PATH OUT OF HERE. It used to leak on
-    # the untrusted-catalog return below, measured at 200 leaked descriptors
+    # THE DESCRIPTOR IS CLOSED ON EVERY PATH OUT OF HERE, including
+    # the untrusted-catalog return below (otherwise 200 calls leak 200 descriptors):
     # over 200 calls: harmless in a one-shot CLI and real for any importer.
     # os.fdopen ADOPTS the descriptor, so once `wrapped` exists only the `with`
     # may close it, and closing it here as well would be a double close on a
@@ -375,7 +370,7 @@ def load_user_applications():
 
 
 def resolve_custom(slug):
-    """One entry from the operator's own catalog, chosen by us from HIS file."""
+    """One entry from the user's own catalog, chosen by us from THEIR file."""
     if not IDENTITY_RE.match(slug or ""):
         return None, "not a usable application id: %s" % (slug or "<empty>")
     entries, reason = load_user_applications()
@@ -426,13 +421,13 @@ def main(argv=None):
 
     app_id = args[0]
     # REFUSE AN UNKNOWN IDENTITY BEFORE ANY RESOLUTION HAPPENS, and that is a
-    # contract, not a style choice: test_unknown_id_is_refused_before_resolution
-    # asserts validate_program is never reached for one. Widening the accepted
+    # contract, not a style choice: validate_program is never reached for an
+    # unknown identity. Widening the accepted
     # set from one table to three sources does not widen when the refusal
     # happens, so the shape has to be decided here, before the first stat.
     # THE NAME AFTER THE PREFIX IS PART OF THE SHAPE, not part of the
-    # resolution. A bare `profile:` or `custom:` used to count as known, so an
-    # empty name reached the firejail path check and the disk before being
+    # resolution. A bare `profile:` or `custom:` does not count as known: otherwise an
+    # empty name would reach the firejail path check and the disk before being
     # refused for its emptiness. Both resolvers test the same regex anyway, so
     # deciding it here costs nothing and keeps ONE rule true: an identity this
     # adapter does not recognise never causes a single stat.
@@ -469,7 +464,7 @@ def main(argv=None):
             return fail(why)
         # NO KODACHI-SPECIFIC ARGUMENTS. The profile Firejail ships is the
         # whole policy for these, and inventing extra flags here would silently
-        # contradict a file the operator can read for himself.
+        # contradict a file the user can read for himself.
         app_args, firejail_args = (), ()
     elif app_id.startswith("custom:"):
         executable, why = resolve_custom(app_id[len("custom:"):])

@@ -19,9 +19,9 @@
 #     xfce4-terminal -e /usr/local/bin/kodachi-binary-install
 #     xfce4-terminal -e /usr/local/bin/kodachi-deps-install
 #
-# Nothing here needs a terminal, so nothing here opens one. Errors that used to
-# scroll past in a terminal that closed on exit now land in the window's own
-# command log, where they stay readable.
+# Nothing here needs a terminal, so nothing here opens one. Errors land in the
+# window's own command log, where they stay readable, and never in a terminal
+# that closes on exit and takes them with it.
 #
 # The two installers themselves are NOT removed. kodachi-binary-install is the
 # tarball pack installer and remains the correct route on Fedora, Arch and any

@@ -2,22 +2,29 @@
 # SPDX-License-Identifier: LicenseRef-Kodachi-SAN-1.1
 # Copyright (c) 2013-2026 Warith Al Maawali
 #
-# Round 3b (2026-10-01): fires every 10 s, and each run of
-# kodachi-conky-privileged.service collects only the reads that are DUE
-# (conky-status privileged.rs read_is_due): the conky HUD's reads every 90 s, the
-# cadence of the user-side conky-snapshot-refresh.timer, so the bundle the user refresh
-# reads is at most ~115 s old (the reader accepts 150 s); the dashboard's status reads at
-# their own 10 to 60 s TTL while a dashboard window is visible; and every read taken
-# before the last Kodachi state change at once. A run with nothing due exits without
-# writing. AccuracySec=1s because the default (1 min) would coalesce the 10 s cadence.
-# See the service file for why.
+# Starts kodachi-conky-privileged.service, which since 2026-11-22 is ONE
+# long-running collector (conky-status privileged-collect --loop) that schedules every
+# read itself: the conky HUD's reads every 80 s (the bundle the user refresh reads stays
+# at most ~115 s old; the reader accepts 150 s), a visible dashboard's status reads at
+# their own TTL, and every read taken before the last Kodachi state change at once.
+# This file stays so every installer, preset and upgrade script that enables, stops or
+# starts the timer keeps working: OnActiveSec=1s starts the service each time the timer
+# is started (boot, `systemctl enable --now`, the kodachi-hooks-core upgrade's pause and
+# resume), and OnBootSec=60s keeps the old first start. OnUnitInactiveSec=30s is the
+# safety net the old 10 s timer gave for free: it counts from when the service last
+# STOPPED, so it fires only while the collector is not running, and starts it again 30 s
+# after any stop or failure. Starting a service that already runs does nothing, so none
+# of these fires a second collector. Restart=always in the service keeps it running. No
+# OnUnitActiveSec any more: a new unit start every 10 s is the CPU cost this change
+# removed. See the service file for why.
 
 [Unit]
-Description=Run the Kodachi conky privileged status reads that are due, every 10 seconds
+Description=Start the Kodachi conky privileged status collector
 
 [Timer]
+OnActiveSec=1s
 OnBootSec=60s
-OnUnitActiveSec=10s
+OnUnitInactiveSec=30s
 AccuracySec=1s
 Unit=kodachi-conky-privileged.service
 

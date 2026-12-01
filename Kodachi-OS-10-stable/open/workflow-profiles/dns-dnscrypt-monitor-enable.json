@@ -171,8 +171,8 @@
     {
       "id": 6,
       "type": "command",
-      "cmd": "echo '✓ DNSCrypt auto-recovery monitor enabled'",
-      "description": "Run the typed workflow command 'echo '✓ DNSCrypt auto-recovery monitor enabled''.",
+      "cmd": "echo 'DNSCrypt auto-recovery monitor setup finished: each step above shows its own result'",
+      "description": "Run the typed workflow command 'echo 'DNSCrypt auto-recovery monitor setup finished: each step above shows its own result''.",
       "condition": {
         "type": "always"
       },
@@ -192,10 +192,10 @@
         "confirm_copy": "",
         "rollback_hint": "Review the step result and restore the prior state before continuing if the command changed system state."
       },
-      "command_id": "workflow.argv.echo.e1a199971dde5f39",
+      "command_id": "workflow.argv.echo.f47fe37c448d4ce3",
       "argv": [
         "echo",
-        "✓ DNSCrypt auto-recovery monitor enabled"
+        "DNSCrypt auto-recovery monitor setup finished: each step above shows its own result"
       ]
     }
   ]

@@ -9,8 +9,8 @@
     "version": "1.2"
   },
   "global_settings": {
-    "kill_policy": "stop",
-    "continue_policy": false,
+    "kill_policy": "continue",
+    "continue_policy": true,
     "max_log_size": 10485760,
     "default_timeout": 3600,
     "working_dir": "."
@@ -66,7 +66,7 @@
       "type": "command",
       "cmd": "sudo health-control wipe-free-space --device /home",
       "condition": {
-        "type": "if_success"
+        "type": "always"
       },
       "timeout": 600,
       "confirm": false,
@@ -98,9 +98,9 @@
     {
       "id": 4,
       "type": "command",
-      "cmd": "echo 'Free space wiped on all partitions'",
+      "cmd": "echo 'Free space wipe finished: each step above shows its own result'",
       "condition": {
-        "type": "if_success"
+        "type": "always"
       },
       "timeout": 10,
       "confirm": false,
@@ -118,19 +118,19 @@
         "confirm_copy": "",
         "rollback_hint": "Review the step result and restore the prior state before continuing if the command changed system state."
       },
-      "command_id": "workflow.argv.echo.a21b70ceb9457cbe",
+      "command_id": "workflow.argv.echo.cc3eaf3d05abffea",
       "argv": [
         "echo",
-        "Free space wiped on all partitions"
+        "Free space wipe finished: each step above shows its own result"
       ],
-      "description": "Run the typed workflow command 'echo 'Free space wiped on all partitions''."
+      "description": "Run the typed workflow command 'echo 'Free space wipe finished: each step above shows its own result''."
     },
     {
       "id": 5,
       "type": "command",
-      "cmd": "echo Profile execution completed successfully",
+      "cmd": "echo 'Profile execution finished: each step above shows its own result'",
       "condition": {
-        "type": "if_success"
+        "type": "always"
       },
       "timeout": 10,
       "confirm": false,
@@ -148,15 +148,12 @@
         "confirm_copy": "",
         "rollback_hint": "Review the step result and restore the prior state before continuing if the command changed system state."
       },
-      "command_id": "workflow.argv.echo.391ea9939a878c58",
+      "command_id": "workflow.argv.echo.e34ec4ba281d5e34",
       "argv": [
         "echo",
-        "Profile",
-        "execution",
-        "completed",
-        "successfully"
+        "Profile execution finished: each step above shows its own result"
       ],
-      "description": "Run the typed workflow command 'echo Profile execution completed successfully'."
+      "description": "Run the typed workflow command 'echo 'Profile execution finished: each step above shows its own result''."
     }
   ]
 }

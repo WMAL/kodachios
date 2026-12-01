@@ -17,13 +17,13 @@
 # panel are meant to be recognisably the same product, so nothing here is
 # invented: every colour, radius, spacing step and font size is lifted from
 #
-#     dashboard/gui/kodachi-dashboard/src/lib/styles/tokens/colors.css
-#     .../tokens/typography.css   .../tokens/spacing.css   .../tokens/effects.css
+#     the Kodachi dashboard's design tokens: colours, typography, spacing
+#     and effects
 #
 # Three things are adapted rather than copied, each a decision rather than drift:
 #
 # 1. FONTS. The dashboard asks for 'Orbitron' (display) and 'Fira Code' (mono).
-#    Neither is on the ISO: overlays/gui-xfce/package-lists/gui-xfce.list.chroot
+#    Neither is on the ISO, whose package list
 #    ships fonts-liberation, fonts-dejavu, fonts-noto-core, fonts-ubuntu and
 #    fonts-noto-color-emoji. Display type is therefore Ubuntu with wide tracking
 #    and mono is Ubuntu Mono. Naming Orbitron here would render as a silent
@@ -34,8 +34,8 @@
 #    the tokens were tuned to stay readable at.
 #
 # 3. GLOW. The token set keeps glows deliberately tiny, 0 0 4px at 0.08 alpha,
-#    with the comment "for VM performance". Same values here, same reason: these
-#    windows open on a software-rendered VM as often as on real hardware.
+#    with the comment "for VM performance". Same values here, same reason: Kodachi
+#    often runs inside a virtual machine with software rendering, where large glows are costly.
 
 import html
 import os
@@ -170,12 +170,11 @@ window.kodachi {{
 .pill.off  {{ color: {STATUS_INACTIVE}; background-color: rgba(136, 136, 136, 0.10); border-color: rgba(136, 136, 136, 0.30); }}
 .pill.warn {{ color: {WARNING}; background-color: rgba(255, 204, 0, 0.10); border-color: rgba(255, 204, 0, 0.40); }}
 .pill.err  {{ color: {ERROR}; background-color: rgba(255, 51, 51, 0.10); border-color: rgba(255, 51, 51, 0.40); }}
-/* `danger` is the name set_pill()'s PILL_TONES has always used and the CSS never
-   defined, so a pill asked for the most alarming tone in the product came out
-   with NO background and NO border at all: the one value that had to shout was
-   the only one that whispered. Measured on the Connect tab, where dante's
-   "Security 1/10" rendered flat while "Security 10/10" beside it was a filled
-   green pill. Same declaration as `err`, so both names work. */
+/* `danger` is a tone name set_pill()'s PILL_TONES uses, so the CSS must define it:
+   without this rule a pill asked for the most alarming tone in the product has
+   NO background and NO border at all, and on the Connect tab "Security 1/10"
+   renders flat beside a filled green "Security 10/10". Same declaration as
+   `err`, so both names work. */
 .pill.danger {{ color: {ERROR}; background-color: rgba(255, 51, 51, 0.10); border-color: rgba(255, 51, 51, 0.40); }}
 .pill.info {{ color: {INFO}; background-color: rgba(53, 230, 212, 0.12); border-color: rgba(53, 230, 212, 0.42); }}
 
@@ -236,11 +235,11 @@ switch:disabled {{ opacity: 0.4; }}
    A Gtk.Switch has exactly two looks, on and off, and it defaults to off. So
    a row whose state probe was REFUSED sat there drawn identically to a row
    that is genuinely disabled, and the pill saying "sign-in needed" three
-   inches away did not undo that. The operator read it exactly the way it is
-   drawn, 2026-08-23: he set two Tuning controls on, reopened the Network
-   window, saw both switches off and reported that his settings were not
-   saved. Nothing had been unsaved; the READ was refused and the widget fell
-   back to its default, which is a definite claim it had no right to make.
+   inches away did not undo that. A user who set two Tuning controls on and
+   reopened the Network window would see both switches off and conclude the
+   settings were not saved. Nothing was unsaved; the READ was refused and the
+   widget fell back to its default, which is a definite claim it has no right
+   to make. A switch whose state could not be read must look different from off.
    Dashed and faded says "no answer", which is what actually happened. */
 switch.unknown {{
     opacity: 0.5;
@@ -297,8 +296,7 @@ button.ghost:hover {{ border-color: {BORDER_STRONG}; color: {TEXT_ACCENT};
    Keep, Wrap and Follow are Gtk.ToggleButton, but this sheet carried no
    `:checked` rule of any kind for `button`, so an ON toggle painted exactly
    the same pixels as an OFF one: same transparent fill, same border, same
-   colour. The operator reported them as "plain buttons", which is precisely
-   what they looked like. Five controls across three files were affected
+   colour, so they looked like plain buttons. Five controls across three files were affected
    (ResultPanel keep/wrap, the command window's wrap, the Repository Manager's
    log wrap and follow), so the fix belongs here in the shared sheet and not
    at any one of them.
@@ -306,9 +304,9 @@ button.ghost:hover {{ border-color: {BORDER_STRONG}; color: {TEXT_ACCENT};
    or hollow marker in the label, so the state survives a colourblind reader
    and a greyscale screenshot.
 
-   SCOPED TO A CLASS `state_toggle()` ADDS, not to `button:checked`. My first
-   version used the bare `button:checked` selector, which a reviewer caught:
-   that matches EVERY checked button in every window that imports this sheet,
+   SCOPED TO A CLASS `state_toggle()` ADDS, not to `button:checked`. The bare
+   `button:checked` selector would be wrong:
+   it matches EVERY checked button in every window that imports this sheet,
    including radio buttons and any toggle nobody routed through the helper, so a
    comment claiming a five-control blast radius sat over a selector with an
    unbounded one. Only controls that opt in through `state_toggle()` are
@@ -396,10 +394,8 @@ tooltip {{ background-color: {BG_ELEVATED}; color: {TEXT_PRIMARY};
     padding: 8px 14px;
 }}
 /* NO `letter-spacing`: `result-title` ELLIPSIZES (it is in
-   ELLIPSIZE_TEXT_CLASSES), so spacing clips it. This one survived my first
-   pass, which drained .state-fact and .pill and then DECLARED THE CLASS
-   CLOSED while a third member still carried it. Found in review,
-   2026-08-30. See NO_LETTER_SPACING_CLASSES. */
+   ELLIPSIZE_TEXT_CLASSES), so spacing clips it, like .state-fact and .pill.
+   See NO_LETTER_SPACING_CLASSES. */
 .result-title {{ color: {TEXT_ACCENT}; font-size: 12px; font-weight: 700; }}
 .result-cmd {{ color: {TEXT_DISABLED}; font-family: {FONT_MONO}; font-size: 11px; }}
 .result-body {{
@@ -411,8 +407,7 @@ tooltip {{ background-color: {BG_ELEVATED}; color: {TEXT_PRIMARY};
 }}
 
 /* ── scrollbars: OVERLAY sliders were drawing as grey blobs on the content ──
-   The operator photographed two of them floating over a card with the pointer
-   nowhere near ("why arrows shows like this when mouse is far"). GTK's overlay
+   They floated over a card with the pointer nowhere near. GTK's overlay
    scrollbar draws an indicator on top of the content and our theme gave it a
    visible background, so it read as a stray widget rather than a scrollbar.
    Undershoot/overshoot and the junction get the same treatment. */
@@ -426,8 +421,8 @@ overshoot, undershoot {{ background: none; box-shadow: none; }}
 junction {{ background-color: transparent; }}
 
 /* ── THE STEPPER ARROWS ARE ALWAYS VISIBLE, NEVER HOVER-REVEALED ────────
-   Operator, screenshot a1: the stepper arrows appeared only while the pointer
-   was over the bar. TWO independent mechanisms produce that, and fixing either
+   Without this, the stepper arrows appear only while the pointer is over the
+   bar. TWO independent mechanisms produce that, and fixing either
    one alone leaves the defect standing, which is why both are named here:
 
    1. THE ARROWS WERE NEVER DRAWN AT ALL. Adwaita ships all four stepper style
@@ -595,15 +590,15 @@ dialog {{ background-color: {BG_SECONDARY}; color: {TEXT_PRIMARY}; }}
 # so the chrome sword, the dark hood shading and the anti-aliased edges keep
 # their original values instead of the whole image being tinted.
 ICON_ROOT = os.environ.get("KODACHI_ICON_DIR", "/usr/share/kodachi/dock/icons")
-# 128 BEFORE 256, AND THE ORDER IS A MEASUREMENT. With the 256px file as the
+# 128 BEFORE 256, AND THE ORDER MATTERS. With the 256px file as the
 # process default icon, GTK 3 on X11 writes an EMPTY `_NET_WM_ICON` and only
 # the legacy WM_HINTS pixmap, so anything that reads the modern property (a
 # pager, alt-tab on another WM, a screenshot of the task list) shows no icon
 # at all; with the 128px file first the property carries the 128x128 icon.
-# Measured 2026-09-03 on a test VM with xprop on a bare Gtk.Window: 26
+# xprop on a bare Gtk.Window reads 26
 # bytes ("not found") for 256, a populated "Icon (128 x 128)" for 128. The
-# GTK 4 status window had exported a full icon, so moving it onto this shell
-# would have lost that without this swap. The likely cause is GDK's per-window
+# A GTK 4 window exports a full icon, so a window moved onto this shell
+# would lose that without this order. The likely cause is GDK's per-window
 # icon size cap (a 256x256 icon is 65,538 longs), which is inferred; the two
 # readings above are not.
 #
@@ -632,7 +627,7 @@ def install_icon():
     """Give every window in this process the Kodachi mark.
 
     Without it GTK hands the window manager no icon at all, and the taskbar and
-    alt-tab draw a blank white placeholder, which is what the operator saw. This
+    alt-tab draw a blank white placeholder. This
     is set as the process DEFAULT rather than per window, so the command windows,
     the output viewer and any future window all inherit it from one place.
 
@@ -669,7 +664,7 @@ def cls(widget, *names):
 
 COMPACT_TEXT_CLASSES = frozenset(("hdr-sub", "section-note", "row-note"))
 
-# THE SAME DEFECT AS `state-fact`, FIVE MORE TIMES. MEASURED, NOT INFERRED.
+# THE SAME DEFECT AS `state-fact`, IN FIVE MORE PLACES.
 #
 # An unellipsized GtkLabel reports its ENTIRE text as its MINIMUM preferred
 # width, and every one of these sits in a plain box that propagates that
@@ -677,7 +672,7 @@ COMPACT_TEXT_CLASSES = frozenset(("hdr-sub", "section-note", "row-note"))
 # window up to it, so a long runtime value does not truncate: it makes the
 # window wider than the screen policy allows.
 #
-# Measured 2026-08-26 on a test VM, DISPLAY=:0, offscreen, one
+# Rendered with DISPLAY=:0, offscreen, one
 # process, same 765px text delta on every arm. "SHORT" is `apt update`, "LONG"
 # is a realistic `sudo apt-get install -y ...` line:
 #
@@ -687,13 +682,13 @@ COMPACT_TEXT_CLASSES = frozenset(("hdr-sub", "section-note", "row-note"))
 #     row-name    switch_row(name=)                   342       1107     +765
 #     row-code    switch_row(trailing_code=)          368       1133     +765
 #     pill        switch_row(state_text=)             368       1133     +765
-#     state-fact  Window.state_strip()  ** FIXED **   285        285       +0
-#     POSITIVE CONTROL, a bare realized GtkLabel        60        825     +765
+#     state-fact  Window.state_strip()  ellipsized   285        285       +0
+#     REFERENCE, a bare realized GtkLabel               60        825     +765
 #
-# The state-fact row is the in-run proof that this harness CAN see the property
-# move: the identical harness read +758..+765 on its five siblings and +0 here.
+# The state-fact row shows the same measurement CAN see the property
+# move: +758..+765 on its five siblings and +0 here.
 # MAX_COMPACT_WIDTH is 1080, so three of the five exceed the cap on this whole
-# window family, and result-cmd is LIVE today (kodachi-command-window:4548
+# window family, and result-cmd is live (kodachi-command-window
 # passes a real command string into `show`).
 #
 # TOOLTIPS ARE SPLIT DELIBERATELY, AND THE SPLIT IS NOT COSMETIC. `row-name`,
@@ -705,11 +700,9 @@ COMPACT_TEXT_CLASSES = frozenset(("hdr-sub", "section-note", "row-note"))
 # classes with no owning row tooltip get one here.
 #
 # `state-fact` is deliberately NOT in this set. It sets its own ellipsize and
-# its own richer "NAME  value" tooltip in `state_fact()`, and a calibration arm
-# in tests/calibrate_repo_manager.py deletes that exact line to prove the
-# contract can go red. Adding the class here would make that deletion a no-op
-# and silently DISARM the arm, which is the "a second copy of the assertion
-# disarms the gate that pins it" shape.
+# its own richer "NAME  value" tooltip in `state_fact()`, and adding the
+# class here would set the same properties twice, so removing them from
+# `state_fact()` would no longer change anything visible.
 ELLIPSIZE_TEXT_CLASSES = frozenset((
     "cmd", "result-cmd", "result-title", "row-name", "row-code", "pill"))
 ELLIPSIZE_TOOLTIP_CLASSES = frozenset(("cmd", "result-cmd", "result-title"))
@@ -721,35 +714,32 @@ ELLIPSIZE_TOOLTIP_CLASSES = frozenset(("cmd", "result-cmd", "result-title"))
 # allocates exactly that, and Pango then decides the glyphs do not fit and
 # replaces the tail with an ellipsis. Nothing errors, nothing warns, and the
 # result reads as a deliberate abbreviation rather than as a defect. It is why
-# the operator's 3440px-wide screenshot showed
+# why a 3440px-wide window can show
 # "PENDING UPDATES  could not che..." and "SYSTEM CHANNEL  stable (defau..."
-# with two thirds of the strip empty beside them, and why he could not read the
-# error he was asking about.
+# with two thirds of the strip empty beside them, and the error
+# itself unreadable.
 #
-# MEASURED 2026-08-30 on a test VM, DISPLAY=:0, offscreen, real
-# `state_fact()` labels packed in a REAL strip with this file's own CSS, at
-# window widths 944, 1366 and 3390. With 1.3px of spacing, 21 of 21 label
-# renders came back `is_ellipsized() == True`; with none, 0 of 21 did. Both
-# arms are reproducible, and both are what
-# test_no_status_fact_clips_its_own_value asserts.
+# With 1.3px of letter spacing, a real `state_fact()` label packed in a strip
+# with this file's own CSS is ellipsized at every window width from 944 to
+# 3390; with none, it is not ellipsized at any of them.
 #
 # IT IS NOT A CSS-ONLY BUG. Moving the spacing into a Pango attribute
 # (`Pango.attr_letter_spacing_new`) or into markup (`<span
-# letter_spacing="1331">`) reproduces it exactly. My first fix did that and was
-# wrong; only removing the spacing clears it.
+# letter_spacing="1331">`) reproduces it exactly; only removing the
+# spacing clears it.
 #
-# TWO INSTRUMENTS CANNOT SEE THIS, AND I PUBLISHED NUMBERS FROM ONE OF THEM
-# BEFORE CHECKING IT, so they are recorded here as traps and not as evidence:
+# TWO MEASUREMENTS CANNOT SEE THIS, and they are recorded here as traps
+# so nobody relies on them:
 #
 #   , growing a `set_size_request` one pixel at a time until the ellipsis
 #     clears LOOKS like it measures the shortfall, and it produced a tidy table
 #     of per-string deficits (6, 10, 15, 20, 31, 37px). Re-run with the SAME
-#     two strings in the OPPOSITE order, the same harness returns 0 and 27, and
+#     two strings in the OPPOSITE order, the same loop returns 0 and 27, and
 #     then 74 and 33. Those numbers are an artifact of allocation ordering
 #     inside the loop, not a property of the label. The reason the "no spacing"
 #     arm read a clean 0 six times is that its labels stop ellipsizing on the
 #     FIRST iteration, so the loop exits before the artifact can accumulate:
-#     the arm I trusted was the one the instrument could not corrupt.
+#     the arm that looks trustworthy is the one the instrument cannot corrupt.
 #   , comparing `get_preferred_width()[1]` against a Pango layout rebuilt in
 #     the label's own context, font and attributes is allocation-independent
 #     and therefore stable, and it is BLIND: it reports a shortfall of 0 for
@@ -766,36 +756,24 @@ ELLIPSIZE_TOOLTIP_CLASSES = frozenset(("cmd", "result-cmd", "result-title"))
 #
 # THE INVARIANT, STATED RATHER THAN ENUMERATED: letter spacing may stay on any
 # class that does NOT ellipsize, and on no class that does. It is deliberately
-# not a list. The list that used to be here named five classes and the
-# stylesheet carried seven, having gained `.design1-nav-heading` and
-# `.design1-sidebar-status-title` after it was written, which is the identical
-# "the comment says the class is drained and it is not" failure the paragraph
-# below confesses to. A hand-maintained roster of members re-drifts the moment
-# somebody adds a rule; the invariant does not.
+# not a list: a hand-maintained roster of class names drifts the moment
+# somebody adds a rule (`.design1-nav-heading` and
+# `.design1-sidebar-status-title` are classes added that way), and the invariant does not.
 #
-# It is enforced, not merely asserted:
-# `test_no_ellipsizing_class_carries_letter_spacing` derives the ban set from
-# `ELLIPSIZE_TEXT_CLASSES` rather than from a literal, so the ban cannot be
-# drained by deleting a name from a test, and it carries an anti-vacuity floor
-# and a positive control. To find today's members, read the stylesheet:
+# The ban set is `ELLIPSIZE_TEXT_CLASSES` itself, not a second literal copy of
+# it. To find today's members, read the stylesheet:
 #     grep -n "letter-spacing" kodachi_ui.py
 # and note that a comma selector puts one of its members on the LINE ABOVE,
 # which is how a regex over "the nearest selector line" undercounts it.
 #
 # ELLIPSIZE ITSELF MUST STAY. It is what keeps a state-fact's MINIMUM width at
 # 8px and data-independent; an unellipsized GtkLabel reports its entire text as
-# the window's minimum, which is the 2026-08-26 defect that made this window
+# the window's minimum, which would make this window
 # open at 1236px on a machine with a few unparseable sources.list rows.
 #
-# A class named here must not carry `letter-spacing` in the CSS above, and
-# `test_no_ellipsizing_class_carries_letter_spacing` in
-# tests/test_repo_manager_run_feedback.py reads this set and the CSS and
-# enforces it. THAT TEST EXISTS BECAUSE MY FIRST PASS DID NOT DRAIN THE CLASS:
-# I removed the spacing from `.state-fact` and `.pill`, wrote a comment
-# claiming only non-ellipsizing classes still carried it, and left
-# `.result-title` at 0.8px one screen away. A reviewer found it by reading
-# the CSS against this very set, 2026-08-30, which is the check the comment
-# was asserting and nothing was performing.
+# A class named here must not carry `letter-spacing` in the CSS above, so a
+# class such as `.result-title` cannot keep its spacing one screen away from a
+# comment claiming only non-ellipsizing classes carry it.
 NO_LETTER_SPACING_CLASSES = frozenset((
     "state-fact", "cmd", "result-cmd", "result-title", "row-name", "row-code",
     "pill"))
@@ -924,9 +902,7 @@ def set_ellipsis_tooltip(widget, text):
 
     An unconditional `set_tooltip_text` on an ellipsized label pops a tooltip
     over text that is already fully visible, on every short value, in every
-    window. An advisor flagged exactly that on the first version of the
-    state-fact fix, and the objection is right: the justification for the
-    tooltip is "it carries the part that got cut off", which is a reason that
+    window. The justification for the tooltip is "it carries the part that got cut off", which is a reason that
     only holds while something IS cut off.
 
     `Gtk.Label.get_layout().is_ellipsized()` answers that at hover time, which
@@ -969,31 +945,29 @@ def state_fact(name, value, tone="off"):
     # a flat hbox of such labels, so the window's minimum is the sum of whatever
     # the machine happens to have to say.
     #
-    # MEASURED 2026-08-26 on a test VM (real seat0 :0), repo manager, CSS
-    # installed, async workers settled, tree shell seeded into sys.modules:
+    # Minimum widths of the repo manager on a real X display, CSS installed
+    # and async workers settled:
     #     without ellipsize   as the box is 951, +3 security updates 1022,
     #                         +4 invalid source rows 1165, both 1236
     #     with ellipsize      936 in EVERY one of those states
     # against an OPEN_WIDTH of 944. GTK3 NEVER OPENS A TOPLEVEL NARROWER THAN
     # ITS MINIMUM, so the consequence is the opposite of clipping: `show_all`
-    # below RESIZES the window UP, and on an ordinary machine it opened 7px
+    # below RESIZES the window UP: on an ordinary machine it opens 7px
     # wider than intended, and on a machine with a few unparseable sources.list
-    # rows it demanded 1236px, past MAX_COMPACT_WIDTH = 1080,
+    # rows it demands 1236px, past MAX_COMPACT_WIDTH = 1080,
     # which is the cap on this whole window family. (1064 is merely the
     # widest opening any of them currently takes, 880 + SIDEBAR_WIDTH; it
-    # is not the bound, and an inspector was right to flag me quoting it
-    # as one.) Raising one window's WINDOW_WIDTH cannot
+    # is not the bound.) Raising one window's WINDOW_WIDTH cannot
     # close that, because the text has no bound; ellipsizing does, and it makes
     # the minimum DATA-INDEPENDENT.
     #
-    # WHAT ACTUALLY MOVES, STATED PROPERLY, BECAUSE MY FIRST VERSION OF THIS
-    # COMMENT WAS WRONG AND AN INDEPENDENT INSPECTOR CAUGHT IT.
-    # NATURAL width is unchanged (2325 on .198, 2835 on .173, both arms), so no
+    # WHAT ACTUALLY MOVES, STATED PRECISELY.
+    # NATURAL width is unchanged (2325 and 2835 on two machines, both arms), so no
     # window's LAYOUT changes. But `Window.show_all` below RESIZES a window up
-    # to its minimum when the minimum exceeds the opening width, so pre-fix the
-    # repo manager did not clip: it silently GREW, to 951 on an ordinary machine
+    # to its minimum when the minimum exceeds the opening width, so without ellipsize the
+    # repo manager does not clip: it silently GROWS, to 951 on an ordinary machine
     # and 1236 on one with a few security updates and a few unparseable
-    # sources.list rows. So the honest statement of this change is:
+    # sources.list rows. So the precise statement of this change is:
     #
     #     the RENDERED width of the repository manager drops from a
     #     data-dependent 951..1236 to a fixed 944, and the values ellipsize.
@@ -1005,8 +979,8 @@ def state_fact(name, value, tone="off"):
     # should be pushed off the edge", so truncating them silently would be
     # trading one defect for another.
     #
-    # HENCE THE TOOLTIP, WHICH IS NOT OPTIONAL AND IS WHY THIS IS A TWO-LINE FIX
-    # RATHER THAN A ONE-LINE ONE. It carries the full untruncated fact, has no
+    # HENCE THE TOOLTIP, WHICH IS NOT OPTIONAL.
+    # It carries the full untruncated fact, has no
     # effect on any geometry, and follows the established pattern in
     # kodachi-repo-manager (2064, 2085, 2111, 2182). The accessible name set
     # below already carries the full text as well, and ellipsize is a
@@ -1028,13 +1002,13 @@ def _no_overlay_scroll(scrolled):
     The CSS half of this (the `-GtkScrollbar-has-*-stepper` properties) draws
     the arrows; this half is what stops the whole bar, arrows included, fading
     out when the pointer leaves. Overlay mode is a widget property with no CSS
-    equivalent in GTK3, so a stylesheet alone can never fix the operator's
-    "arrows only show on hover" report and the two changes are not alternatives.
+    equivalent in GTK3, so a stylesheet alone can never stop the arrows showing
+    only on hover, and the two changes are not alternatives.
 
     Kept as one helper rather than three inline calls because there are three
     scroll areas in this file (the Window body, the Page body and the result
-    panel) and the defect was reported against "all gtk windows": a per-site
-    fix is exactly how one of the three would have been missed.
+    panel) and the behaviour is wanted in all of them: a per-site fix is exactly
+    how one of the three would be missed.
     """
     scrolled.set_overlay_scrolling(False)
     return scrolled
@@ -1044,20 +1018,17 @@ def scroller(horizontal=Gtk.PolicyType.AUTOMATIC,
              vertical=Gtk.PolicyType.AUTOMATIC):
     """Build a scroll area the Kodachi way. USE THIS, NOT Gtk.ScrolledWindow().
 
-    A raw `Gtk.ScrolledWindow()` is overlay-scrolled, which is the operator's
-    "the arrows only show when I hover" report (a1.png), and the CSS half of
-    the fix cannot reach it because overlay mode is a widget PROPERTY with no
-    GTK3 style equivalent. `install_css()` therefore makes the arrows LOOK
-    fixed in an app that still fades them, which is why this was invisible in
-    the Repository Manager for as long as it was: four raw scrollers there
-    (card grid, detail pane, apt console, package table) inherited the styling
-    and none of the behaviour.
+    A raw `Gtk.ScrolledWindow()` is overlay-scrolled, so its arrows show only
+    on hover, and the CSS half of the fix cannot reach it because overlay mode
+    is a widget PROPERTY with no GTK3 style equivalent. `install_css()` alone
+    makes the arrows LOOK fixed in an app that still fades them: a raw scroller
+    inherits the styling and none of the behaviour.
 
-    Exported as a factory rather than left as three inline calls because the
-    gap is a CLASS: it returns the moment anyone adds a scroller in any Kodachi
-    GTK app. tests/test_no_raw_scrollers.py asserts that no shipped GTK app
-    constructs Gtk.ScrolledWindow directly, so the raw constructor is now the
-    exception that has to justify itself rather than the default.
+    Exported as a factory rather than left as inline calls because the gap is
+    a CLASS: it returns the moment anyone adds a scroller in any Kodachi GTK
+    app. No shipped GTK app constructs Gtk.ScrolledWindow directly, so the raw
+    constructor is the exception that has to justify itself rather than the
+    default.
     """
     scrolled = Gtk.ScrolledWindow()
     scrolled.set_policy(horizontal, vertical)
@@ -1152,7 +1123,7 @@ class Window(Gtk.Window):
 
     def __init__(self, title, subtitle, width=620, height=760, tabbed=False,
                  quit_on_destroy=True):
-        super().__init__(title=f"Kodachi , {title}")
+        super().__init__(title=f"Kodachi, {title}")
         cls(self, "kodachi")
         self.tabbed = tabbed
         self._quit_on_destroy = quit_on_destroy
@@ -1238,9 +1209,6 @@ class Window(Gtk.Window):
                                                self._track_scroll_to_nav)
 
     # A WINDOW'S DECLARED GEOMETRY MUST AGREE WITH THE GEOMETRY GTK PRODUCES.
-    # (This headline used to read "a window must never open narrower than its
-    # content can be drawn", which GTK makes vacuously true and which the
-    # retraction 40 lines below spends a paragraph refuting. Do not restore it.)
     #
     # `__init__` computes the opening width from the DECLARED SIDEBAR_WIDTH,
     # but that constant is a FLOOR the rail is free to exceed, not a cap: the
@@ -1249,47 +1217,34 @@ class Window(Gtk.Window):
     # propagates its FULL minimum width upward and the horizontal policy never
     # clamps it. The scroller's own comment explains this for the other axis
     # ("a LONG nav cannot set the window's minimum height") and the identical
-    # reasoning was never applied to WIDTH.
+    # reasoning applies to WIDTH.
     #
-    # MEASURED, all 25 windows, a test VM, DISPLAY=:0, by building each
-    # one through the product's own choke point and reading
-    # get_preferred_width() off the toplevel. The rail renders between 184 and
+    # Across all 25 windows, get_preferred_width() off the toplevel shows the
+    # rail rendering between 184 and
     # 284 against a declared 184, i.e. up to 100px over, which is the shape
-    # this guard exists for. The Repo Manager hit the same class at 3px (943
-    # against 940) and was closed by widening that ONE window (7c793e370),
-    # which turned that symptom green and left the class open.
+    # this guard exists for. The Repo Manager can hit the same class at 3px (943
+    # against 940); widening that ONE window would
+    # turn that symptom green and leave the class open.
     #
-    # THE PER-WINDOW NUMBERS ARE A DATED SNAPSHOT, NOT A STANDING FACT, AND
-    # THE FIRST VERSION OF THIS COMMENT PRESENTED THEM AS ONE. It recorded
-    # `sandbox` asking for 940 against a content minimum of 1036, i.e. a 96px
-    # member. That was true when it was taken and is NOT reproducible now.
-    # A reviewer measured 1064 against 895 on both the pre-fix and the
-    # post-fix payload, and I re-derived the whole family independently on
-    # 2026-08-26 at master 4e8944ae1 with a positive control in the same run
-    # (one window forced to declare 200px, which the predicate correctly
-    # reported as a member, so the zero below is a real zero and not a dead
-    # matcher):
+    # PER-WINDOW NUMBERS ARE A SNAPSHOT, NOT A STANDING FACT. A window's
+    # declared and minimum widths move whenever its contract or content
+    # changes, so re-measure the family (with one window forced to declare
+    # 200px as a known reference) before citing any number. One such
+    # measurement read:
     #
     #     NEGATIVE SLACK (declared below content minimum): 0 of 25
     #     sandbox declared 1064, minimum 895, slack +169
     #     the tightest window in the family is `vpn` at +151
     #
-    # The declaration moved because the direct-operations contract was
-    # regenerated under it (31f67932b) and the Containers window landed in
-    # this family. So the guard below is currently a provable no-op on all 25
-    # windows, which is what a floor is supposed to be, and NOBODY SHOULD
-    # RE-QUOTE THE 96 as a current measurement. Re-run the family sweep before
-    # citing any number in this block.
+    # So the guard below can be a no-op on every window, which is what a floor
+    # is supposed to be.
     #
-    # WHAT THIS IS NOT, AND THE FIRST VERSION OF THIS COMMENT SAID IT WAS.
-    # I wrote here that 96px "is clipped the moment it appears". That is
-    # WRONG and a reviewer refuted it with a positive control on
-    # 2026-08-26: GTK3 will not map a toplevel below its content minimum, so
+    # WHAT THIS IS NOT.
+    # Nothing is clipped on open: GTK3 will not map a toplevel below its
+    # content minimum, so
     # a window whose minimum exceeds its requested default simply OPENS AT
-    # THE MINIMUM. Nothing is ever clipped on open, and two of the auditor's
-    # own detectors scored the known-defective payload green before they
-    # caught that, so do not re-derive the clipping claim from a detector
-    # that agrees with it.
+    # THE MINIMUM. A detector that reports clipping here is measuring
+    # something else, however well it seems to agree with the code.
     #
     # THE DEFECT THAT IS REAL is the DISAGREEMENT between the geometry this
     # class declares and the geometry GTK actually produces. Every window in
@@ -1305,8 +1260,8 @@ class Window(Gtk.Window):
     # WIDENING-ONLY IS THE WHOLE POINT, and it is what keeps this out of every
     # other window's business. The branch is taken only when the measured
     # minimum EXCEEDS the opening width, which is already a broken window, so
-    # it can never narrow anything: on the 24 windows that measured with slack
-    # >= 0 the branch is provably not taken and their opening width is
+    # it can never narrow anything: on every window with slack
+    # >= 0 the branch is not taken and its opening width is
     # unchanged. Capping the rail at SIDEBAR_WIDTH instead would ellipsize nav
     # text on the 13 windows whose rail exceeds 184, and moving SIDEBAR_WIDTH
     # would move every window in the family.
@@ -1339,11 +1294,10 @@ class Window(Gtk.Window):
         Tor instance table: Tag, Tor_IP, Country, Flag, Status, Age), wrapping
         would shear the columns apart, and with the policy at NEVER a single
         wide line has nowhere to go, so GTK satisfies it by making the WINDOW
-        that wide. Measured 2026-08-18 on the GTK 4 predecessor of that window:
-        4826x780 on a 3440px screen, with the Close button off the right edge.
-        AUTOMATIC on both axes keeps the window inside the family cap and lets
-        the line scroll instead. Added 2026-09-03 when the status window moved
-        onto this shell; nothing else calls it. Returns self.
+        that wide, wider than the screen, with the Close button off the right
+        edge. AUTOMATIC on both axes keeps the window inside the family cap and
+        lets the line scroll instead. Only the status window calls it. Returns
+        self.
         """
         if self._scroll is not None:
             self._scroll.set_policy(Gtk.PolicyType.AUTOMATIC,
@@ -1430,7 +1384,7 @@ class Window(Gtk.Window):
                        "design1-nav-icon")
         content.pack_start(nav_icon, False, False, 0)
         # THE LABEL WIDGET IS KEPT, because the count it will carry is not known
-        # yet. A destination's control count can only be measured once its rows
+        # yet. A destination's control count can only be counted once its rows
         # exist, and `section()` is called BEFORE the card under it is filled, so
         # writing "Account (3)" at this point would be writing a number nobody
         # has counted. `refresh_nav_counts()` comes back and fills it in.
@@ -1515,9 +1469,9 @@ class Window(Gtk.Window):
     def _track_scroll_to_nav(self, adjustment):
         """Move the sidebar highlight to the section actually in view.
 
-        Operator, screenshot a1: scrolling the content left the highlight stuck
-        on the first destination, so the rail said "you are in Overview" while
-        the reader was three sections further down.
+        Without it, scrolling the content would leave the highlight stuck on
+        the first destination, so the rail would say "you are in Overview"
+        while the reader was three sections further down.
 
         The rule is LAST HEADING AT OR ABOVE THE VIEWPORT TOP, which is what a
         reader means by "the section I am in": a heading scrolled just off the
@@ -1554,8 +1508,8 @@ class Window(Gtk.Window):
         rule = cls(Gtk.Box(), "hdr-rule")
         rule.set_size_request(3, 40)
         bar.pack_start(rule, False, False, 0)
-        # THE MARK, IN THE HEADER. Operator: "always show kodachi logo maybe
-        # here", pointing at this bar. A taskbar icon is not enough: the window
+        # THE MARK, IN THE HEADER. The Kodachi logo sits in this bar.
+        # A taskbar icon is not enough: the window
         # itself should say whose it is, and these windows change the routing of
         # a privacy machine.
         for _p in WINDOW_ICON_CANDIDATES:
@@ -1585,8 +1539,8 @@ class Window(Gtk.Window):
         # first tab is selected during construction, long before the caller's
         # show_all(), so without this the initial page is never selected and
         # the stack falls back to whatever it likes once everything is shown.
-        # Measured on the VM: the tab BUTTON took its .active class correctly
-        # while the stack showed a different page, so styling is not evidence
+        # Without this, the tab BUTTON takes its .active class correctly
+        # while the stack shows a different page, so styling is not evidence
         # that the switch worked.
         page.column.show_all()
         button = self._add_nav(
@@ -1716,7 +1670,7 @@ class Window(Gtk.Window):
         bar.pack_end(primary, False, False, 0)
         # ONE Close, never two. A report-only window has no Apply, so the
         # primary button IS "Close"; adding the ghost Close beside it produced
-        # two identical buttons side by side, which the operator photographed.
+        # two identical buttons side by side.
         if primary_label.strip().lower() != "close":
             close = cls(Gtk.Button(label="Close"), "ghost")
             close_tip = "Close this window. Nothing is applied."
@@ -1829,7 +1783,7 @@ class Page:
         bar.pack_end(primary, False, False, 0)
         # ONE Close, never two. A report-only window has no Apply, so the
         # primary button IS "Close"; adding the ghost Close beside it produced
-        # two identical buttons side by side, which the operator photographed.
+        # two identical buttons side by side.
         if primary_label.strip().lower() != "close":
             close = cls(Gtk.Button(label="Close"), "ghost")
             close_tip = "Close this window. Nothing is applied."
@@ -1845,12 +1799,10 @@ class Page:
 class ResultPanel:
     """The answer to a click, shown INSIDE the surface that asked for it.
 
-    Every report and action row used to call show_output(), which opened its own
-    Gtk.Window. Five clicks meant five windows, and because the child is
-    transient-for the parent the newest answer could land BEHIND the control that
-    produced it. The operator's words: "response can be shown on same gtk window
-    for all commands in all gtk windows instead of popping up new notification
-    window for each click".
+    Every report and action row shows its answer here rather than in a window
+    of its own: separate windows would mean five windows for five clicks, and
+    because a child is transient-for the parent the newest answer could land
+    BEHIND the control that produced it.
 
     Two deliberate properties:
 
@@ -1864,10 +1816,9 @@ class ResultPanel:
     appending, so the panel always holds the CURRENT answer and there is no
     scrollback to mistake for live state.
 
-    Playbook section 17 (long answers get a window, not a notification) is
-    satisfied rather than reverted: the objection there was that a notification
-    TIMES OUT mid-read and ellipsises its tail. This panel does neither, and it
-    keeps a Close that clears rather than a dialog to dismiss.
+    A long answer still gets a surface that does not TIME OUT mid-read or
+    ellipsise its tail the way a notification does, and the panel keeps a
+    Close that clears rather than a dialog to dismiss.
     """
 
     HEIGHT = 220
@@ -1976,9 +1927,9 @@ class ResultPanel:
         return "\n\n".join(parts)
 
     def _copy_to_clipboard(self, *_args):
-        # The rationale that used to live here moved into copy_with_feedback()
-        # when the Repository Manager was found reimplementing the clipboard
-        # write without the feedback half. One implementation, four call sites.
+        # The rationale lives in copy_with_feedback(): ONE implementation for
+        # every clipboard write, so no window writes the clipboard without the
+        # feedback half. Four call sites.
         copy_with_feedback(self.copy_button, self._rendered())
 
     def _apply_wrap(self, *_args):
@@ -2072,8 +2023,8 @@ def switch_row(card, name, note=None, leading=None, tone=None, state_text=None,
     # Callers set the tooltip on the object this returns, which is the SWITCH: a
     # 46x24 target at the far right of a 780px row. Hovering the name, the note,
     # the icon or the badges, which is where a reader's pointer actually goes,
-    # showed nothing at all. The operator: "many gtk tabs when you hoover ont he
-    # control they are [expletive] missing the corect tool tip". Exposing the row lets
+    # would show nothing at all, and the control would look as if it had
+    # no tooltip. Exposing the row lets
     # the caller tooltip both, and set_row_tooltip() below does exactly that.
     sw.row = row
     return sw
@@ -2094,15 +2045,12 @@ def fact_row(card, name, note=None, leading=None, tone=None, state_text=None,
        cannot be applied must not present the widget Apply reads.
 
     2. NO `mark_control()`, AND THE REASON IS THE SIDEBAR COUNT, not the contract.
-       An earlier version of this comment claimed it protected the direct-execution
-       contract's actionable-control denominator. THAT WAS WRONG, and an inspector caught it:
        `mark_control()` feeds only `count_controls()`, which is what `_apply_nav_count()` renders
        as the `(n)` suffix on a rail entry. The generator's denominators are computed from the
-       REGISTRY, not from marked widgets, and they moved anyway in the same commit that added
-       these rows (commandWindowRows 396 -> 410, occurrences 582 -> 596, exactly +14).
-       The decision is still right: `_apply_nav_count` renders a zero count as NO suffix, so a
-       panel of pure readings shows "Firmware & Platform" rather than a misleading "(14)" that
-       promises fourteen things to press.
+       REGISTRY, not from marked widgets, so these rows count there either way.
+       `_apply_nav_count` renders a zero count as NO suffix, so a panel of pure readings shows
+       "Firmware & Platform" rather than a misleading "(14)" that promises fourteen things to
+       press.
 
     3. The pill starts VISIBLE with whatever `state_text` says, normally "reading", because unlike
        a switch there is no other widget carrying state. An invisible pill on a row with no switch
@@ -2214,12 +2162,11 @@ def set_control_accessibility(widget, name, description=None):
 def set_footer_primary_label(surface, label):
     """Retitle the Apply button so it names the choice that is actually staged.
 
-    A radio window's Apply used to carry ONE static string for the whole window
-    ("Route through Tor"), set once at build time. Selecting De-Torrify left the
-    button still promising to route through Tor, so the button contradicted the
-    row above it and the operator photographed exactly that. The footer note was
-    made truthful earlier; the BUTTON was not, and the button is the control he
-    reads before clicking. The tooltip and accessible name are rebuilt from
+    One static string for the whole window ("Route through Tor"), set once at
+    build time, would leave the button promising to route through Tor after
+    the user selected De-Torrify, contradicting the row above it. The footer
+    note is not enough on its own: the BUTTON is the control the user reads
+    before clicking. The tooltip and accessible name are rebuilt from
     `button.get_label()` by set_footer_pending, so callers pair the two.
     """
     button = getattr(surface, "primary_button", None)
@@ -2264,9 +2211,9 @@ def radio_row(card, group, name, note=None, leading=None, code=None,
     `badges` are STATIC facts about the choice ("Security 9/10", "Encrypted"),
     drawn as dot ratings or pills between the text and any live-state pill.
     They exist because
-    a list of protocol names is not a comparison: the operator's own reading of
-    the VPN list was that mita and dante looked SAFER than v2ray and AmneziaWG,
-    which is the exact opposite of the truth, and nothing on the row said so.
+    a list of protocol names is not a comparison: read bare, the VPN list makes
+    mita and dante look SAFER than v2ray and AmneziaWG, which is the exact
+    opposite of the truth, and nothing on the row would say so.
     """
     row = mark_control(cls(hbox(13), "row"))
     rb = Gtk.RadioButton.new_from_widget(group)

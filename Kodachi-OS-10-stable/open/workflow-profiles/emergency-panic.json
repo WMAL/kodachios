@@ -51,7 +51,7 @@
       "condition": {
         "type": "always"
       },
-      "timeout": 90,
+      "timeout": 600,
       "confirm": false,
       "nice_level": 0,
       "cell_store": "emergency",

@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 
 # open-ports.sh
 # ===========================================================
@@ -27,7 +27,17 @@
 
 set -u
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# SCRIPT_DIR with no process when the script path is absolute and already canonical (conky
+# and the lua gauges call ~/.config/kodachi/conky/scripts/<name>, expanded): that directory
+# is exactly what `cd "$(dirname ...)" && pwd` prints. Any other path takes that form.
+_kd_sd="${BASH_SOURCE[0]%/*}"
+if [[ "${BASH_SOURCE[0]}" == /*/* && "$_kd_sd" != *//* && "$_kd_sd" != */. && "$_kd_sd" != */.. \
+      && "$_kd_sd" != */./* && "$_kd_sd" != */../* && "$_kd_sd" != *$'\n'* && -d "$_kd_sd" && -x "$_kd_sd" ]]; then
+    SCRIPT_DIR="$_kd_sd"
+else
+    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+fi
+unset _kd_sd
 # shellcheck source=/dev/null
 . "$SCRIPT_DIR/conky-gateway-common.sh" 2>/dev/null || true
 
@@ -38,76 +48,74 @@ PTR_ALLOWED=false
 
 # Reverse DNS can disclose every peer IP to a cleartext resolver. Permit it
 # only when a fresh shared snapshot proves DNSCrypt or Tor DNS is active.
-snapshot_file="$(conky_gateway_snapshot_path 2>/dev/null || true)"
+# The path conky_gateway_snapshot_path prints, with no command substitution ("" when the
+# gateway helper did not load, as the failed substitution gave).
+snapshot_file=""
+if declare -F conky_gateway_snapshot_path_into >/dev/null 2>&1; then
+    conky_gateway_snapshot_path_into snapshot_file
+fi
 if [[ -n "$snapshot_file" ]] && _conky_snapshot_is_fresh 2>/dev/null && command -v jq >/dev/null 2>&1; then
     if [[ "$(jq -r '(.data.dns.dnscrypt_active == true) or (.data.tor.tor_dns == true)' "$snapshot_file" 2>/dev/null)" == "true" ]]; then
         PTR_ALLOWED=true
     fi
 fi
 
-# ── Smart domain shortening ─────────────────────────────────
-# Strips leftmost subdomains until the host fits MAX_HOST_LEN.
-# Raw IPs pass through (they're always short enough).
-shorten_host() {
-    local host="$1"
-
-    # Already fits - return as-is
-    if [[ ${#host} -le $MAX_HOST_LEN ]]; then
-        printf '%s' "$host"
-        return
-    fi
-
-    # Raw IPv4 - always fits (max 15 chars), but guard anyway
-    if [[ "$host" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-        printf '%s' "$host"
-        return
-    fi
-
-    # Raw IPv6 - hard truncate if needed (rare)
-    if [[ "$host" =~ : ]]; then
-        printf '%s..' "${host:0:$((MAX_HOST_LEN - 2))}"
-        return
-    fi
-
-    # Domain name: strip leftmost subdomains one at a time
-    # Keep track of the best (longest) result that fits
-    local remaining="$host"
-    local best=""
-    while true; do
-        local stripped="${remaining#*.}"
-        # No dots left - can't strip further
-        if [[ "$stripped" == "$remaining" ]]; then
-            break
-        fi
-        remaining="$stripped"
-        if [[ ${#remaining} -le $MAX_HOST_LEN ]]; then
-            best="$remaining"
-            break
-        fi
-    done
-
-    # If we found a fitting multi-part subdomain, use it
-    # Bare TLDs (no dots, like "com") are useless - prefer truncation
-    if [[ -n "$best" && "$best" == *.* ]]; then
-        printf '%s' "$best"
-        return
-    fi
-
-    # Nothing useful after stripping - hard truncate the original with ".."
-    printf '%s..' "${host:0:$((MAX_HOST_LEN - 2))}"
-}
 
 # ── Try reverse DNS for a single IP (with timeout) ──────────
-resolve_host() {
-    local ip="$1"
-    local resolved
-    resolved=$(timeout "${DNS_TIMEOUT}s" getent hosts "$ip" 2>/dev/null | awk '{print $2}')
-    if [[ -n "$resolved" && "$resolved" != "$ip" ]]; then
-        printf '%s' "$resolved"
+# Smart domain shortening, into <var> with no subshell: strips leftmost subdomains until the
+# host fits MAX_HOST_LEN; a raw IPv4 passes through, an IPv6 is cut with "..", and a bare TLD
+# is never the answer (the original is cut with ".." instead). Trailing newlines are dropped.
+_op_shorten_host_into() {
+    local -n _op_sh_out="$1"
+    local _op_sh_host="$2" _op_sh_rem _op_sh_best="" _op_sh_strip
+    if [[ ${#_op_sh_host} -le $MAX_HOST_LEN ]] || [[ "$_op_sh_host" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        _op_sh_out="$_op_sh_host"
+    elif [[ "$_op_sh_host" =~ : ]]; then
+        _op_sh_out="${_op_sh_host:0:$((MAX_HOST_LEN - 2))}.."
     else
-        printf '%s' "$ip"
+        _op_sh_rem="$_op_sh_host"
+        while true; do
+            _op_sh_strip="${_op_sh_rem#*.}"
+            if [[ "$_op_sh_strip" == "$_op_sh_rem" ]]; then
+                break
+            fi
+            _op_sh_rem="$_op_sh_strip"
+            if [[ ${#_op_sh_rem} -le $MAX_HOST_LEN ]]; then
+                _op_sh_best="$_op_sh_rem"
+                break
+            fi
+        done
+        if [[ -n "$_op_sh_best" && "$_op_sh_best" == *.* ]]; then
+            _op_sh_out="$_op_sh_best"
+        else
+            _op_sh_out="${_op_sh_host:0:$((MAX_HOST_LEN - 2))}.."
+        fi
     fi
+    while [[ "$_op_sh_out" == *$'\n' ]]; do _op_sh_out="${_op_sh_out%$'\n'}"; done
 }
+
+# Reverse lookup, into <var>: the PTR name getent gives, or the address itself. The lookup
+# keeps its timeout (getent has no bound of its own); the name is each output line's second
+# blank-separated field (what awk '{print $2}' printed), joined by newlines, trailing ones dropped.
+_op_resolve_host_into() {
+    local -n _op_rh_out="$1"
+    local _op_rh_ip="$2" _op_rh_res="" _op_rh_f2 _op_rh_line
+    local -a _op_rh_lines=()
+    mapfile -t _op_rh_lines < <(timeout "${DNS_TIMEOUT}s" getent hosts "$_op_rh_ip" 2>/dev/null)
+    for _op_rh_line in "${_op_rh_lines[@]}"; do
+        _op_rh_f2=""
+        read -r _ _op_rh_f2 _ <<< "$_op_rh_line"
+        _op_rh_res+="$_op_rh_f2"$'\n'
+    done
+    while [[ "$_op_rh_res" == *$'\n' ]]; do _op_rh_res="${_op_rh_res%$'\n'}"; done
+    if [[ -n "$_op_rh_res" && "$_op_rh_res" != "$_op_rh_ip" ]]; then
+        _op_rh_out="$_op_rh_res"
+    else
+        _op_rh_out="$_op_rh_ip"
+    fi
+    while [[ "$_op_rh_out" == *$'\n' ]]; do _op_rh_out="${_op_rh_out%$'\n'}"; done
+}
+
 
 # ── Gather connection data ──────────────────────────────────
 # Use numeric-only ss for speed and reliable parsing
@@ -130,7 +138,7 @@ while IFS= read -r line; do
     [[ $count -ge $MAX_ROWS ]] && continue
 
     # Extract peer address:port (4th column)
-    # F19 (2026-09-30): builtin split. `awk '{print $4}'` was a subshell plus awk per
+    # Builtin split. `awk '{print $4}'` was a subshell plus awk per
     # connection line; read with the default IFS splits on runs of blanks and drops
     # leading ones exactly as awk's default FS does, so the fourth field is the same.
     peer=""
@@ -159,7 +167,7 @@ while IFS= read -r line; do
 
     # Resolve peers only through an encrypted DNS path proven by the snapshot.
     if [[ "$PTR_ALLOWED" == "true" ]]; then
-        local_host=$(resolve_host "$local_host")
+        _op_resolve_host_into local_host "$local_host"
     fi
 
     hosts+=("$local_host")
@@ -183,10 +191,12 @@ if [[ -n "$snapshot_file" ]] && _conky_snapshot_is_fresh 2>/dev/null && command 
     IFS=$'\t' read -r listen_display listen_public < <(jq -r '[(.data.system.network.listening.display // ""), ((.data.system.network.listening.public // "") | tostring)] | @tsv' "$snapshot_file" 2>/dev/null || true)
 fi
 if [[ -n "$listen_display" ]]; then
+    # Text from the snapshot: conky re-parses ${execpi} output, so each "$" is doubled.
+    listen_text="$(conky_text_escape "$listen_display")"
     if [[ "$listen_public" =~ ^[0-9]+$ ]] && (( listen_public > 0 )); then
-        echo "\${voffset 6}\${goto 5}\${font Liberation Sans Narrow:size=10}\${color3}Listening: \${color7}${listen_display}"
+        echo "\${voffset 6}\${goto 5}\${font Liberation Sans Narrow:size=10}\${color3}Listening: \${color7}${listen_text}"
     else
-        echo "\${voffset 6}\${goto 5}\${font Liberation Sans Narrow:size=10}\${color3}Listening: \${color1}${listen_display}"
+        echo "\${voffset 6}\${goto 5}\${font Liberation Sans Narrow:size=10}\${color3}Listening: \${color1}${listen_text}"
     fi
 fi
 
@@ -198,7 +208,10 @@ if [[ $count -eq 0 ]]; then
     echo "\${voffset 6}\${goto 5}\${font Liberation Sans Narrow:size=10}\${color3}No connections"
 else
     for ((i = 0; i < count; i++)); do
-        short=$(shorten_host "${hosts[$i]}")
+        # A reverse-DNS name is chosen by whoever controls the peer's PTR record, and conky
+        # re-parses ${execpi} output: each "$" is doubled (conky-gateway-common.sh).
+        _op_shorten_host_into short_host "${hosts[$i]}"
+        conky_text_escape_to short "$short_host"
         echo "\${voffset 6}\${goto 5}\${font Liberation Sans Narrow:size=10}\${color1}${short}\${alignr}${ports[$i]}"
     done
 fi

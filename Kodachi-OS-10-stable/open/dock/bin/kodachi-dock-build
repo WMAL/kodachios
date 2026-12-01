@@ -41,10 +41,10 @@ readonly LAYOUT_FILE="${DOCK_LAYOUT:-${DOCK_SHARE_DIR}/dock-layout.tsv}"
 readonly ACTIONS_FILE="${DOCK_SIDECAR:-${ROFI_LIB_DIR}/dock-actions.tsv}"
 readonly ACTION_RUNNER="/usr/local/libexec/kodachi/kodachi-dock-action"
 readonly COMMAND_WINDOW="/usr/local/libexec/kodachi/kodachi-command-window"
-# EVERY APPLICATION CELL STARTS ITS PROGRAM IN ITS OWN SYSTEMD SCOPE (round 11 B10).
-# cairo-dock runs as kodachi-dock.service, and whatever a click starts used to land in
-# that service's cgroup: the dock's journal billed it for Discord and Proton Mail ("2G
-# memory peak"), logged "remains running after unit stopped" for every app at each
+# EVERY APPLICATION CELL STARTS ITS PROGRAM IN ITS OWN SYSTEMD SCOPE.
+# cairo-dock runs as kodachi-dock.service, and without a scope whatever a click starts lands in
+# that service's cgroup: the dock's journal is billed for Discord and Proton Mail ("2G
+# memory peak"), logs "remains running after unit stopped" for every app at each
 # restart, and a VPN started from a dock action (runner, sudo routing-switch, openvpn
 # --daemon) shared the dock's cgroup inside user@.service. A transient app scope gives
 # each click its own cgroup under app.slice. routing-switch moves its tunnel daemons to
@@ -70,8 +70,8 @@ readonly LAUNCH_CATEGORY="_LAUNCH_"
 # `sudo kodachi-dock-build build` writes a complete, correct, byte-reproducible
 # dock into /root/.config/cairo-dock/ and reports success, while the dock the
 # user is actually looking at, owned by their own session, never changes. Every
-# gate passes. Measured on a test VM, 2026-08-19: 94 launcher files
-# written under /root and a live dock still showing the previous 15, with
+# gate passes: 94 launcher files are
+# written under /root while the live dock still shows the previous set, with
 # `verify` reporting "two runs produced 94 identical file(s)" about a tree
 # nothing renders. That is the silent-wrong-answer class, and it is easy to walk
 # into because almost every other Kodachi command DOES need sudo.
@@ -79,11 +79,11 @@ readonly LAUNCH_CATEGORY="_LAUNCH_"
 # Refusing is deliberate rather than re-anchoring to $SUDO_USER's home: writing
 # there as root would leave root-owned files inside a user's config directory,
 # which breaks the next un-sudoed run and is the same ownership break that made
-# every auth-gated status read on this VM return "unknown" earlier today.
-# TWO WAYS TO BE ROOT HERE, AND ONLY ONE OF THEM WAS COVERED.
-# `sudo` sets SUDO_USER, so the original guard caught it. A DIRECT root shell
+# every auth-gated status read return "unknown".
+# THERE ARE TWO WAYS TO BE ROOT HERE.
+# `sudo` sets SUDO_USER, so the guard catches it. A DIRECT root shell
 # (`su -`, a root login, a root cron) has EUID 0 and no SUDO_USER at all, and
-# that path produced the identical measured outcome: 94 files into /root while
+# that path has the identical outcome: launcher files go into /root while
 # the user's live dock never changed. Root building root's own dock is
 # legitimate, so that case warns and proceeds rather than refusing; the sudo
 # case still refuses, because there the intended target is knowable and wrong.
@@ -118,6 +118,40 @@ fatal() {
     exit 1
 }
 
+# Cairo-Dock 3.5.1 sends a plain-HTTP GET to download.tuxfamily.org 5 s after a start whenever
+# [Launch] "ping server" in ~/.config/cairo-dock/.cairo-dock is not true (upstream src/cairo-dock.c:157-158; the key
+# reads FALSE when absent, :249, and the dock writes true only after an answer, :120-126, so a blocked request
+# repeats at every login). kodachi-dock.service starts the dock with --testing, which skips that callback; this seed
+# is the second layer, so a packaging change to --testing cannot bring the request back. The dock creates the file
+# itself on its first start and sends nothing on that start, so the file is only EDITED, never created: the key is
+# added under [Launch] (or a [Launch] section appended) or flipped to true. Every other line stays as it is.
+seed_no_server_ping() {
+    local conf="${CONFIG_ROOT}/.cairo-dock" tmp
+    [[ -f "$conf" && ! -L "$conf" ]] || return 0
+    if awk 'BEGIN { s = "" } /^\[.*\]$/ { s = $0; next } s == "[Launch]" && $0 == "ping server=true" { found = 1 } END { exit !found }' "$conf"; then
+        return 0
+    fi
+    tmp="$(mktemp "${conf}.XXXXXX")" || { log "WARNING: could not stage ${conf}; the dock may contact its theme server once"; return 0; }
+    if awk '
+        BEGIN { s = ""; done = 0; seen = 0 }
+        /^\[.*\]$/ {
+            if (s == "[Launch]" && !done) { print "ping server=true"; done = 1 }
+            s = $0; if (s == "[Launch]") seen = 1; print; next
+        }
+        s == "[Launch]" && $0 ~ /^ping server=/ { if (!done) { print "ping server=true"; done = 1 }; next }
+        { print }
+        END {
+            if (s == "[Launch]" && !done) { print "ping server=true"; done = 1 }
+            if (!seen) { print ""; print "[Launch]"; print "ping server=true" }
+        }' "$conf" > "$tmp" && chmod --reference="$conf" "$tmp" && mv -f "$tmp" "$conf"; then
+        log "Dock: theme-server contact switched off (ping server=true in ${conf})."
+    else
+        rm -f "$tmp"
+        log "WARNING: could not update ${conf}; the dock may contact its theme server once"
+    fi
+    return 0
+}
+
 require_inputs() {
     [[ -r "$LAYOUT_FILE" ]] || fatal "layout file not readable: ${LAYOUT_FILE}"
     [[ -r "$ACTIONS_FILE" ]] || fatal "action file not readable: ${ACTIONS_FILE}"
@@ -128,7 +162,7 @@ require_inputs() {
 #
 # Implemented with bash parameter expansion only. The obvious `tr | tr | sed`
 # pipeline forks three processes per call and this runs 141 times per build,
-# which was measured taking over two minutes on a Kodachi 9 VM.
+# which takes over two minutes on a slow machine.
 slugify() {
     local value="${1,,}"
     local index character result=""
@@ -211,22 +245,22 @@ EOF
 # The shape matches /usr/share/cairo-dock/separator.desktop from cairo-dock 3.5.1.
 #
 # Separators are how a sub-dock gets SUB-GROUPS. Nesting a sub-dock inside another
-# sub-dock was measured on cairo-dock 3.5.1 (VM, 2026-08-17) and
-# does NOT work: a Container whose own Container names a sub-dock is accepted, but
+# sub-dock does NOT work on cairo-dock 3.5.1:
+# a Container whose own Container names a sub-dock is accepted, but
 # every launcher pointing at that nested container silently falls back onto the
 # MAIN dock, so the main dock quietly fills with cells nobody put there. Grouping
 # is therefore done with separators inside one level of sub-dock, never by nesting.
 # `label` is written out as Name= purely so `export` can read it back. cairo-dock
 # draws a Separator from the global [Separators] settings and never displays a
-# name, so this is inert to the dock and load-bearing for the round trip.
+# name, so this is inert to the dock and load-bearing for the export/build cycle.
 #
 # It exists because slugify() maps EVERY non-alphanumeric character to a hyphen,
 # so a filename cannot distinguish "Kodachi Controls" from "Kodachi-Controls".
-# Export used to recover the label from the filename and could only guess; it
-# guessed hyphen, so one build/export cycle silently renamed the operator's
-# "Kodachi Controls" divider to "Kodachi-controls" and then held it there, which
-# looks stable and is wrong. Measured 2026-08-19 against his own dock: 90 of 91
-# data rows survived an export unchanged and that separator was the 91st.
+# Recovering the label from the filename can only guess; a
+# guessed hyphen means one build/export cycle silently renames the user's
+# "Kodachi Controls" divider to "Kodachi-controls" and then holds it there, which
+# looks stable and is wrong: every other data row survives an export unchanged
+# and that separator alone does not.
 emit_separator() {
     local container="$1" order="$2" target="$3" label="${4:-}"
 
@@ -276,7 +310,7 @@ scope_exec_line() {
 }
 
 # The inverse, for `export`: the command a launcher runs, without the scope prefix.
-# A launcher written before round 11 (no prefix) comes back unchanged.
+# A launcher written without the scope prefix comes back unchanged.
 unscope_exec_line() {
     local line="$1"
     if [[ "$line" == "$SCOPE_LAUNCH_PREFIX "* ]]; then
@@ -353,19 +387,19 @@ generate_into() {
     # MAIN-DOCK CELLS AND SUB-DOCK CONTAINERS SHARE ONE Order NAMESPACE, and the
     # two halves are numbered by different mechanisms: a container carries an
     # EXPLICIT Order in dock-layout.tsv, while a main-dock cell gets its Order
-    # from its POSITION in dock-actions.tsv, which has no Order column. Until
-    # 2026-08-19 the cell counter walked 1,2,3... blind to what the containers
-    # had already claimed, and that made one whole class of layout impossible to
+    # from its POSITION in dock-actions.tsv, which has no Order column. A cell
+    # counter that walked 1,2,3... blind to what the containers
+    # had already claimed would make one whole class of layout impossible to
     # express: any arrangement with a container BEFORE a main-dock cell.
     #
-    # Measured on a test VM with the operator's own arrangement (eight
+    # For example, with eight
     # containers dragged to the front of the dock, the eleven command windows
-    # pushed behind them): `export` captured it faithfully, `build` regenerated
+    # pushed behind them, `export` captures it faithfully, but such a `build` would regenerate
     # it with all eight containers wedged between Identity and Devices, because
     # the cells renumbered to 1..13 while the containers kept the fractional
-    # 5.625..5.9921875 that cairo-dock writes on a drag. The round trip that
+    # 5.625..5.9921875 that cairo-dock writes on a drag. The build/export cycle that
     # `export --help` promises ("prove the capture regenerates the same layout")
-    # silently produced a different dock.
+    # would silently produce a different dock.
     #
     # So collect what the containers take, and let the cell counter step over it.
     # With the shipped TSVs (containers 0 and 13..19, twelve main-dock rows)
@@ -746,17 +780,17 @@ verb_export() {
                 # The name survives only as a slugified filename, so it comes
                 # back lowercased and a build/export/build cycle renames
                 # "Applications" to "applications". Restore the initial capital
-                # so the round-trip is stable rather than slowly degrading.
+                # so the build/export cycle is stable rather than slowly degrading.
                 sep_name="${sep_name^}"
             else
                 # CAPITALISED, so the FIRST export of a hand-added separator is
-                # already the fixed point. Lowercase "group" here made export
-                # non-idempotent by one round: pass 1 wrote `group`, build wrote
+                # already the fixed point. Lowercase "group" here would make export
+                # non-idempotent by one cycle: the first export would write `group`, build would write
                 # the file `...-separator-group.desktop`, and pass 2 recovered
-                # the name from that filename and applied the ^ restore above,
-                # yielding `Group`. Measured on a test VM after the
-                # operator added a divider through the cairo-dock GUI: two
-                # identical exports of an unchanged dock produced different TSVs.
+                # the name from that filename and apply the ^ restore above,
+                # yielding `Group`, so after the
+                # user adds a divider through the cairo-dock GUI, two
+                # identical exports of an unchanged dock would produce different TSVs.
                 sep_name="Group"
             fi
             printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
@@ -837,23 +871,23 @@ verb_export() {
     # ── RENUMBER THE WHOLE MAIN DOCK AS ONE INTEGER SEQUENCE ──
     #
     # Writing the live Order back verbatim looks like the faithful thing to do
-    # and is the reason the round trip was broken. Cairo-dock writes a FRACTION
+    # and breaks the build/export cycle. Cairo-dock writes a FRACTION
     # when a launcher is dropped between two others (5.625, 5.6875, 5.75 ... is
-    # a real capture from the operator's dock on 2026-08-19), and those values
+    # a typical sequence after a few drags), and those values
     # are meaningful only against the neighbours that existed at drop time. The
     # cells beside them do NOT keep an absolute Order at all: they are renumbered
     # 1..k from their position in dock-actions.tsv on every build. So preserving
     # absolute values for one half of a shared namespace and relative positions
-    # for the other half cannot round-trip, and it did not: eight containers
-    # captured at 5.6..5.99 came back between Identity and Devices.
+    # for the other half cannot round-trip: eight containers
+    # captured at 5.6..5.99 would come back between Identity and Devices.
     #
     # Both halves are therefore renumbered together here, from ONE walk of the
     # merged main-dock sequence. A container is written the integer slot it
     # actually occupies, and generate_into() steps the cell counter over exactly
     # those integers, so build(export(build(X))) == build(X).
     #
-    # It also ends the `printf: 5.9921875: invalid number` that a fractional
-    # Order produced in the container filename prefix, which was reported on
+    # It also prevents the `printf: 5.9921875: invalid number` that a fractional
+    # Order would produce in the container filename prefix, reported on
     # stderr while the build carried on and exited 0.
     local -A container_slot=()
     local _ord _seq _kind _nm _slot=0
@@ -1127,8 +1161,8 @@ launchers_needing_scope() {
         '
 }
 
-# ROUND 11 B10, THE DOCKS THAT ALREADY EXIST. `--if-missing` leaves a sound layout alone on
-# purpose (verb_build explains why), so a dock generated before round 11 would start every click
+# THE DOCKS THAT ALREADY EXIST. `--if-missing` leaves a sound layout alone on
+# purpose (verb_build explains why), so a dock generated before scoped launchers existed would start every click
 # inside kodachi-dock.service for good. The unit's KillMode=process means a dock restart does not
 # kill those apps, but they stay in the dock's cgroup: the dock is billed for their memory, every
 # restart and logout logs "remains running after unit stopped" for each one, and the next start
@@ -1150,7 +1184,7 @@ migrate_launcher_scopes() {
     mapfile -t pending < <(launchers_needing_scope "$directory") || return 1
     [[ "${#pending[@]}" -gt 0 ]] || return 0
 
-    # WRITE PROBE FIRST (round 11 inspector delta row 2). A launcher folder that cannot be
+    # WRITE PROBE FIRST. A launcher folder that cannot be
     # written is left alone BEFORE anything is copied: otherwise a persistent failure (a
     # read-only folder, a full disk) would add a full backup of the layout at every login.
     local probe
@@ -1196,6 +1230,9 @@ migrate_launcher_scopes() {
 verb_build() {
     local only_if_missing="${1:-}"
 
+    # First, on every start (the unit's ExecStartPre), before anything that can stop the build early.
+    seed_no_server_ping
+
     require_inputs
 
     if [[ ! -x "$ACTION_RUNNER" ]]; then
@@ -1205,22 +1242,22 @@ verb_build() {
 
     # First-run mode, used by the systemd unit's ExecStartPre.
     #
-    # MOVED ABOVE THE GENERATOR, 2026-09-10, and the measurement is the reason.
+    # THIS CHECK RUNS BEFORE THE GENERATOR, for speed.
     #
-    # This block used to sit AFTER generate_into and
-    # validate_generated_population, so the one path whose entire purpose is to
-    # do nothing paid for a full build and then deleted it. Measured on a booted
-    # install against a sound 136-file layout: generate_into 2,673ms and
-    # validate_generated_population 22,517ms ran before this block got to say
-    # "leaving it alone", against the 5,219ms the soundness check actually needs.
+    # Running it AFTER generate_into and
+    # validate_generated_population would make the one path whose entire purpose is to
+    # do nothing pay for a full build and then delete it. On a booted
+    # install with a sound 136-file layout that costs generate_into about 2.7 s and
+    # validate_generated_population about 22.5 s before this block can say
+    # "leaving it alone", against the 5.2 s the soundness check actually needs.
     #
-    # At boot under load the unit's ExecStartPre took 71s of its 120s budget
-    # doing that. Under the previous 60s budget it was killed outright, and a
-    # killed ExecStartPre is exactly the dock-came-up-with-no-icons defect the
-    # operator reported. Raising the budget bought headroom; this gives the
-    # headroom back. The unit comment quoted below always promised it
-    # "returns immediately", and now that is true rather than aspirational.
-    # THE UNIT'S CONTRACT IS THE ONE THAT BINDS, AND THIS DID NOT HONOUR IT.
+    # At boot under load the unit's ExecStartPre could take 71s of its 120s budget
+    # doing that, and a smaller budget would kill it outright, and a
+    # killed ExecStartPre gives a dock that comes up with no icons.
+    # Checking first gives the
+    # headroom back. The unit comment quoted below promises it
+    # "returns immediately", and this ordering is what makes that true.
+    # THE UNIT'S CONTRACT IS THE ONE THAT BINDS.
     # kodachi-dock.service says, in its own comment beside this very call:
     #
     #   "--if-missing makes it a first-login action: once a layout exists it
@@ -1228,14 +1265,14 @@ verb_build() {
     #    their dock keeps their arrangement across every restart and every
     #    upgrade."
     #
-    # The test used to be `existing == expected && existing_filenames ==
+    # A test of the form `existing == expected && existing_filenames ==
     # staged_filenames`, i.e. the exact COUNT and the sha256 of the exact
-    # FILENAME SET. Both of those change the moment the user adds or removes an
-    # icon with the dock's own GUI, so the "leave it alone" branch was taken
-    # only while the layout was untouched, and any edit sent it down the
+    # FILENAME SET, does not honour that. Both change the moment the user adds or removes an
+    # icon with the dock's own GUI, so the "leave it alone" branch would be taken
+    # only while the layout was untouched, and any edit would send it down the
     # backup-and-regenerate path.
     #
-    # MEASURED 2026-09-04, throwaway HOME, this generator and these TSVs:
+    # With such a test, in a fresh HOME with this generator and these TSVs:
     #   build --if-missing            -> 136 files
     #   remove 1 icon, reorder another (Order=11 on bleachbit)
     #   build --if-missing            -> "Backed up 135 launcher file(s)",
@@ -1244,56 +1281,53 @@ verb_build() {
     #   after                         -> 136 files, the removed icon BACK, and
     #                                    the reorder gone with it
     #   control, no file change       -> "leaving it alone", reorder survives
-    # So the revert was keyed on the filename population alone, and it took the
-    # user's reorders with it because a regeneration rewrites every file. The
-    # only trace was a journal line and a backup directory nothing on screen
-    # mentions. The live ISO masks it (no persistence); an installed user meets
+    # So a revert keyed on the filename population alone takes the
+    # user's reorders with it, because a regeneration rewrites every file. The
+    # only trace would be a journal line and a backup directory nothing on screen
+    # mentions. The live ISO hides it (no persistence); an installed user would meet
     # it at their next login.
     #
-    # NOW: regenerate when there is NO layout, or when the layout that is there
+    # THE RULE: regenerate when there is NO layout, or when the layout that is there
     # does not PARSE (a generator killed mid-write). Any other population is
     # the user's dock and is left alone, which is what the unit promises.
     #
-    # ─── THE RESIDUAL THIS CREATES, STATED PLAINLY ────────────────────────────
-    # THE OLD DIGEST COMPARISON WAS ALSO THE ONLY UPGRADE-DELIVERY PATH FOR DOCK
-    # CELLS, AND REMOVING IT FREEZES AN INSTALLED USER'S DOCK AT THE SET IT WAS
-    # BORN WITH. That is a real cost, not a theoretical one, and it is the other
-    # half of this fix.
+    # ─── THE RESIDUAL COST OF THIS RULE ──────────────────────────────────────────
+    # A DIGEST COMPARISON WOULD ALSO DELIVER NEW DOCK
+    # CELLS ON UPGRADE, AND WITHOUT IT AN INSTALLED USER'S DOCK STAYS AT THE SET IT WAS
+    # BORN WITH. That is a real cost, and it is the other
+    # half of this rule.
     #
-    # Measured 2026-09-04: this unit's ExecStartPre is the ONLY thing in the
-    # image that runs this generator (kodachi-dock.service:29 says so itself,
-    # and 0063-fix-dock-permissions.hook.chroot only NAMES the binary at :18 and
-    # :235, it never invokes it), and the gui-xfce skel ships
+    # This unit's ExecStartPre is the ONLY thing in the
+    # image that runs this generator, and the gui-xfce skel ships
     # etc/skel/.config/cairo-dock/current_theme/ with cairo-dock.conf,
     # cairo-dock-simple.conf, images/ and plug-ins/ but NO launchers/ directory
     # at all. So a fresh account generates its layout here at first login, and
-    # before this change any later release that ADDED or RENAMED a cell changed
-    # the filename population, failed the digest test, and got regenerated. That
-    # accidental regeneration was the delivery mechanism.
+    # under a digest test any later release that ADDED or RENAMED a cell would change
+    # the filename population, fail the test, and get regenerated. That
+    # regeneration would deliver the new cells, by accident.
     #
-    # Trading it away is still right: reverting a user's own edits at every
-    # login to deliver a cell is a cure worse than the disease, and it was
+    # The trade is still right: reverting a user's own edits at every
+    # login to deliver a cell is a cure worse than the disease, and it is
     # silent. But the consequence must not be silent either. An installed
     # account that has run the dock once will not receive a new cell added in a
-    # later release. The live ISO does not show this (no persistence), exactly
-    # as it did not show the revert.
+    # later release. The live ISO does not show this (no persistence).
     #
     # NOT SOLVED HERE, deliberately, because a delivery mechanism is a product
-    # decision and not a bug fix. Whoever takes it should note the shape: the
+    # decision and not a bug fix. The shape of the
     # answer is a MERGE keyed on generator provenance, adding only cells the
     # user has never seen and never touching a file they have moved, not a
     # regeneration. `export` already round-trips user-added launchers as
     # `_LAUNCH_` rows, which is the half of that machinery that already exists.
-    # TRADE MADE HERE, AND IT IS NOT FREE. Returning before the generator means a
+    # THE TRADE IS NOT FREE IN ANOTHER WAY EITHER. Returning before the generator means a
     # broken generator, or a dock-layout.tsv corrupted by an upgrade, is no longer
-    # exercised at login on any machine that already has a sound layout. The old
-    # ordering ran the generator every time, so a corrupted input produced a
-    # `fatal` and left an ERROR: line in the journal: a swallowed exit, but a
+    # exercised at login on any machine that already has a sound layout. Running
+    # the generator every time would let a corrupted input produce a
+    # `fatal` and leave an ERROR: line in the journal: a swallowed exit, but a
     # visible message, and in practice the only routine canary for that state.
-    # That canary is gone. It is the right trade, because spending 25s of a 120s
-    # budget on work that is then deleted is what killed the dock in the field,
+    # That canary is lost. It is the right trade, because spending 25s of a 120s
+    # budget on work that is then deleted can leave the user with no dock,
     # and because `verify` and `build` (without --if-missing) still exercise the
-    # generator on demand. Whoever adds an upgrade path for the TSVs should not
+    # generator on demand. An upgrade path for the TSVs should not
     # rely on login to notice they are broken.
     if [[ "$only_if_missing" == "--if-missing" ]]; then
         local existing=0

@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 
 # Kodachi Conky Script - Security Status Checks
 # ===========================================================
@@ -30,7 +30,7 @@
 #   security-status.sh all
 
 set -u
-# F19: answer from the snapshot-generation memo when nothing this script reads has
+# Answer from the snapshot-generation memo when nothing this script reads has
 # changed (conky-snapshot-memo.sh explains why the output is identical). Any doubt
 # falls through to the unchanged body below.
 if [[ -z "${CONKY_MEMO_INNER:-}" && -r "${BASH_SOURCE[0]%/*}/conky-snapshot-memo.sh" ]]; then
@@ -38,11 +38,28 @@ if [[ -z "${CONKY_MEMO_INNER:-}" && -r "${BASH_SOURCE[0]%/*}/conky-snapshot-memo
 fi
 
 FIELD="${1:-all}"
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# SCRIPT_DIR with no process when the script path is absolute and already canonical (conky
+# and the lua gauges call ~/.config/kodachi/conky/scripts/<name>, expanded): that directory
+# is exactly what `cd "$(dirname ...)" && pwd` prints. Any other path takes that form.
+_kd_sd="${BASH_SOURCE[0]%/*}"
+if [[ "${BASH_SOURCE[0]}" == /*/* && "$_kd_sd" != *//* && "$_kd_sd" != */. && "$_kd_sd" != */.. \
+      && "$_kd_sd" != */./* && "$_kd_sd" != */../* && "$_kd_sd" != *$'\n'* && -d "$_kd_sd" && -x "$_kd_sd" ]]; then
+    SCRIPT_DIR="$_kd_sd"
+else
+    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+fi
+unset _kd_sd
 
 # shellcheck source=/dev/null
 . "$SCRIPT_DIR/conky-gateway-common.sh" 2>/dev/null || true
-BIN=$(conky_gateway_find_binary 2>/dev/null || true)
+# The binary lookup with no subshell when the helper has its no-subshell form; a helper
+# without it (an older or a stub gateway file) takes the command-substitution form.
+BIN=""
+if declare -F conky_gateway_find_binary_into >/dev/null 2>&1; then
+    conky_gateway_find_binary_into BIN 2>/dev/null || true
+else
+    BIN=$(conky_gateway_find_binary 2>/dev/null || true)
+fi
 
 to_bin() {
     local key="$1"
@@ -53,7 +70,7 @@ to_bin() {
     fi
     local raw
     raw=$(conky_gateway_get_or_default "$key" "__CONKY_SS_ABSENT__" 2 "$BIN")
-    # Round 4 (V8): an absent value (a timed-out or refused per-key read) is unknown,
+    # An absent value (a timed-out or refused per-key read) is unknown,
     # whatever its `_known` companion says when that companion is read a moment later
     # from a newer snapshot (route-mode.sh has the measured case).
     if [[ "$raw" == "__CONKY_SS_ABSENT__" ]]; then
@@ -75,7 +92,7 @@ to_bin() {
 # `_known` companions for them are published by conky-status adapters/online_auth.rs,
 # adapters/routing.rs and adapters/tor.rs.
 #
-# The known-key default is "false" (inspector B, round 3c, the R4 sibling): every <lab-host>
+# The known-key default is "false": every <lab-host>
 # conky-status publishes these companions, and after a state stamp the gateway misses
 # ON PURPOSE, so a missing key means "not read", never a known Off.
 unknown_if_unread() {
@@ -88,7 +105,7 @@ unknown_if_unread() {
     fi
     local raw
     raw=$(conky_gateway_get_or_default "$known_key" "false" 2 "$BIN")
-    # Round 3d cross-review (A3): only a literal true is known; "false", null, "?", an
+    # Only a literal true is known; "false", null, "?", an
     # empty answer or any other token is unknown.
     if ! conky_known_is_true "$raw"; then
         printf '2'
@@ -97,13 +114,13 @@ unknown_if_unread() {
     fi
 }
 
-# F19 (2026-09-30): ONE SNAPSHOT READ FOR ALL ELEVEN KEYS (NINE THEN), NO PIPELINES.
+# ONE SNAPSHOT READ FOR ALL ELEVEN KEYS (NINE BEFORE), NO PIPELINES.
 #
-# conky-gauges.lua runs `security-status.sh all` every 15 s. Measured on the live
-# <lab-host> VM with a bpftrace fork tree: 560 forks per 120 s, about
+# conky-gauges.lua runs `security-status.sh all` every 15 s. On the live
+# <lab-host> system with a bpftrace fork tree: 560 forks per 120 s, about
 # 70 per run, because every key paid its own subshell + stat + jq and every boolean
-# paid `echo | tr | xargs`. This reads the same keys (nine since inspector pass 7 #4
-# added data.dns.dnscrypt_active_known, eleven since round 12 added data.routing.connecting and
+# paid `echo | tr | xargs`. This reads the same keys (nine with
+# data.dns.dnscrypt_active_known, eleven with data.routing.connecting and
 # data.routing.connect_unfinished) through
 # conky_gateway_get_many (one stat, one jq, identical TTL, alias and default rules,
 # per-key fallback when the batch cannot be served) and applies the SAME rules as
@@ -154,14 +171,14 @@ if [[ -n "$BIN" ]] && declare -F conky_gateway_get_many >/dev/null 2>&1; then
             fi
             _ss_bool01 _ss_cur "$_ss_raw"
             _ss_known="${_ss_vals[$((_ss_i + 4))]}"
-            # Inspector pass 7 (#4): the DNS gauge reads dnscrypt_active, whose provenance
+            # The DNS gauge reads dnscrypt_active, whose provenance
             # is dnscrypt_active_known (null active with known false must be unknown, not
             # inactive). An older binary without that key keeps dnscrypt_known.
             if (( _ss_i == 3 )) && [[ "${_ss_vals[8]}" != "$_SS_MISS" ]]; then
                 _ss_known="${_ss_vals[8]}"
             fi
             [[ "$_ss_known" == "$_SS_MISS" ]] && _ss_known="false"
-            # Round 4 (V8): an absent value is unread whatever its companion says; on the
+            # An absent value is unread whatever its companion says; on the
             # gateway's per-key fallback the two are separate reads (see to_bin).
             (( _ss_absent )) && _ss_known="false"
             if [[ "$_ss_cur" == "0" ]] && ! conky_known_is_true "$_ss_known"; then
@@ -183,7 +200,7 @@ if (( _SS_BATCHED == 0 )); then
 AUTH="$(unknown_if_unread "$(to_bin security-status.auth)" data.auth.authenticated_known)"
 VPN="$(unknown_if_unread "$(to_bin security-status.vpn)" data.routing.connected_known)"
 TORRIFIED="$(unknown_if_unread "$(to_bin security-status.torrified)" data.tor.torrified_known)"
-# Inspector pass 7 (#4): same known-key rule as the batched path above:
+# Same known-key rule as the batched path above:
 # dnscrypt_active_known when published, else dnscrypt_known, else "false".
 DNS="$(to_bin security-status.dns)"
 if [[ -n "$BIN" && "$DNS" == "0" ]]; then
@@ -197,7 +214,7 @@ if [[ -n "$BIN" && "$DNS" == "0" ]]; then
 fi
 fi
 
-# Round 12 (2026-10-06): a connect waiting for the server's handshake keeps `connected` true, so the
+# A connect waiting for the server's handshake keeps `connected` true, so the
 # VPN block would turn green before the server answered. It is drawn amber (2, not yet known to be up)
 # until the handshake completes. The per-key path reads the flag only when it matters.
 if [[ "$VPN" == "1" ]]; then

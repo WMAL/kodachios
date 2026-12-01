@@ -94,9 +94,9 @@
     {
       "id": 4,
       "type": "command",
-      "cmd": "echo 'All traces removed successfully'",
+      "cmd": "echo 'Trace removal finished: each step above shows its own result'",
       "condition": {
-        "type": "if_success"
+        "type": "always"
       },
       "timeout": 10,
       "confirm": false,
@@ -114,12 +114,12 @@
         "confirm_copy": "",
         "rollback_hint": "Review the step result and restore the prior state before continuing if the command changed system state."
       },
-      "command_id": "workflow.argv.echo.d10ea2819dfec07c",
+      "command_id": "workflow.argv.echo.98a885b5425b689c",
       "argv": [
         "echo",
-        "All traces removed successfully"
+        "Trace removal finished: each step above shows its own result"
       ],
-      "description": "Run the typed workflow command 'echo 'All traces removed successfully''."
+      "description": "Run the typed workflow command 'echo 'Trace removal finished: each step above shows its own result''."
     }
   ]
 }

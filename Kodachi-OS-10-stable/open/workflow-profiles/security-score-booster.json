@@ -1,0 +1,605 @@
+{
+  "schema_version": "1.1",
+  "id": "security-score-booster",
+  "name": "security-score-booster",
+  "description": "Raise the Security Score as far as this machine allows, in one run: hardens the kernel, turns off IPv6, the camera, the microphone and Bluetooth, loads the network-fingerprint and keystroke-anonymity protections and changes the MAC address. It then connects WireGuard, and ONLY if that connection succeeds it arms the kill switch and sends all DNS through Tor, so a failed VPN never leaves the machine without internet. On an installed system it also turns on automatic security updates and the RAM wipe on shutdown, which changes boot settings that take effect after a restart. Needs the Kodachi login. The network drops for a few seconds while the MAC address changes; networks that admit only known devices may ask you to sign in again. Run Turn Off Booster Settings to switch these back off.",
+  "metadata": {
+    "created": "2026-11-17T00:00:00Z",
+    "modified": "2026-11-17T00:00:00Z",
+    "version": "1.0"
+  },
+  "global_settings": {
+    "kill_policy": "continue",
+    "continue_policy": true,
+    "max_log_size": 10485760,
+    "default_timeout": 600,
+    "working_dir": "."
+  },
+  "steps": [
+    {
+      "id": 1,
+      "type": "command",
+      "cmd": "health-control security-score --json",
+      "description": "Calculate security score and get recommendations",
+      "condition": {
+        "type": "always"
+      },
+      "timeout": 120,
+      "confirm": false,
+      "nice_level": 0,
+      "cell_store": "soc",
+      "score_impact": 1,
+      "colonyops_safety": {
+        "danger_level": "safe",
+        "requires_auth": false,
+        "needs_sudo": false,
+        "execution_kind": "tauri-service",
+        "destructive": false,
+        "workflow_safe": true,
+        "shell_safe": true,
+        "confirm_copy": "",
+        "rollback_hint": "Re-run the matching status command and restore the prior configuration if needed."
+      },
+      "command_id": "rust.health-control.security-score",
+      "argv": [
+        "/opt/kodachi/dashboard/hooks/health-control",
+        "security-score",
+        "--json"
+      ]
+    },
+    {
+      "id": 2,
+      "type": "command",
+      "cmd": "sudo health-control auto-updates-enable",
+      "description": "Enable automatic security updates",
+      "condition": {
+        "type": "if_regex",
+        "pattern": "\\{[^{}]*(\"applicable\":true[^{}]*\"check\":\"auto_updates\"|\"check\":\"auto_updates\"[^{}]*\"applicable\":true)"
+      },
+      "timeout": 120,
+      "confirm": false,
+      "nice_level": 0,
+      "cell_store": "soc",
+      "score_impact": 3,
+      "colonyops_safety": {
+        "danger_level": "high",
+        "requires_auth": true,
+        "needs_sudo": true,
+        "execution_kind": "tauri-service",
+        "destructive": false,
+        "workflow_safe": true,
+        "shell_safe": true,
+        "confirm_copy": "Confirm this workflow step before execution: Enable automatic security updates",
+        "rollback_hint": "Re-run the matching status command and restore the prior configuration if needed."
+      },
+      "command_id": "rust.health-control.auto-updates-enable",
+      "argv": [
+        "/usr/bin/sudo",
+        "-n",
+        "/opt/kodachi/dashboard/hooks/health-control",
+        "auto-updates-enable"
+      ]
+    },
+    {
+      "id": 3,
+      "type": "command",
+      "cmd": "health-control security-score --json",
+      "description": "Calculate security score and get recommendations",
+      "condition": {
+        "type": "always"
+      },
+      "timeout": 120,
+      "confirm": false,
+      "nice_level": 0,
+      "cell_store": "soc",
+      "score_impact": 1,
+      "colonyops_safety": {
+        "danger_level": "safe",
+        "requires_auth": false,
+        "needs_sudo": false,
+        "execution_kind": "tauri-service",
+        "destructive": false,
+        "workflow_safe": true,
+        "shell_safe": true,
+        "confirm_copy": "",
+        "rollback_hint": "Re-run the matching status command and restore the prior configuration if needed."
+      },
+      "command_id": "rust.health-control.security-score",
+      "argv": [
+        "/opt/kodachi/dashboard/hooks/health-control",
+        "security-score",
+        "--json"
+      ]
+    },
+    {
+      "id": 4,
+      "type": "command",
+      "cmd": "sudo health-control ram-wipe-enable",
+      "description": "Enable automatic RAM wiping on shutdown",
+      "condition": {
+        "type": "if_regex",
+        "pattern": "\\{[^{}]*(\"applicable\":true[^{}]*\"check\":\"auto_updates\"|\"check\":\"auto_updates\"[^{}]*\"applicable\":true)"
+      },
+      "timeout": 600,
+      "confirm": false,
+      "nice_level": 0,
+      "cell_store": "soc",
+      "score_impact": 3,
+      "colonyops_safety": {
+        "danger_level": "critical",
+        "requires_auth": true,
+        "needs_sudo": true,
+        "execution_kind": "tauri-service",
+        "destructive": true,
+        "workflow_safe": false,
+        "shell_safe": true,
+        "confirm_copy": "Confirm 'RUN {id}' before this step: Enable automatic RAM wiping on shutdown",
+        "rollback_hint": "Use a verified backup or the operation-specific recovery workflow; effects may be irreversible."
+      },
+      "command_id": "rust.health-control.ram-wipe-enable",
+      "argv": [
+        "/usr/bin/sudo",
+        "-n",
+        "/opt/kodachi/dashboard/hooks/health-control",
+        "ram-wipe-enable"
+      ]
+    },
+    {
+      "id": 5,
+      "type": "command",
+      "cmd": "health-control security-score --json",
+      "description": "Calculate security score and get recommendations",
+      "condition": {
+        "type": "always"
+      },
+      "timeout": 120,
+      "confirm": false,
+      "nice_level": 0,
+      "cell_store": "soc",
+      "score_impact": 1,
+      "colonyops_safety": {
+        "danger_level": "safe",
+        "requires_auth": false,
+        "needs_sudo": false,
+        "execution_kind": "tauri-service",
+        "destructive": false,
+        "workflow_safe": true,
+        "shell_safe": true,
+        "confirm_copy": "",
+        "rollback_hint": "Re-run the matching status command and restore the prior configuration if needed."
+      },
+      "command_id": "rust.health-control.security-score",
+      "argv": [
+        "/opt/kodachi/dashboard/hooks/health-control",
+        "security-score",
+        "--json"
+      ]
+    },
+    {
+      "id": 6,
+      "type": "command",
+      "cmd": "sudo health-control wipe-ram-install",
+      "description": "Install RAM wipe system (hooks + configuration), keeping any saved setting you do not name. Run this first if not already installed",
+      "condition": {
+        "type": "if_regex",
+        "pattern": "\\{[^{}]*(\"applicable\":true[^{}]*\"check\":\"auto_updates\"|\"check\":\"auto_updates\"[^{}]*\"applicable\":true)"
+      },
+      "timeout": 600,
+      "confirm": false,
+      "nice_level": 0,
+      "cell_store": "soc",
+      "score_impact": 3,
+      "colonyops_safety": {
+        "danger_level": "critical",
+        "requires_auth": true,
+        "needs_sudo": true,
+        "execution_kind": "tauri-service",
+        "destructive": true,
+        "workflow_safe": false,
+        "shell_safe": true,
+        "confirm_copy": "Confirm 'RUN {id}' before this step: Install RAM wipe system (hooks + configuration), keeping any saved setting you do not name. Run this first if not already installed",
+        "rollback_hint": "Use a verified backup or the operation-specific recovery workflow; effects may be irreversible."
+      },
+      "command_id": "rust.health-control.wipe-ram-install",
+      "argv": [
+        "/usr/bin/sudo",
+        "-n",
+        "/opt/kodachi/dashboard/hooks/health-control",
+        "wipe-ram-install"
+      ]
+    },
+    {
+      "id": 7,
+      "type": "command",
+      "cmd": "sudo health-control mac-change-all --include-active",
+      "description": "Change the MAC address of every interface except the one carrying the default route (--include-active or --force include it)",
+      "condition": {
+        "type": "always"
+      },
+      "timeout": 120,
+      "confirm": false,
+      "nice_level": 0,
+      "cell_store": "identity",
+      "score_impact": 3,
+      "colonyops_safety": {
+        "danger_level": "high",
+        "requires_auth": true,
+        "needs_sudo": true,
+        "execution_kind": "tauri-service",
+        "destructive": false,
+        "workflow_safe": true,
+        "shell_safe": true,
+        "confirm_copy": "Confirm this workflow step before execution: Change the MAC address of every interface except the one carrying the default route (--include-active or --force include it)",
+        "rollback_hint": "Re-run the matching status command and restore the prior configuration if needed."
+      },
+      "command_id": "rust.health-control.mac-change-all",
+      "argv": [
+        "/usr/bin/sudo",
+        "-n",
+        "/opt/kodachi/dashboard/hooks/health-control",
+        "mac-change-all",
+        "--include-active"
+      ]
+    },
+    {
+      "id": 8,
+      "type": "command",
+      "cmd": "sudo health-control security-harden --profile standard",
+      "description": "Apply comprehensive security hardening",
+      "condition": {
+        "type": "always"
+      },
+      "timeout": 120,
+      "confirm": false,
+      "nice_level": 0,
+      "cell_store": "soc",
+      "score_impact": 3,
+      "colonyops_safety": {
+        "danger_level": "high",
+        "requires_auth": true,
+        "needs_sudo": true,
+        "execution_kind": "tauri-service",
+        "destructive": false,
+        "workflow_safe": true,
+        "shell_safe": true,
+        "confirm_copy": "Confirm this workflow step before execution: Apply comprehensive security hardening",
+        "rollback_hint": "Re-run the matching status command and restore the prior configuration if needed."
+      },
+      "command_id": "rust.health-control.security-harden",
+      "argv": [
+        "/usr/bin/sudo",
+        "-n",
+        "/opt/kodachi/dashboard/hooks/health-control",
+        "security-harden",
+        "--profile",
+        "standard"
+      ]
+    },
+    {
+      "id": 9,
+      "type": "command",
+      "cmd": "sudo health-control ipv6-disable",
+      "description": "Disable IPv6 system-wide",
+      "condition": {
+        "type": "always"
+      },
+      "timeout": 120,
+      "confirm": false,
+      "nice_level": 0,
+      "cell_store": "soc",
+      "score_impact": 3,
+      "colonyops_safety": {
+        "danger_level": "high",
+        "requires_auth": true,
+        "needs_sudo": true,
+        "execution_kind": "tauri-service",
+        "destructive": false,
+        "workflow_safe": true,
+        "shell_safe": true,
+        "confirm_copy": "Confirm this workflow step before execution: Disable IPv6 system-wide",
+        "rollback_hint": "Re-run the matching status command and restore the prior configuration if needed."
+      },
+      "command_id": "rust.health-control.ipv6-disable",
+      "argv": [
+        "/usr/bin/sudo",
+        "-n",
+        "/opt/kodachi/dashboard/hooks/health-control",
+        "ipv6-disable"
+      ]
+    },
+    {
+      "id": 10,
+      "type": "command",
+      "cmd": "sudo health-control offline-bluetooth --action disable",
+      "description": "Enable/disable/check Bluetooth service",
+      "condition": {
+        "type": "always"
+      },
+      "timeout": 120,
+      "confirm": false,
+      "nice_level": 0,
+      "cell_store": "binaries",
+      "score_impact": 0,
+      "colonyops_safety": {
+        "danger_level": "high",
+        "requires_auth": true,
+        "needs_sudo": true,
+        "execution_kind": "tauri-service",
+        "destructive": false,
+        "workflow_safe": true,
+        "shell_safe": true,
+        "confirm_copy": "Confirm this workflow step before execution: Enable/disable/check Bluetooth service",
+        "rollback_hint": "Re-run the matching status command and restore the prior configuration if needed."
+      },
+      "command_id": "rust.health-control.offline-bluetooth",
+      "argv": [
+        "/usr/bin/sudo",
+        "-n",
+        "/opt/kodachi/dashboard/hooks/health-control",
+        "offline-bluetooth",
+        "--action",
+        "disable"
+      ]
+    },
+    {
+      "id": 11,
+      "type": "command",
+      "cmd": "sudo health-control offline-webcam --action disable",
+      "description": "Manage webcam device",
+      "condition": {
+        "type": "always"
+      },
+      "timeout": 120,
+      "confirm": false,
+      "nice_level": 0,
+      "cell_store": "binaries",
+      "score_impact": 0,
+      "colonyops_safety": {
+        "danger_level": "high",
+        "requires_auth": true,
+        "needs_sudo": true,
+        "execution_kind": "tauri-service",
+        "destructive": false,
+        "workflow_safe": true,
+        "shell_safe": true,
+        "confirm_copy": "Confirm this workflow step before execution: Manage webcam device",
+        "rollback_hint": "Re-run the matching status command and restore the prior configuration if needed."
+      },
+      "command_id": "rust.health-control.offline-webcam",
+      "argv": [
+        "/usr/bin/sudo",
+        "-n",
+        "/opt/kodachi/dashboard/hooks/health-control",
+        "offline-webcam",
+        "--action",
+        "disable"
+      ]
+    },
+    {
+      "id": 12,
+      "type": "command",
+      "cmd": "sudo health-control offline-microphone --action disable",
+      "description": "Manage microphone device. disable mutes ALSA capture and every current non-monitor desktop-session source, writes the mute again to any source that reads back unmuted, succeeds only after two consecutive all-muted reads, then installs the persistent guard. enable reverses it. check reports the policy state. refresh-guard (run by the package upgrade) rewrites only the guard files an earlier release wrote, while the guard is installed and verifies, and changes nothing else",
+      "condition": {
+        "type": "always"
+      },
+      "timeout": 120,
+      "confirm": false,
+      "nice_level": 0,
+      "cell_store": "binaries",
+      "score_impact": 0,
+      "colonyops_safety": {
+        "danger_level": "high",
+        "requires_auth": true,
+        "needs_sudo": true,
+        "execution_kind": "tauri-service",
+        "destructive": false,
+        "workflow_safe": true,
+        "shell_safe": true,
+        "confirm_copy": "Confirm this workflow step before execution: Manage microphone device. disable mutes ALSA capture and every current non-monitor desktop-session source, writes the mute again to any source that reads back unmuted, succeeds only after two consecutive all-muted reads, then installs the persistent guard. enable reverses it. check reports the policy state. refresh-guard (run by the package upgrade) rewrites only the guard files an earlier release wrote, while the guard is installed and verifies, and changes nothing else",
+        "rollback_hint": "Re-run the matching status command and restore the prior configuration if needed."
+      },
+      "command_id": "rust.health-control.offline-microphone",
+      "argv": [
+        "/usr/bin/sudo",
+        "-n",
+        "/opt/kodachi/dashboard/hooks/health-control",
+        "offline-microphone",
+        "--action",
+        "disable"
+      ]
+    },
+    {
+      "id": 13,
+      "type": "command",
+      "cmd": "sudo health-control tirdad-enable",
+      "description": "Enable Tirdad TCP ISN randomization",
+      "condition": {
+        "type": "always"
+      },
+      "timeout": 120,
+      "confirm": false,
+      "nice_level": 0,
+      "cell_store": "soc",
+      "score_impact": 3,
+      "colonyops_safety": {
+        "danger_level": "high",
+        "requires_auth": true,
+        "needs_sudo": true,
+        "execution_kind": "tauri-service",
+        "destructive": false,
+        "workflow_safe": true,
+        "shell_safe": true,
+        "confirm_copy": "Confirm this workflow step before execution: Enable Tirdad TCP ISN randomization",
+        "rollback_hint": "Re-run the matching status command and restore the prior configuration if needed."
+      },
+      "command_id": "rust.health-control.tirdad-enable",
+      "argv": [
+        "/usr/bin/sudo",
+        "-n",
+        "/opt/kodachi/dashboard/hooks/health-control",
+        "tirdad-enable"
+      ]
+    },
+    {
+      "id": 14,
+      "type": "command",
+      "cmd": "sudo health-control kloak-enable",
+      "description": "Enable Kloak keyboard anonymization",
+      "condition": {
+        "type": "always"
+      },
+      "timeout": 120,
+      "confirm": false,
+      "nice_level": 0,
+      "cell_store": "identity",
+      "score_impact": 3,
+      "colonyops_safety": {
+        "danger_level": "high",
+        "requires_auth": true,
+        "needs_sudo": true,
+        "execution_kind": "tauri-service",
+        "destructive": false,
+        "workflow_safe": true,
+        "shell_safe": true,
+        "confirm_copy": "Confirm this workflow step before execution: Enable Kloak keyboard anonymization",
+        "rollback_hint": "Re-run the matching status command and restore the prior configuration if needed."
+      },
+      "command_id": "rust.health-control.kloak-enable",
+      "argv": [
+        "/usr/bin/sudo",
+        "-n",
+        "/opt/kodachi/dashboard/hooks/health-control",
+        "kloak-enable"
+      ]
+    },
+    {
+      "id": 15,
+      "type": "command",
+      "cmd": "sudo routing-switch connect wireguard",
+      "description": "Connect to a proxy protocol (openvpn, wireguard, amneziawg use native routing; openvpn-cloak runs OpenVPN inside a locally spawned Cloak client; tor uses redsocks and requires WireGuard, plain OpenVPN, or a supported routed proxy; AmneziaWG, OpenVPN over Cloak, and no-TUN routes cannot underlay Remote Tor; dante, shadowsocks, v2ray, xray-*, mita, hysteria2 use tun2socks). Requires root and a prior online-auth login.",
+      "condition": {
+        "type": "always"
+      },
+      "timeout": 240,
+      "confirm": false,
+      "nice_level": 0,
+      "cell_store": "routing",
+      "score_impact": 3,
+      "colonyops_safety": {
+        "danger_level": "high",
+        "requires_auth": true,
+        "needs_sudo": true,
+        "execution_kind": "tauri-service",
+        "destructive": false,
+        "workflow_safe": true,
+        "shell_safe": true,
+        "confirm_copy": "Confirm this workflow step before execution: Connect to a proxy protocol (openvpn, wireguard, amneziawg use native routing; openvpn-cloak runs OpenVPN inside a locally spawned Cloak client; tor uses redsocks and requires WireGuard, plain OpenVPN, or a supported routed proxy; AmneziaWG, OpenVPN over Cloak, and no-TUN routes cannot underlay Remote Tor; dante, shadowsocks, v2ray, xray-*, mita, hysteria2 use tun2socks). Requires root and a prior online-auth login.",
+        "rollback_hint": "Re-run the matching status command and restore the prior configuration if needed."
+      },
+      "command_id": "rust.routing-switch.connect",
+      "argv": [
+        "/usr/bin/sudo",
+        "-n",
+        "/opt/kodachi/dashboard/hooks/routing-switch",
+        "connect",
+        "wireguard"
+      ]
+    },
+    {
+      "id": 16,
+      "type": "command",
+      "cmd": "sudo health-control kill-switch-arm",
+      "description": "Arm the emergency kill switch - sets system to high-alert state for manual activation. NOTE: This prepares the system for rapid response but does NOT actively monitor for threats. It's a preparedness state that allows quick manual activation via kill-switch-activate command.",
+      "condition": {
+        "type": "if_success"
+      },
+      "timeout": 120,
+      "confirm": false,
+      "nice_level": 0,
+      "cell_store": "emergency",
+      "score_impact": 3,
+      "colonyops_safety": {
+        "danger_level": "high",
+        "requires_auth": true,
+        "needs_sudo": true,
+        "execution_kind": "tauri-service",
+        "destructive": false,
+        "workflow_safe": true,
+        "shell_safe": true,
+        "confirm_copy": "Confirm this workflow step before execution: Arm the emergency kill switch - sets system to high-alert state for manual activation. NOTE: This prepares the system for rapid response but does NOT actively monitor for threats. It's a preparedness state that allows quick manual activation via kill-switch-activate command.",
+        "rollback_hint": "Re-run the matching status command and restore the prior configuration if needed."
+      },
+      "command_id": "rust.health-control.kill-switch-arm",
+      "argv": [
+        "/usr/bin/sudo",
+        "-n",
+        "/opt/kodachi/dashboard/hooks/health-control",
+        "kill-switch-arm"
+      ]
+    },
+    {
+      "id": 17,
+      "type": "command",
+      "cmd": "sudo tor-switch torrify-system-nftables-dns",
+      "description": "Route DNS through Tor with nftables. DESTRUCTIVE: rewrites the live firewall immediately",
+      "condition": {
+        "type": "if_success"
+      },
+      "timeout": 600,
+      "confirm": false,
+      "nice_level": 0,
+      "cell_store": "dns",
+      "score_impact": 3,
+      "colonyops_safety": {
+        "danger_level": "critical",
+        "requires_auth": true,
+        "needs_sudo": true,
+        "execution_kind": "tauri-service",
+        "destructive": true,
+        "workflow_safe": false,
+        "shell_safe": true,
+        "confirm_copy": "Confirm 'RUN {id}' before this step: Route DNS through Tor with nftables. DESTRUCTIVE: rewrites the live firewall immediately",
+        "rollback_hint": "Use a verified backup or the operation-specific recovery workflow; effects may be irreversible."
+      },
+      "command_id": "rust.tor-switch.torrify-system-nftables-dns",
+      "argv": [
+        "/usr/bin/sudo",
+        "-n",
+        "/opt/kodachi/dashboard/hooks/tor-switch",
+        "torrify-system-nftables-dns"
+      ]
+    },
+    {
+      "id": 18,
+      "type": "command",
+      "cmd": "health-control security-score --json",
+      "description": "Calculate security score and get recommendations",
+      "condition": {
+        "type": "always"
+      },
+      "timeout": 120,
+      "confirm": false,
+      "nice_level": 0,
+      "cell_store": "soc",
+      "score_impact": 1,
+      "colonyops_safety": {
+        "danger_level": "safe",
+        "requires_auth": false,
+        "needs_sudo": false,
+        "execution_kind": "tauri-service",
+        "destructive": false,
+        "workflow_safe": true,
+        "shell_safe": true,
+        "confirm_copy": "",
+        "rollback_hint": "Re-run the matching status command and restore the prior configuration if needed."
+      },
+      "command_id": "rust.health-control.security-score",
+      "argv": [
+        "/opt/kodachi/dashboard/hooks/health-control",
+        "security-score",
+        "--json"
+      ]
+    }
+  ]
+}
