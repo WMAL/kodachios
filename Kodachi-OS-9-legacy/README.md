@@ -5,7 +5,7 @@ production-ready: every component shipped, from the standalone binaries and the 
 edition to the desktop edition, the dashboard GUI, the AI layer and the cloud platform. This
 folder is kept as the record of that line.
 
-**Kodachi 10 is now the stable release** (10.0.3, code name Dragon, released 27.09.2026), at
+**Kodachi 10 is now the stable release** (code name Dragon), at
 **[../Kodachi-OS-10-stable](../Kodachi-OS-10-stable)**. New downloads and the stable APT channel
 carry Kodachi 10; get them from the **[Downloads Center](https://kodachi.cloud/downloads/)**.
 The retired 8 line is archived at **[../Kodachi-OS-8-EOL](../Kodachi-OS-8-EOL)**.

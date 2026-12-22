@@ -9,7 +9,7 @@ Failover VPN, Tor routing, DNSCrypt, a kill switch and anti-forensic tooling, pr
 
 [![Website](https://img.shields.io/badge/kodachi.cloud-Visit-9FEF00?style=flat-square&logo=firefox&logoColor=black)](https://kodachi.cloud/)
 [![Download](https://img.shields.io/badge/Download-ISOs%20%26%20binaries-blue?style=flat-square&logo=cloudsmith&logoColor=white)](https://kodachi.cloud/downloads/)
-[![Version](https://img.shields.io/badge/Stable-Kodachi%2010.0.3%20Dragon-brightgreen?style=flat-square)](#kodachi-10-dragon--the-current-release)
+[![Version](https://img.shields.io/badge/Stable-Kodachi%2010.0.4%20Dragon-brightgreen?style=flat-square)](#kodachi-10-dragon--the-current-release)
 [![Base](https://img.shields.io/badge/Based%20on-Debian%2013%20Trixie-A81D33?style=flat-square&logo=debian&logoColor=white)](https://kodachi.cloud/docs/changelog.html)
 [![License](https://img.shields.io/badge/License-KSAN--1.1-lightgrey?style=flat-square)](LICENSE.md)
 [![Discord](https://img.shields.io/badge/Discord-Support-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/KEFErEx)
@@ -19,20 +19,20 @@ Failover VPN, Tor routing, DNSCrypt, a kill switch and anti-forensic tooling, pr
 ---
 
 > [!IMPORTANT]
-> **Kodachi 10 is stable. Kodachi 10.0.3, code name Dragon, was released on 27.09.2026.**
+> **Kodachi 10 is stable. Kodachi 10.0.4, code name Dragon, was released on 14.12.2026.**
 >
-> It is the first stable release of the 10 line, built on Debian 13 (Trixie), 64-bit with BIOS, UEFI and Secure Boot. The **Desktop (XFCE)** ISO, the **Terminal / Server** ISO and the **Binary Pack** all report the same version, and the signed **stable APT channel** carries it. Every image ships with SHA-256 / SHA-512 / MD5 checksums, a detached RSA-4096 signature and a release manifest.
+> It is the current release of the 10 line, built on Debian 13 (Trixie), 64-bit with BIOS, UEFI and Secure Boot. The **Desktop (XFCE)** ISO, the **Terminal / Server** ISO and the **Binary Pack** all report the same version, and the signed **stable APT channel** carries it. Every image ships with SHA-256 / SHA-512 / MD5 checksums, a detached RSA-4096 signature and a release manifest.
 >
 > **Fresh install:** grab the ISO from the **[Downloads Center](https://kodachi.cloud/downloads/)** and [verify it](https://kodachi.cloud/docs/security/file-verify.html) before you boot it.
 >
-> **A Debian 13 or Ubuntu 24.04 system you already run:** add the signed repository and install the full suite.
+> **A Debian or Ubuntu system you already run:** add the signed repository and install the full suite. The [Downloads Center](https://kodachi.cloud/downloads/#binaries) lists the supported versions and every install step.
 >
 > ```bash
 > curl -fsSL https://kodachi.cloud/repo/setup.sh | sudo sh
 > sudo apt update && sudo apt install kodachi
 > ```
 >
-> After that, `sudo apt update && sudo apt upgrade` moves everything you installed to each new release. Debian 12 and Ubuntu 22.04 are no longer supported by the stable packages (they need glibc 2.39). The **beta** track keeps going for people who want new work first, and switching between tracks in either direction is covered on the Downloads Center.
+> After that, `sudo apt update && sudo apt upgrade` moves everything you installed to each new release. The **beta** track keeps going for people who want new work first, and switching between tracks in either direction is covered on the Downloads Center.
 
 ---
 
@@ -44,7 +44,7 @@ Three editions, one security core. Pick by how you want to run it.
 |---|---|---|
 | **Desktop (Debian XFCE)** | The full experience: five dashboards, the Cairo Dock, every security binary pre-integrated. About 4.2 GB. | [Stable ISO](https://kodachi.cloud/downloads/#desktop) &middot; [Beta ISO](https://kodachi.cloud/downloads/?track=beta#desktop) &middot; [Guide](https://kodachi.cloud/docs/desktop-debian.html) |
 | **Terminal Server** | Lightweight ISO, all binaries pre-configured, no desktop. For servers and headless boxes. About 3 GB. | [Stable ISO](https://kodachi.cloud/downloads/#terminal) &middot; [Beta ISO](https://kodachi.cloud/downloads/?track=beta#terminal) &middot; [Guide](https://kodachi.cloud/docs/terminal-version.html) |
-| **Binaries / APT** | Add Kodachi's tools, and the dashboard GUI, to a Debian 13 or Ubuntu 24.04 system you already run, from the signed APT repository. | [Install instructions](https://kodachi.cloud/downloads/#binaries) |
+| **Binaries / APT** | Add Kodachi's tools, and the dashboard GUI, to a Debian or Ubuntu system you already run, from the signed APT repository. The supported versions are listed with the install steps. | [Install instructions](https://kodachi.cloud/downloads/#binaries) |
 
 Everything lives on the **[Downloads Center](https://kodachi.cloud/downloads/)**, including the install instructions for each edition, the apt repository setup, live download trends and by-country stats. **[Verify what you downloaded](https://kodachi.cloud/docs/security/file-verify.html)** before you boot it, and [check your system is current](https://kodachi.cloud/apps/status.php#proof) after you do.
 

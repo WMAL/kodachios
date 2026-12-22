@@ -1,7 +1,7 @@
 # Kodachi OS 10 (stable)
 
-The **current stable release**. Kodachi 10.0.3, code name **Dragon**, is the first stable
-release of the 10 line (27.09.2026), built on Debian 13 (Trixie). The Desktop (XFCE), Terminal /
+The **current stable release**. Kodachi 10.0.4, code name **Dragon**, released 14.12.2026,
+is the newest version of the 10 line, built on Debian 13 (Trixie). The Desktop (XFCE), Terminal /
 Server and Binary Pack editions all report the same version, and the stable APT channel carries
 it. The previous line is kept as a record at [../Kodachi-OS-9-legacy](../Kodachi-OS-9-legacy).
 
@@ -40,7 +40,7 @@ authentication and integrity layers, and their source is not published. What you
 their complete command surface: every binary, every command and every flag is documented at
 [kodachi.cloud/docs](https://kodachi.cloud/docs/), with the machine-readable index at
 [`/kp/docs-assets/binaries/command-library.json`](https://kodachi.cloud/kp/docs-assets/binaries/command-library.json)
-(25 binaries, 666 commands).
+(25 binaries, 667 commands).
 
 Also absent by design: the browser profile, any credential or key material, third-party icon
 sets whose licences do not permit redistribution, and internal build tooling.
